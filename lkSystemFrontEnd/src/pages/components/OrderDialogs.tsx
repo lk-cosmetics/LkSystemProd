@@ -4826,21 +4826,39 @@ interface MessageAlertProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   message: string;
-  type: 'success' | 'error';
+  type: 'success' | 'error' | 'warning';
+  details?: string[];
 }
 
-export function MessageAlert({ open, onOpenChange, message, type }: Readonly<MessageAlertProps>) {
-  const ok = type === 'success';
+export function MessageAlert({ open, onOpenChange, message, type, details }: Readonly<MessageAlertProps>) {
+  const theme = {
+    success: { ring: 'bg-emerald-100', icon: <CheckCircle className="size-5 text-emerald-600" />, title: 'Success' },
+    error:   { ring: 'bg-red-100',     icon: <XCircle className="size-5 text-red-600" />,          title: 'Error' },
+    warning: { ring: 'bg-amber-100',   icon: <AlertTriangle className="size-5 text-amber-600" />,  title: 'Completed with errors' },
+  }[type];
+  const hasDetails = !!details?.length;
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent className="max-w-xs">
+      <AlertDialogContent className={hasDetails ? 'max-w-md' : 'max-w-xs'}>
         <AlertDialogHeader className="text-center">
-          <div className={`size-10 rounded-full mx-auto mb-2 flex items-center justify-center ${ok ? 'bg-emerald-100' : 'bg-red-100'}`}>
-            {ok ? <CheckCircle className="size-5 text-emerald-600" /> : <XCircle className="size-5 text-red-600" />}
+          <div className={`size-10 rounded-full mx-auto mb-2 flex items-center justify-center ${theme.ring}`}>
+            {theme.icon}
           </div>
-          <AlertDialogTitle className="text-sm font-semibold">{ok ? 'Success' : 'Error'}</AlertDialogTitle>
+          <AlertDialogTitle className="text-sm font-semibold">{theme.title}</AlertDialogTitle>
           <AlertDialogDescription className="text-sm">{message}</AlertDialogDescription>
         </AlertDialogHeader>
+        {hasDetails && (
+          <div className="max-h-56 overflow-y-auto rounded-md border bg-muted/40 p-2 text-left">
+            <ul className="space-y-1.5">
+              {details!.map((d, i) => (
+                <li key={i} className="flex gap-2 text-xs text-red-700 dark:text-red-400">
+                  <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+                  <span className="min-w-0 break-words">{d}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         <AlertDialogFooter className="justify-center sm:justify-center">
           <AlertDialogAction onClick={() => onOpenChange(false)} className="min-w-[80px] h-8 text-sm">OK</AlertDialogAction>
         </AlertDialogFooter>

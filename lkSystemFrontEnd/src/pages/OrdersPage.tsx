@@ -61,6 +61,7 @@ import type {
 } from '@/types';
 import type {
   OrderSyncEvent,
+  OrderSyncResponse,
   WooCommerceOrderPreviewResponse,
   BulkOrderAction,
   ReturnLineCondition,
@@ -494,6 +495,7 @@ export default function OrdersPage() {
   const [successMessage, setSuccessMessage] = useState('');
   const [errorDialog, setErrorDialog] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const [syncResult, setSyncResult] = useState<{ open: boolean; type: 'success' | 'warning'; message: string; details: string[] }>({ open: false, type: 'success', message: '', details: [] });
 
   const user = useAuthStore(s => s.user);
   // Cross-brand order filter is for users who span multiple brands
@@ -1826,6 +1828,18 @@ export default function OrdersPage() {
   /* SYNC HANDLERS                                                            */
   /* ══════════════════════════════════════════════════════════════════════════ */
 
+  const presentSyncResult = (res: OrderSyncResponse) => {
+    const created = res.created ?? 0;
+    const updated = res.updated ?? 0;
+    const errCount = res.errors ?? 0;
+    const message =
+      `${created} created, ${updated} updated` +
+      (errCount ? `, ${errCount} error${errCount === 1 ? '' : 's'}` : '') + '.';
+    const details = (res.error_details ?? []).map(e => `Order WC #${e.wc_id}: ${e.error}`);
+    setSyncResult({ open: true, type: errCount ? 'warning' : 'success', message, details });
+    fetchData();
+  };
+
   const handleConfirmSync = async () => {
     if (!selectedSyncChannel) return;
     setSyncing(true);
@@ -1838,9 +1852,7 @@ export default function OrdersPage() {
         setSuccessMessage(`WooCommerce sync started in background. Event #${res.event_id}.`);
         setSuccessDialog(true);
       } else {
-        setSuccessMessage(`Synced! ${res.created ?? 0} created, ${res.updated ?? 0} updated${res.errors ? `, ${res.errors} errors` : ''}.`);
-        setSuccessDialog(true);
-        fetchData();
+        presentSyncResult(res);
       }
     } catch (err) {
       setSyncDialog(false);
@@ -1876,8 +1888,7 @@ export default function OrdersPage() {
     try {
       const res = await orderService.syncSelectedFromWooCommerce(previewData.sales_channel, selectedWcOrders);
       setPreviewDialog(false);
-      setSuccessMessage(`${res.created ?? 0} created, ${res.updated ?? 0} updated${res.errors ? `, ${res.errors} errors` : ''}.`);
-      setSuccessDialog(true); fetchData();
+      presentSyncResult(res);
     } catch (err) {
       setErrorMessage(extractErrorMessage(err, 'Sync failed.')); setErrorDialog(true);
     } finally { setSyncingSelected(false); }
@@ -1895,9 +1906,7 @@ export default function OrdersPage() {
         setSuccessMessage(`WooCommerce sync started in background. Event #${res.event_id}.`);
         setSuccessDialog(true);
       } else {
-        setSuccessMessage(`All synced: ${res.created ?? 0} created, ${res.updated ?? 0} updated.`);
-        setSuccessDialog(true);
-        fetchData();
+        presentSyncResult(res);
       }
     } catch (err) {
       setErrorMessage(extractErrorMessage(err, 'Sync failed.')); setErrorDialog(true);
@@ -3133,6 +3142,13 @@ export default function OrdersPage() {
 
       <MessageAlert open={successDialog} onOpenChange={setSuccessDialog} type="success" message={successMessage} />
       <MessageAlert open={errorDialog} onOpenChange={setErrorDialog} type="error" message={errorMessage} />
+      <MessageAlert
+        open={syncResult.open}
+        onOpenChange={(o) => setSyncResult(r => ({ ...r, open: o }))}
+        type={syncResult.type}
+        message={syncResult.message}
+        details={syncResult.details}
+      />
 
       {/* Manual (re)assignment + auto-assignment pool (assign_orders only) */}
       {canAssign && (
