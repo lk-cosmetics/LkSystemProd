@@ -2138,6 +2138,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
             'created':  created,
             'updated':  updated,
             'errors':   errors,
+            'error_details': error_details,
             'total':    len(wc_orders),
             'async':    False,
             'incremental': incremental,
@@ -2331,6 +2332,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
             'created':  created,
             'updated':  updated,
             'errors':   errors,
+            'error_details': error_details,
             'total':    len(wc_orders),
         })
 

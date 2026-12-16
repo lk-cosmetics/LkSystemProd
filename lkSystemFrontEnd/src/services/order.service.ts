@@ -119,6 +119,7 @@ export interface OrderSyncResponse {
   created?: number;
   updated?: number;
   errors?: number;
+  error_details?: { wc_id: number | string; error: string }[];
   total?: number;
   async?: boolean;
   incremental?: boolean;
