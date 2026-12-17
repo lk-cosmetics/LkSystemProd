@@ -1,7 +1,8 @@
 """
 Partners: the suppliers the company buys from and the wholesale customers it
 sells to, their documents (purchases received, wholesale sales delivered) and
-the payments that settle each document.
+the payments that settle each document, the justificatifs kept with them,
+and the company's tax defaults for new documents.
 
 What a partner owes, or is owed, is always derived from the documents:
 ``remaining = net_to_pay - amount_paid`` on every validated document, where
@@ -9,12 +10,17 @@ What a partner owes, or is owed, is always derived from the documents:
 by ``services.PartnerPaymentService``).
 """
 
+import os
+import uuid
 from decimal import Decimal
 
 from django.conf import settings
-from django.db import models
+from django.db import models, transaction
+from django.db.models.signals import post_delete
+from django.dispatch import receiver
+from django.utils import timezone
 
-from .tax import DEFAULT_TIMBRE, DEFAULT_TVA_RATE
+from .tax import DEFAULT_SUPPLIER_RS_RATE, DEFAULT_TIMBRE, DEFAULT_TVA_RATE, RS_THRESHOLD_TTC
 
 MONEY = {'max_digits': 14, 'decimal_places': 3}
 RATE = {'max_digits': 5, 'decimal_places': 2}
@@ -272,3 +278,115 @@ class PartnerPayment(models.Model):
 
     def __str__(self):
         return f'{self.get_method_display()} {self.amount} ({self.document})'
+
+
+class PartnerSettings(models.Model):
+    """The company's tax defaults for partner documents.
+
+    Only what is created afterwards takes them: a new draft its timbre, FODEC
+    and line TVA, a new partner its payment terms, and a draft its suggested
+    retenue until it is validated. A validated document keeps the values it
+    was validated with, so changing a setting never rewrites the past.
+    """
+
+    company = models.OneToOneField(
+        'company.Company', on_delete=models.CASCADE, related_name='partner_settings',
+    )
+    timbre = models.DecimalField(**MONEY, default=DEFAULT_TIMBRE)
+    default_tva_rate = models.DecimalField(**RATE, default=DEFAULT_TVA_RATE)
+    default_fodec_rate = models.DecimalField(**RATE, default=ZERO)
+    purchase_rs_rate = models.DecimalField(
+        **RATE, default=DEFAULT_SUPPLIER_RS_RATE,
+        help_text='Retenue a la source (%) on purchases at or above the threshold.',
+    )
+    purchase_rs_threshold = models.DecimalField(**MONEY, default=RS_THRESHOLD_TTC)
+    sale_rs_rate = models.DecimalField(
+        **RATE, default=ZERO,
+        help_text='Retenue (%) wholesale customers withhold at or above the threshold.',
+    )
+    sale_rs_threshold = models.DecimalField(**MONEY, default=RS_THRESHOLD_TTC)
+    default_payment_terms_days = models.PositiveIntegerField(default=0)
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='+',
+    )
+
+    class Meta:
+        app_label = 'partners'
+        db_table = 'partner_settings'
+        verbose_name_plural = 'partner settings'
+
+    def __str__(self):
+        return f'Partner settings of company #{self.company_id}'
+
+    @classmethod
+    def get_for(cls, company) -> 'PartnerSettings':
+        """The company's saved settings, or an unsaved row holding the
+        defaults (reading never writes)."""
+        company_id = getattr(company, 'pk', company)
+        return cls.objects.filter(company_id=company_id).first() or cls(company_id=company_id)
+
+    def rs_rule(self, *, is_purchase: bool) -> tuple[Decimal, Decimal]:
+        """(general retenue rate, threshold TTC) for purchases or sales."""
+        if is_purchase:
+            return Decimal(self.purchase_rs_rate), Decimal(self.purchase_rs_threshold)
+        return Decimal(self.sale_rs_rate), Decimal(self.sale_rs_threshold)
+
+
+def attachment_upload_to(instance, filename):
+    """private/partners/<company>/<year>/<month>/<random>.<ext>: nginx never
+    serves MEDIA_ROOT/private/, the API does, with the document's permissions."""
+    extension = os.path.splitext(filename)[1].lower()
+    today = timezone.localdate()
+    return f'private/partners/{instance.company_id}/{today:%Y}/{today:%m}/{uuid.uuid4().hex}{extension}'
+
+
+class PartnerAttachment(models.Model):
+    """A justificatif (photo, scan, PDF) kept with a document or a payment."""
+
+    company = models.ForeignKey(
+        'company.Company', on_delete=models.CASCADE, related_name='partner_attachments',
+    )
+    document = models.ForeignKey(
+        PartnerDocument, on_delete=models.CASCADE, null=True, blank=True, related_name='attachments',
+    )
+    payment = models.ForeignKey(
+        PartnerPayment, on_delete=models.CASCADE, null=True, blank=True, related_name='attachments',
+    )
+    file = models.FileField(upload_to=attachment_upload_to, max_length=255)
+    original_name = models.CharField(max_length=255)
+    content_type = models.CharField(max_length=100)
+    size = models.PositiveIntegerField(help_text='Bytes stored (after compression).')
+    original_size = models.PositiveIntegerField(help_text='Bytes uploaded.')
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='+',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        app_label = 'partners'
+        db_table = 'partner_attachment'
+        ordering = ['created_at', 'id']
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(document__isnull=False, payment__isnull=True)
+                    | models.Q(document__isnull=True, payment__isnull=False)
+                ),
+                name='partner_attachment_one_parent',
+            ),
+        ]
+
+    def __str__(self):
+        return self.original_name
+
+
+@receiver(post_delete, sender=PartnerAttachment)
+def _delete_attachment_file(sender, instance, **kwargs):
+    """The file goes with its row (a deleted draft takes its justificatifs
+    along), once the deletion is committed."""
+    name, storage = instance.file.name, instance.file.storage
+    if name:
+        transaction.on_commit(lambda: storage.delete(name))

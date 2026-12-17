@@ -70,8 +70,52 @@ export interface PartnerDocumentLine {
   total_tva: string;
 }
 
+/** A justificatif: a photo (stored compressed, as JPEG) or a PDF. */
+export interface PartnerAttachment {
+  id: number;
+  original_name: string;
+  content_type: string;
+  size: number;
+  original_size: number;
+  created_at: string;
+  uploaded_by_name: string | null;
+}
+
+export type AttachmentTarget = { kind: 'document' | 'payment'; id: number };
+
+/** Company-wide defaults for new partner documents. Saved documents keep
+ *  their own rates: changing these never rewrites an existing facture. */
+export interface PartnerSettings {
+  timbre: string;
+  default_tva_rate: string;
+  default_fodec_rate: string;
+  purchase_rs_rate: string;
+  purchase_rs_threshold: string;
+  sale_rs_rate: string;
+  sale_rs_threshold: string;
+  default_payment_terms_days: number;
+  updated_at: string | null;
+}
+
+export type PartnerSettingsInput = Partial<Omit<PartnerSettings, 'updated_at'>>;
+
+/** Used until the company's settings have loaded (same values as the server's defaults). */
+export const DEFAULT_PARTNER_SETTINGS: PartnerSettings = {
+  timbre: '1.000',
+  default_tva_rate: '19.00',
+  default_fodec_rate: '0.00',
+  purchase_rs_rate: '1.50',
+  purchase_rs_threshold: '1000.000',
+  sale_rs_rate: '0.00',
+  sale_rs_threshold: '1000.000',
+  default_payment_terms_days: 0,
+  updated_at: null,
+};
+
 export interface PartnerPayment {
   id: number;
+  attachments?: PartnerAttachment[];
+  attachments_count?: number;
   partner: number;
   partner_name: string;
   document: number;
@@ -120,6 +164,7 @@ export interface PartnerDocument {
   remaining: string;
   payment_status: PartnerPaymentStatus;
   lines_count: number;
+  attachments_count: number;
   notes: string;
   cancel_reason: string;
   validated_at: string | null;
@@ -131,6 +176,7 @@ export interface PartnerDocument {
 export interface PartnerDocumentDetail extends PartnerDocument {
   lines: PartnerDocumentLine[];
   payments: PartnerPayment[];
+  attachments: PartnerAttachment[];
   tva_breakdown: { rate: string; base: string; tva: string }[];
   partner_detail: {
     name: string;
@@ -233,6 +279,8 @@ export interface DocumentListParams {
 const PARTNERS = '/api/v1/partners/';
 const DOCUMENTS = '/api/v1/partner-documents/';
 const PAYMENTS = '/api/v1/partner-payments/';
+const SETTINGS = '/api/v1/partner-settings/';
+const ATTACHMENTS = '/api/v1/partner-attachments/';
 
 export const partnerService = {
   async list(params?: PartnerListParams) {
@@ -318,6 +366,38 @@ export const partnerService = {
     return data;
   },
 
+  async getSettings() {
+    const { data } = await apiClient.get<PartnerSettings>(SETTINGS);
+    return data;
+  },
+
+  async updateSettings(payload: PartnerSettingsInput) {
+    const { data } = await apiClient.patch<PartnerSettings>(SETTINGS, payload);
+    return data;
+  },
+
+  async uploadAttachment(target: AttachmentTarget, file: File, onProgress?: (percent: number) => void) {
+    const body = new FormData();
+    body.append('file', file);
+    const base = target.kind === 'document' ? DOCUMENTS : PAYMENTS;
+    const { data } = await apiClient.post<PartnerAttachment>(`${base}${target.id}/attachments/`, body, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      onUploadProgress: event => {
+        if (onProgress && event.total) onProgress(Math.round((event.loaded / event.total) * 100));
+      },
+    });
+    return data;
+  },
+
+  async deleteAttachment(id: number) {
+    await apiClient.delete(`${ATTACHMENTS}${id}/`);
+  },
+
+  async downloadAttachment(id: number) {
+    const { data } = await apiClient.get<Blob>(`${ATTACHMENTS}${id}/download/`, { responseType: 'blob' });
+    return data;
+  },
+
   /** Warehouses / channels whose stock a document can move. */
   async channels() {
     const { data } = await apiClient.get<PaginatedResponse<{ id: number; name: string; brand_name: string; is_active: boolean }>>(
@@ -337,7 +417,7 @@ export function partnerApiError(error: unknown, fallback: string): string {
   for (const value of Object.values(record)) {
     if (typeof value === 'string') return value;
     if (Array.isArray(value) && value.length) {
-      const first = value[0];
+      const first: unknown = value[0];
       if (typeof first === 'string') return first;
       if (first && typeof first === 'object') {
         const nested = Object.values(first as Record<string, unknown>).flat()[0];

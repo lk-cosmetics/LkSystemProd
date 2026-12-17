@@ -10,6 +10,10 @@ Partners API.
     /api/v1/partner-documents/{id}/cancel/    put the stock back
     /api/v1/partner-payments/                 payments, each settling one document
     /api/v1/partner-payments/{id}/cancel/     bounced cheque / mistake
+    /api/v1/partner-documents/{id}/attachments/   upload a justificatif (multipart ``file``)
+    /api/v1/partner-payments/{id}/attachments/    upload a justificatif to a payment
+    /api/v1/partner-attachments/{id}/download/    read one back (DELETE on {id}/ removes it)
+    /api/v1/partner-settings/                 the company's tax defaults (GET / PATCH)
 
 Everything is scoped to the user's active company (a platform admin without a
 selected company sees every company but must select one to create anything).
@@ -25,27 +29,34 @@ view, so a role with only the Purchases page never sees wholesale figures.
 from datetime import date, timedelta
 from decimal import Decimal
 
+from django.db import transaction
 from django.db.models import Count, DecimalField, F, Q, Sum, Value
 from django.db.models.functions import Coalesce
+from django.http import FileResponse
 from django.utils import timezone
 from rest_framework import mixins, status, viewsets
 from rest_framework.permissions import SAFE_METHODS
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from apps.rbac.permissions import ActionPermissionMixin, require_permission
 from apps.rbac.services import PermissionService
 
-from .models import Partner, PartnerDocument, PartnerPayment
+from .attachments import store_attachment
+from .models import Partner, PartnerAttachment, PartnerDocument, PartnerPayment, PartnerSettings
 from .serializers import (
     CancelInputSerializer,
     DocumentInputSerializer,
     OpeningBalanceInputSerializer,
+    PartnerAttachmentSerializer,
     PartnerDocumentDetailSerializer,
     PartnerDocumentSerializer,
     PartnerPaymentSerializer,
     PartnerSerializer,
+    PartnerSettingsSerializer,
     PaymentInputSerializer,
 )
 from .services import PartnerDocumentService, PartnerError, PartnerPaymentService, partner_statement
@@ -186,7 +197,11 @@ class PartnerViewSet(CompanyScopedMixin, ActionPermissionMixin, viewsets.ModelVi
         return context
 
     def perform_create(self, serializer):
-        serializer.save(company=self.active_company(), created_by=self.request.user)
+        company = self.active_company()
+        extra = {}
+        if 'payment_terms_days' not in serializer.validated_data:
+            extra['payment_terms_days'] = PartnerSettings.get_for(company).default_payment_terms_days
+        serializer.save(company=company, created_by=self.request.user, **extra)
 
     def destroy(self, request, *args, **kwargs):
         partner = self.get_object()
@@ -273,10 +288,14 @@ class PartnerDocumentViewSet(DocumentAccessMixin, CompanyScopedMixin, viewsets.M
         qs = qs.filter(doc_type__in=self.viewable_doc_types())
         params = self.request.query_params
         if self.action == 'list':
-            qs = qs.annotate(lines_count=Count('lines'))
+            qs = qs.annotate(
+                lines_count=Count('lines', distinct=True),
+                attachments_count=Count('attachments', distinct=True),
+            )
         else:
             qs = qs.prefetch_related('lines__product', 'payments__partner', 'payments__document',
-                                     'payments__created_by')
+                                     'payments__created_by', 'payments__attachments__uploaded_by',
+                                     'attachments__uploaded_by')
         for field in ('doc_type', 'status'):
             value = params.get(field)
             if value:
@@ -387,6 +406,20 @@ class PartnerDocumentViewSet(DocumentAccessMixin, CompanyScopedMixin, viewsets.M
             return self.business_error(exc)
         return Response(PartnerDocumentDetailSerializer(self.get_queryset().get(pk=document.pk)).data)
 
+    @action(detail=True, methods=['post'], parser_classes=[MultiPartParser, FormParser])
+    def attachments(self, request, pk=None):
+        """Add a justificatif, in any status: they often arrive after validation."""
+        document = self.get_object()
+        self.require(DOC_PERMISSION[document.doc_type])
+        try:
+            attachment = store_attachment(
+                request.FILES.get('file'), company_id=document.company_id, actor=request.user,
+                document=document,
+            )
+        except PartnerError as exc:
+            return self.business_error(exc)
+        return Response(PartnerAttachmentSerializer(attachment).data, status=status.HTTP_201_CREATED)
+
 
 class PartnerPaymentViewSet(
     DocumentAccessMixin, CompanyScopedMixin,
@@ -420,6 +453,8 @@ class PartnerPaymentViewSet(
                 status=PartnerPayment.Status.VALID, due_date__gte=timezone.localdate(),
                 method__in=[PartnerPayment.Method.CHEQUE, PartnerPayment.Method.TRAITE],
             ).order_by('due_date', 'id')
+        if self.action == 'list':
+            qs = qs.annotate(attachments_count=Count('attachments'))
         return qs
 
     def create(self, request, *args, **kwargs):
@@ -448,3 +483,77 @@ class PartnerPaymentViewSet(
         except PartnerError as exc:
             return self.business_error(exc)
         return Response(self.get_serializer(payment).data)
+
+    @action(detail=True, methods=['post'], parser_classes=[MultiPartParser, FormParser])
+    def attachments(self, request, pk=None):
+        """Add a justificatif (cheque copy, transfer receipt), in any status."""
+        payment = self.get_object()
+        self.require('manage_partner_payments')
+        try:
+            attachment = store_attachment(
+                request.FILES.get('file'), company_id=payment.company_id, actor=request.user,
+                payment=payment,
+            )
+        except PartnerError as exc:
+            return self.business_error(exc)
+        return Response(PartnerAttachmentSerializer(attachment).data, status=status.HTTP_201_CREATED)
+
+
+class PartnerAttachmentViewSet(
+    DocumentAccessMixin, CompanyScopedMixin, mixins.DestroyModelMixin, viewsets.GenericViewSet,
+):
+    """Justificatifs are read and deleted with the permissions of what they
+    belong to: viewing that document type to download, the exact write
+    permission (purchases / wholesale sales / payments) to delete."""
+
+    serializer_class = PartnerAttachmentSerializer
+    write_codenames = (*DOC_PERMISSION.values(), 'manage_partner_payments')
+
+    def get_queryset(self):
+        viewable = self.viewable_doc_types()
+        return self.scope(
+            PartnerAttachment.objects.select_related('document', 'payment__document', 'uploaded_by'),
+        ).filter(Q(document__doc_type__in=viewable) | Q(payment__document__doc_type__in=viewable))
+
+    @action(detail=True, methods=['get'])
+    def download(self, request, pk=None):
+        attachment = self.get_object()
+        try:
+            handle = attachment.file.open('rb')
+        except (FileNotFoundError, OSError):
+            return Response({'detail': 'This file is missing on the server.'}, status=status.HTTP_404_NOT_FOUND)
+        response = FileResponse(handle, content_type=attachment.content_type, filename=attachment.original_name)
+        response['Cache-Control'] = 'private, no-store'
+        response['X-Content-Type-Options'] = 'nosniff'
+        return response
+
+    def destroy(self, request, *args, **kwargs):
+        attachment = self.get_object()
+        if attachment.document_id:
+            self.require(DOC_PERMISSION[attachment.document.doc_type])
+        else:
+            self.require('manage_partner_payments')
+        attachment.delete()  # the file follows once the deletion is committed
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class PartnerSettingsView(CompanyScopedMixin, APIView):
+    """The active company's tax defaults. Anyone working with partners reads
+    them (the document editor needs them); managing partners changes them."""
+
+    def get_permissions(self):
+        if self.request.method in SAFE_METHODS:
+            return [require_permission('view_partners', *VIEW_DOC_PERMISSION.values(), require_all=False)()]
+        return [require_permission('manage_partners')()]
+
+    def get(self, request):
+        return Response(PartnerSettingsSerializer(PartnerSettings.get_for(self.active_company())).data)
+
+    def patch(self, request):
+        company = self.active_company()
+        with transaction.atomic():
+            row, _ = PartnerSettings.objects.select_for_update().get_or_create(company=company)
+            serializer = PartnerSettingsSerializer(row, data=request.data, partial=True)
+            serializer.is_valid(raise_exception=True)
+            serializer.save(updated_by=request.user)
+        return Response(serializer.data)

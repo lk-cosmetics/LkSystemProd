@@ -105,16 +105,28 @@ def compute_document(
     return totals
 
 
-def suggested_rs_rate(*, partner_rs_rate, is_purchase: bool, total_ttc: Decimal) -> Decimal:
+def suggested_rs_rate(
+    *,
+    partner_rs_rate,
+    is_purchase: bool,
+    total_ttc: Decimal,
+    general_rate: Decimal | None = None,
+    threshold: Decimal | None = None,
+) -> Decimal:
     """The retenue rate a document gets when nobody set one by hand.
 
     Below the threshold: none. Otherwise the partner's own rate when it has
-    one; else the general supplier rate on purchases, and nothing on sales (a
-    wholesale customer withholds only if it is subject to it, which is recorded
-    on the customer).
+    one; else the general rate. The company's settings pass their own rate and
+    threshold; without them: the supplier rate on purchases, and nothing on
+    sales (a wholesale customer withholds only if it is subject to it, which
+    is recorded on the customer).
     """
-    if total_ttc < RS_THRESHOLD_TTC:
+    if threshold is None:
+        threshold = RS_THRESHOLD_TTC
+    if general_rate is None:
+        general_rate = DEFAULT_SUPPLIER_RS_RATE if is_purchase else ZERO
+    if total_ttc < threshold:
         return ZERO
     if partner_rs_rate is not None:
         return Decimal(partner_rs_rate)
-    return DEFAULT_SUPPLIER_RS_RATE if is_purchase else ZERO
+    return Decimal(general_rate)
