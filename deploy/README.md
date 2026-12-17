@@ -216,6 +216,67 @@ Backing up the VPS = dumping `postgres_data` (e.g. `pg_dump`) + tarring `media_v
 
 ---
 
+## Backups and restore
+
+`deploy/backup.sh` dumps the database (`pg_dump -Fc`), reads every dump back in
+full before keeping it, archives the media volume (uploads, product images, ID
+scans), rotates both, and can copy everything off-site. `deploy-production.sh`
+also takes a database dump before every deploy (`db/pre-deploy/`) and aborts
+the deploy, with nothing restarted, if that dump fails.
+
+| What | Where (`/var/backups/lksystem/...`) | Kept |
+|---|---|---|
+| Database, every scheduled run | `db/daily/` | 14 (7 days at 2 runs/day) |
+| Database, Sundays | `db/weekly/` | 8 |
+| Database, 1st of the month | `db/monthly/` | 6 |
+| Database, before each deploy | `db/pre-deploy/` | 5 |
+| Media volume | `media/` | 7 |
+
+**One-time setup on the VPS** (as the user that runs deploys):
+
+```bash
+sudo install -d -m 700 -o "$USER" /var/backups/lksystem
+sudo install -d -m 755 -o "$USER" /var/log/lksystem
+/opt/lksystem/deploy/backup.sh                    # first run, by hand
+echo "15 3,15 * * * $USER /opt/lksystem/deploy/backup.sh >> /var/log/lksystem/backup.log 2>&1" \
+  | sudo tee /etc/cron.d/lksystem-backup          # then 03:15 and 15:15 every day
+```
+
+**Off-site copy** (a backup on the same disk dies with the VPS): install
+rclone, create an encrypted remote (`rclone config`: a storage remote such as
+Backblaze B2 or Google Drive, wrapped in a `crypt` remote), then set
+`BACKUP_RCLONE_REMOTE=<crypt-remote>:lksystem` in `deploy/lksystem.env`. The
+script uses `rclone copy`, which never deletes remotely: set the bucket's own
+retention rule (e.g. 30 days).
+
+**Restore the database** (stops writers, replaces every object, restarts):
+
+```bash
+cd /opt/lksystem
+C="docker compose --env-file deploy/lksystem.env -f docker-compose.prod.yml"
+$C stop backend celery-worker celery-beat ws
+docker exec -i lksystem_prod_db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner' \
+  < /var/backups/lksystem/db/daily/<file>.dump
+$C up -d
+```
+
+**Restore the media volume:**
+
+```bash
+docker run --rm -i -v lksystem-prod_media_volume:/media --entrypoint tar postgres:15-alpine \
+  xzf - -C /media < /var/backups/lksystem/media/<file>.tar.gz
+```
+
+**Test a restore every month** (into a scratch database, production untouched):
+
+```bash
+docker exec lksystem_prod_db sh -c 'createdb -U "$POSTGRES_USER" restore_test'
+docker exec -i lksystem_prod_db sh -c 'pg_restore -U "$POSTGRES_USER" -d restore_test --no-owner' \
+  < "$(ls -1t /var/backups/lksystem/db/daily/*.dump | head -1)"
+docker exec lksystem_prod_db sh -c 'psql -U "$POSTGRES_USER" -d restore_test -c "select count(*) from sales_order"'
+docker exec lksystem_prod_db sh -c 'dropdb -U "$POSTGRES_USER" restore_test'
+```
+
 ## Troubleshooting
 
 ```bash

@@ -43,11 +43,12 @@ app.conf.beat_schedule = {
         'task':     'orders.sync_all_channels',
         'schedule': crontab(minute='*/15'),
     },
-    # Retry any stuck FAILED delivery orders every 30 minutes
-    'retry-failed-deliveries': {
-        'task':     'orders.retry_failed_deliveries',
-        'schedule': crontab(minute='*/30'),
-    },
+    # NOT scheduled: 'orders.retry_failed_deliveries'. It re-sends every order
+    # whose courier submission ever failed, however old, straight to the
+    # provider API: no stock reservation and no move to PACKAGING, unlike the
+    # staff "send to delivery" action. Staff retry failed submissions from the
+    # order page. Re-enable only once it goes through
+    # OrderLifecycleService.submit_delivery and skips stale failures.
 }
 
 app.conf.timezone = 'UTC'

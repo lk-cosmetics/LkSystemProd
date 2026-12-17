@@ -93,6 +93,16 @@ if ! compose run --rm --no-deps -T --entrypoint python backend manage.py check; 
   fail "Pre-flight checks failed on the new image. Nothing was restarted; the current version is still serving."
 fi
 
+# Safety net for this deploy: a verified database dump taken before the new
+# containers start (and run their migrations).
+if [[ "$(docker inspect -f '{{.State.Running}}' lksystem_prod_db 2>/dev/null)" == "true" ]]; then
+  log "Pre-deploy database backup..."
+  "$ROOT_DIR/deploy/backup.sh" --pre-deploy \
+    || fail "Pre-deploy backup failed. Nothing was restarted; the current version is still serving."
+else
+  log "WARNING: the database container is not running (first deploy?) - no pre-deploy backup."
+fi
+
 log "Starting containers..."
 # If a container never becomes healthy, `up -d` exits non-zero with only
 # "dependency ... is unhealthy". Dump the logs so the REAL startup error
