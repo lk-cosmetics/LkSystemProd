@@ -238,6 +238,17 @@ class OrderIngestionService:
                 client_ticket_uuid=client_ticket_uuid,
             )
 
+        # 2b. Once the team has started working an order (confirmed, called,
+        # delayed, packed...) it is theirs: a WooCommerce re-import (an
+        # ``order.updated`` webhook or the periodic sync) must not overwrite its
+        # client, addresses, lines, discount or stock. Only WooCommerce's own
+        # tracking fields and a terminal status still come through. A NEW order
+        # keeps following WooCommerce, but never from an older payload.
+        if source == Order.Source.WOOCOMMERCE and not is_new and (
+            order.status != Order.Status.NEW or self._is_stale_payload(order, payload)
+        ):
+            return self._refresh_wc_tracking(order, payload, created_by), False
+
         # Track original status for tracking WooCommerce order completion
         original_status = order.status if not is_new else None
 
@@ -308,23 +319,8 @@ class OrderIngestionService:
 
         # 6b. Website terminal webhooks move the canonical lifecycle (forced,
         # audited system events); the engine below then reverses/applies stock.
-        if (
-            not is_new
-            and order.status not in (
-                Order.Status.RETURNED, Order.Status.CANCELED,
-            )
-        ):
-            from apps.orders.status_service import OrderStatusService
-            wc_terminal = {
-                'cancelled': Order.Status.CANCELED,
-                'failed': Order.Status.CANCELED,
-                'refunded': Order.Status.RETURNED,
-            }.get(wc_status_lower if (wc_status_lower := (payload.get('status') or '').lower()) else '')
-            if wc_terminal:
-                OrderStatusService.transition(
-                    order, wc_terminal, actor=created_by,
-                    note=f'WooCommerce webhook: {payload.get("status")}', force=True,
-                )
+        if not is_new:
+            self._apply_wc_terminal_status(order, payload, created_by)
 
         # 7. reconcile inventory movements for order status/line changes
         self._sync_inventory_movements(order, lines, sales_channel, created_by)
@@ -368,6 +364,54 @@ class OrderIngestionService:
             order.order_number, action, order.status, source, company.id,
         )
         return order, is_new
+
+    # ─── re-imports of orders the team already works on ─────────────────────
+
+    def _refresh_wc_tracking(self, order: Order, payload: Dict[str, Any], created_by) -> Order:
+        """Record WooCommerce's view of an order without touching local work.
+
+        Only ``wc_status`` and ``wc_date_modified`` change, plus a terminal
+        WooCommerce status (cancelled / failed / refunded), whose stock is then
+        reconciled. ``order._wc_refresh_only`` tells callers nothing was
+        re-imported.
+        """
+        order._wc_refresh_only = True
+        if self._is_stale_payload(order, payload):
+            return order  # duplicate or out-of-order delivery
+        order._actor = created_by
+        order.wc_status = (payload.get('status') or '').lower()
+        order.wc_date_modified = self._parse_dt(payload.get('date_modified')) or order.wc_date_modified
+        order.save(update_fields=['wc_status', 'wc_date_modified', 'updated_at'])
+        if self._apply_wc_terminal_status(order, payload, created_by):
+            self._sync_inventory_movements(
+                order, list(OrderLine.objects.filter(order=order)), order.sales_channel, created_by,
+            )
+        return order
+
+    def _is_stale_payload(self, order: Order, payload: Dict[str, Any]) -> bool:
+        """Whether WooCommerce sent nothing newer than what is stored."""
+        modified = self._parse_dt(payload.get('date_modified'))
+        return bool(modified and order.wc_date_modified and modified <= order.wc_date_modified)
+
+    @staticmethod
+    def _apply_wc_terminal_status(order: Order, payload: Dict[str, Any], created_by) -> bool:
+        """Move the order to a WooCommerce terminal status (a forced, audited
+        system event). Returns whether it moved."""
+        if order.status in (Order.Status.RETURNED, Order.Status.CANCELED):
+            return False
+        target = {
+            'cancelled': Order.Status.CANCELED,
+            'failed': Order.Status.CANCELED,
+            'refunded': Order.Status.RETURNED,
+        }.get((payload.get('status') or '').lower())
+        if not target:
+            return False
+        from apps.orders.status_service import OrderStatusService
+        OrderStatusService.transition(
+            order, target, actor=created_by,
+            note=f'WooCommerce webhook: {payload.get("status")}', force=True,
+        )
+        return True
 
     # ─── validation ───────────────────────────────────────────────────────────
 
