@@ -89,10 +89,10 @@ jobs:
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           # The image build can take several minutes — don't reap it early.
           command_timeout: 30m
-          # Abort on the first failing command in the remote script.
-          script_stop: true
           # Forward these workflow env vars into the remote shell session.
           envs: VPS_PROJECT_PATH,PRODUCTION_DOMAIN
+          # ssh-action v1 has no script_stop: `set -euo pipefail` below aborts
+          # the remote script on its first failing command.
           script: |
             set -euo pipefail
             cd "$VPS_PROJECT_PATH"
