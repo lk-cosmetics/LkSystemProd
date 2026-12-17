@@ -113,6 +113,7 @@ urlpatterns = [
     path('api/v1/rbac/', include('apps.rbac.urls')),  # RBAC management
     path('api/v1/dashboard/', include('apps.bi.urls')),  # BI dashboard
     path('api/v1/notifications/', include('apps.notifications.urls')),  # Notifications
+    path('api/v1/', include('apps.partners.urls')),  # Partners, purchases, wholesale, payments
     
     # Centralized Webhook System (recommended for new integrations)
     path('api/v1/webhooks/', include('core.webhooks.urls')),  # Unified WooCommerce webhooks

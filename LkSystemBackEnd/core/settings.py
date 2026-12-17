@@ -71,6 +71,7 @@ LOCAL_APPS = [
     'apps.rbac',            # Dynamic role-based access control
     'apps.bi',              # Business Intelligence dashboard
     'apps.notifications',   # Role-based, user-targeted notifications
+    'apps.partners',        # Suppliers, wholesale customers, their documents and payments
 ]
 
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
