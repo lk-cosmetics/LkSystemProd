@@ -7,6 +7,7 @@ import os
 import sys
 from pathlib import Path
 from decouple import config, Csv
+from django.core.exceptions import ImproperlyConfigured
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -22,6 +23,14 @@ sys.path.insert(0, str(APPS_DIR))
 SECRET_KEY = config('SECRET_KEY', default='django-insecure-change-me-in-production')
 
 DEBUG = config('DEBUG', default=False, cast=bool)
+
+# The key signs sessions, JWTs and password-reset links: anyone who knows the
+# public placeholder could forge them. Refuse to run outside DEBUG without a
+# real one (deploy-production.sh checks this before restarting anything).
+if not DEBUG and (not SECRET_KEY or SECRET_KEY.startswith('django-insecure')):
+    raise ImproperlyConfigured(
+        'SECRET_KEY is missing or is the insecure placeholder while DEBUG is False.'
+    )
 
 ALLOWED_HOSTS = config('ALLOWED_HOSTS', default='localhost,127.0.0.1', cast=Csv())
 

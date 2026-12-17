@@ -49,12 +49,17 @@ import os
 
 matricule = os.getenv('DEFAULT_ADMIN_MATRICULE', 'SUPERADMIN-0001').upper()
 email = os.getenv('DEFAULT_ADMIN_EMAIL', 'superadmin@lksystem.local')
-password = os.getenv('DEFAULT_ADMIN_PASSWORD', 'ChangeMe123!')
+password = os.getenv('DEFAULT_ADMIN_PASSWORD', '')
 first_name = os.getenv('DEFAULT_ADMIN_FIRST_NAME', 'Super')
 last_name = os.getenv('DEFAULT_ADMIN_LAST_NAME', 'Admin')
 
 if User.objects.filter(is_superuser=True).exists():
     print('Superadmin already exists. Skipping default admin creation.')
+elif not password or password == 'ChangeMe123!':
+    # Never create a superadmin with an empty or publicly documented password.
+    print('WARNING: no superadmin exists and DEFAULT_ADMIN_PASSWORD is unset or the '
+          'documented example. Not creating one. Set a strong DEFAULT_ADMIN_PASSWORD, '
+          'or run: python manage.py createsuperuser')
 else:
     user = User.objects.create_superuser(
         matricule=matricule,

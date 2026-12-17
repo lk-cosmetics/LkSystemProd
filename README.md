@@ -269,7 +269,7 @@ flip back to `false` afterwards.
 AUTO_CREATE_DEFAULT_ADMIN=true
 DEFAULT_ADMIN_MATRICULE=SUPERADMIN-0001
 DEFAULT_ADMIN_EMAIL=admin@therapybylk.com
-DEFAULT_ADMIN_PASSWORD=ChangeMe123!
+DEFAULT_ADMIN_PASSWORD=<a strong password - empty or ChangeMe123! is refused>
 DEFAULT_ADMIN_FIRST_NAME=Super
 DEFAULT_ADMIN_LAST_NAME=Admin
 ```
