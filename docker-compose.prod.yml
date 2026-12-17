@@ -1,10 +1,19 @@
 name: lksystem-prod
 
+# Docker's json-file driver keeps container logs forever by default and will
+# eventually fill the disk: cap every container at 5 x 10 MB.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   db:
     image: postgres:15-alpine
     container_name: lksystem_prod_db
     restart: unless-stopped
+    logging: *default-logging
     environment:
       POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER}
@@ -24,6 +33,7 @@ services:
     image: redis:7-alpine
     container_name: lksystem_prod_redis
     restart: unless-stopped
+    logging: *default-logging
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - redis_data:/data
@@ -41,6 +51,7 @@ services:
       dockerfile: Dockerfile
     container_name: lksystem_prod_backend
     restart: unless-stopped
+    logging: *default-logging
     env_file:
       - ${LKSYSTEM_ENV_FILE:-./deploy/lksystem.env}
     environment:
@@ -87,6 +98,7 @@ services:
       dockerfile: Dockerfile
     container_name: lksystem_prod_celery_worker
     restart: unless-stopped
+    logging: *default-logging
     env_file:
       - ${LKSYSTEM_ENV_FILE:-./deploy/lksystem.env}
     environment:
@@ -110,6 +122,37 @@ services:
     networks:
       - app_net
 
+  # ── Periodic jobs (Celery beat) ─────────────────────────────────────────
+  # Enqueues the schedule in core/celery.py (the WooCommerce safety-net sync
+  # every 15 min, which catches orders whose webhook never arrived) for
+  # celery-worker to run. Exactly ONE beat may run, or every job fires twice.
+  celery-beat:
+    build:
+      context: ./LkSystemBackEnd
+      dockerfile: Dockerfile
+    container_name: lksystem_prod_celery_beat
+    restart: unless-stopped
+    logging: *default-logging
+    env_file:
+      - ${LKSYSTEM_ENV_FILE:-./deploy/lksystem.env}
+    environment:
+      DEBUG: "False"
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/1
+      CELERY_RESULT_BACKEND: redis://redis:6379/1
+      RUN_STARTUP_TASKS: "False"
+    # The image runs as a non-root user: keep beat's state file in /tmp.
+    command: ["celery", "-A", "core", "beat", "-l", "info", "--schedule", "/tmp/celerybeat-schedule"]
+    depends_on:
+      redis:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    networks:
+      - app_net
+
   # ── Real-time WebSocket sidecar ──────────────────────────────────────────
   # Serves ONLY /ws/ (Django Channels / ASGI). gunicorn keeps serving every
   # HTTP/REST path unchanged, so the proven request path carries zero risk.
@@ -120,6 +163,7 @@ services:
       dockerfile: Dockerfile
     container_name: lksystem_prod_ws
     restart: unless-stopped
+    logging: *default-logging
     env_file:
       - ${LKSYSTEM_ENV_FILE:-./deploy/lksystem.env}
     environment:
@@ -156,6 +200,7 @@ services:
         VITE_API_BASE_URL: ""
     container_name: lksystem_prod_frontend
     restart: unless-stopped
+    logging: *default-logging
     environment:
       BACKEND_UPSTREAM: backend:8000
       WS_UPSTREAM: ws:9000

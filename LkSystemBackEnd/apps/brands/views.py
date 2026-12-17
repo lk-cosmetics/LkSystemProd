@@ -151,5 +151,5 @@ class BrandViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
         brand = self.get_object()
         from apps.sales_channels.serializers import SalesChannelSerializer
         channels = brand.sales_channels.all()
-        serializer = SalesChannelSerializer(channels, many=True)
+        serializer = SalesChannelSerializer(channels, many=True, context={'request': request})
         return Response(serializer.data)

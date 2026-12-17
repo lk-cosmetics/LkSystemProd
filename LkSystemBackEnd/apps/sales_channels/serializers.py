@@ -22,7 +22,43 @@ def woocommerce_webhook_url(obj, context):
     return request.build_absolute_uri(WC_WEBHOOK_PATH) if request else WC_WEBHOOK_PATH
 
 
-class SalesChannelSerializer(serializers.ModelSerializer):
+class ChannelSecretsMixin:
+    """Return a channel's credentials only to someone who may manage it.
+
+    The WooCommerce API keys (read/write access to the store), the webhook
+    secret (anyone holding it can forge order webhooks) and the courier API key
+    must not reach every authenticated user: channel lists are also read by
+    cashiers, order operators and the brand pages. Without
+    ``edit_sales_channels`` / ``create_sales_channels`` on the channel's brand,
+    or without a request in context, they come back blank.
+    """
+
+    SECRET_FIELDS = ('wc_consumer_key', 'wc_consumer_secret', 'wc_webhook_token', 'delivery_api_key')
+    SECRET_PERMISSIONS = ['edit_sales_channels', 'create_sales_channels']
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if not self._may_see_secrets(instance):
+            for field in self.SECRET_FIELDS:
+                if field in data:
+                    data[field] = ''
+        return data
+
+    def _may_see_secrets(self, channel) -> bool:
+        user = getattr(self.context.get('request'), 'user', None)
+        if not user or not user.is_authenticated:
+            return False
+        # One permission lookup per brand for a whole list response.
+        allowed_by_brand = self.__dict__.setdefault('_secrets_allowed_by_brand', {})
+        if channel.brand_id not in allowed_by_brand:
+            from apps.rbac.services import PermissionService
+            allowed_by_brand[channel.brand_id] = PermissionService.has_any_permission(
+                user, self.SECRET_PERMISSIONS, brand=channel.brand,
+            )
+        return allowed_by_brand[channel.brand_id]
+
+
+class SalesChannelSerializer(ChannelSecretsMixin, serializers.ModelSerializer):
     """
     Full serializer for SalesChannel model.
     Returns all data including WooCommerce configuration.
@@ -110,7 +146,7 @@ class SalesChannelSerializer(serializers.ModelSerializer):
         return super().validate(attrs)
 
 
-class SalesChannelNestedSerializer(serializers.ModelSerializer):
+class SalesChannelNestedSerializer(ChannelSecretsMixin, serializers.ModelSerializer):
     """
     Nested serializer for SalesChannel within Brand.
     Returns all data.
@@ -161,7 +197,7 @@ class SalesChannelNestedSerializer(serializers.ModelSerializer):
         ]
 
 
-class SalesChannelListSerializer(serializers.ModelSerializer):
+class SalesChannelListSerializer(ChannelSecretsMixin, serializers.ModelSerializer):
     """
     Serializer for SalesChannel list views - returns all data.
     """

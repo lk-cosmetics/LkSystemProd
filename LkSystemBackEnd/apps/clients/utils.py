@@ -19,3 +19,14 @@ def normalize_tunisian_phone(value: str | None) -> str:
     if len(digits) > 8:
         digits = digits[-8:]
     return digits
+
+
+def phone_identity_key(value: str | None) -> str:
+    """Return the normalized phone only when it can identify a customer.
+
+    A well-formed Tunisian number has 8 digits and starts with 2, 3, 4, 5, 7
+    or 9. Placeholders typed at checkout ('0', '00000000', '12345678') or
+    truncated foreign numbers must never merge two customers into one client.
+    """
+    key = normalize_tunisian_phone(value)
+    return key if len(key) == 8 and key[0] in '234579' else ''

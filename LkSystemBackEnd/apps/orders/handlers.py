@@ -30,7 +30,7 @@ WC_API_TIMEOUT_SECONDS = 15
 
 def ingest_wc_order(sales_channel, payload: dict) -> dict:
     """order.created / order.updated — ingest a single WooCommerce order with full
-    client + product data, then notify + enqueue delivery. Idempotent."""
+    client + product data, then notify. Idempotent."""
     from apps.orders.service import OrderIngestionError, OrderIngestionService
 
     if not payload or 'id' not in payload:
@@ -67,9 +67,10 @@ def ingest_wc_order(sales_channel, payload: dict) -> dict:
         )
 
         # New orders are notified by the post_save 'created' signal. An EXISTING
-        # order that arrives/updates via webhook (created=False) would otherwise be
-        # silent, so notify the team explicitly here.
-        if not created:
+        # order that WooCommerce changed (created=False) would otherwise be
+        # silent, so notify the team explicitly here — but not for an order the
+        # team already works on, whose re-import only refreshed WooCommerce fields.
+        if not created and not getattr(order, '_wc_refresh_only', False):
             try:
                 from apps.notifications.services import NotificationService
                 NotificationService.order_imported(order)
@@ -79,7 +80,9 @@ def ingest_wc_order(sales_channel, payload: dict) -> dict:
                     getattr(order, 'pk', None),
                 )
 
-        _maybe_enqueue_delivery(order)
+        # Webhooks never ship an order: sending it to the courier is a staff
+        # action (OrderLifecycleService.submit_delivery), which reserves the
+        # stock and moves the order to packaging first.
 
         return {
             'detail':       f'Order {action} successfully',
@@ -249,21 +252,3 @@ def _fetch_full_wc_order(sales_channel, wc_order_id):
             wc_order_id, exc,
         )
         return None
-
-
-def _maybe_enqueue_delivery(order: Order) -> None:
-    """
-    Enqueue delivery submission for newly PROCESSING orders if Celery is up.
-    Does nothing silently if Celery is not configured or order is ineligible.
-    """
-    if not order.can_submit_delivery:
-        return
-    try:
-        from apps.orders.tasks import submit_order_to_delivery
-        submit_order_to_delivery.delay(order.id)
-        logger.info("Enqueued delivery submission for order %s", order.order_number)
-    except Exception as exc:
-        # Never let delivery queuing break the webhook response
-        logger.warning(
-            "Could not enqueue delivery for order %s: %s", order.order_number, exc,
-        )

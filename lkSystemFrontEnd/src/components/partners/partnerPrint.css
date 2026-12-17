@@ -1,0 +1,35 @@
+/* Additions to the shared invoice layout (invoice.css) for partner documents. */
+
+.lk-partner-print__tva {
+  width: 100%;
+  margin-top: 3mm;
+  border-collapse: collapse;
+  font-size: 8.5pt;
+  font-variant-numeric: tabular-nums;
+}
+
+.lk-partner-print__tva th,
+.lk-partner-print__tva td {
+  padding: 1.2mm 2mm;
+  border: 1px solid var(--line);
+  text-align: right;
+}
+
+.lk-partner-print__tva th:first-child,
+.lk-partner-print__tva td:first-child {
+  text-align: left;
+}
+
+.lk-partner-print__signatures {
+  display: flex;
+  justify-content: space-between;
+  gap: 20mm;
+  margin: 16mm 8mm 8mm;
+  font-weight: 600;
+}
+
+.lk-partner-print__signatures > div {
+  min-width: 55mm;
+  padding-bottom: 18mm;
+  border-bottom: 1px dashed var(--line);
+}

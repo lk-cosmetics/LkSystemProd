@@ -1,0 +1,213 @@
+from decimal import Decimal
+
+from rest_framework import serializers
+
+from apps.products.models import Product
+from apps.sales_channels.models import SalesChannel
+
+from .models import Partner, PartnerDocument, PartnerDocumentLine, PartnerPayment
+
+MONEY_FIELD = {'max_digits': 14, 'decimal_places': 3}
+
+
+class PartnerSerializer(serializers.ModelSerializer):
+    brand_name = serializers.CharField(source='brand.name', read_only=True, default=None)
+    # Balances annotated by the viewset (validated documents only).
+    payable = serializers.SerializerMethodField()
+    receivable = serializers.SerializerMethodField()
+    overdue_payable = serializers.SerializerMethodField()
+    overdue_receivable = serializers.SerializerMethodField()
+    documents_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Partner
+        fields = [
+            'id', 'kind', 'name', 'contact_name', 'phone', 'email', 'address', 'city',
+            'matricule_fiscale', 'payment_terms_days', 'rs_rate', 'brand', 'brand_name',
+            'is_active', 'notes', 'created_at', 'updated_at',
+            'payable', 'receivable', 'overdue_payable', 'overdue_receivable', 'documents_count',
+        ]
+        read_only_fields = ['id', 'created_at', 'updated_at']
+        # Uniqueness per company is checked in validate(): the company is not
+        # part of the payload.
+        validators = []
+
+    @staticmethod
+    def _annotated(obj, name) -> str:
+        value = getattr(obj, name, None) or Decimal('0')
+        return str(Decimal(value).quantize(Decimal('0.001')))
+
+    def get_payable(self, obj):
+        return self._annotated(obj, 'payable')
+
+    def get_receivable(self, obj):
+        return self._annotated(obj, 'receivable')
+
+    def get_overdue_payable(self, obj):
+        return self._annotated(obj, 'overdue_payable')
+
+    def get_overdue_receivable(self, obj):
+        return self._annotated(obj, 'overdue_receivable')
+
+    def get_documents_count(self, obj):
+        return getattr(obj, 'documents_count', 0) or 0
+
+    def validate_rs_rate(self, value):
+        if value is not None and not (Decimal('0') <= value <= Decimal('100')):
+            raise serializers.ValidationError('A rate must be between 0 and 100 %.')
+        return value
+
+    def validate(self, attrs):
+        company_id = self.context.get('company_id') or getattr(self.instance, 'company_id', None)
+        name = attrs.get('name', getattr(self.instance, 'name', ''))
+        brand = attrs.get('brand')
+        if brand is not None and company_id and brand.company_id != company_id:
+            raise serializers.ValidationError({'brand': 'This brand belongs to another company.'})
+        if company_id and name:
+            clash = Partner.objects.filter(company_id=company_id, name__iexact=name.strip())
+            if self.instance:
+                clash = clash.exclude(pk=self.instance.pk)
+            if clash.exists():
+                raise serializers.ValidationError({'name': 'A partner with this name already exists.'})
+        if 'name' in attrs:
+            attrs['name'] = attrs['name'].strip()
+        return attrs
+
+
+class PartnerDocumentLineSerializer(serializers.ModelSerializer):
+    product_name = serializers.CharField(source='product.name', read_only=True, default=None)
+    product_barcode = serializers.CharField(source='product.barcode', read_only=True, default=None)
+
+    class Meta:
+        model = PartnerDocumentLine
+        fields = [
+            'id', 'product', 'product_name', 'product_barcode', 'description', 'quantity',
+            'unit_price_ht', 'discount_percent', 'tva_rate', 'total_ht', 'total_fodec', 'total_tva',
+        ]
+
+
+class PartnerPaymentSerializer(serializers.ModelSerializer):
+    partner_name = serializers.CharField(source='partner.name', read_only=True)
+    document_number = serializers.CharField(source='document.number', read_only=True)
+    doc_type = serializers.CharField(source='document.doc_type', read_only=True)
+    method_display = serializers.CharField(source='get_method_display', read_only=True)
+    created_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = PartnerPayment
+        fields = [
+            'id', 'partner', 'partner_name', 'document', 'document_number', 'doc_type',
+            'amount', 'method', 'method_display', 'reference', 'bank', 'date', 'due_date',
+            'status', 'notes', 'cancel_reason', 'created_by_name', 'created_at', 'cancelled_at',
+        ]
+        read_only_fields = fields
+
+    def get_created_by_name(self, obj):
+        user = obj.created_by
+        return (user.get_full_name() or user.email) if user else None
+
+
+class PartnerDocumentSerializer(serializers.ModelSerializer):
+    partner_name = serializers.CharField(source='partner.name', read_only=True)
+    sales_channel_name = serializers.CharField(source='sales_channel.name', read_only=True, default=None)
+    doc_type_display = serializers.CharField(source='get_doc_type_display', read_only=True)
+    remaining = serializers.DecimalField(**MONEY_FIELD, read_only=True)
+    payment_status = serializers.CharField(read_only=True)
+    lines_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = PartnerDocument
+        fields = [
+            'id', 'doc_type', 'doc_type_display', 'status', 'number', 'is_opening',
+            'partner', 'partner_name', 'partner_reference', 'sales_channel', 'sales_channel_name',
+            'date', 'due_date', 'fodec_rate', 'timbre', 'rs_rate', 'rs_rate_applied',
+            'total_ht', 'total_fodec', 'total_tva', 'total_ttc', 'rs_amount', 'net_to_pay',
+            'amount_paid', 'remaining', 'payment_status', 'lines_count', 'notes', 'cancel_reason',
+            'validated_at', 'cancelled_at', 'created_at', 'updated_at',
+        ]
+        read_only_fields = fields
+
+    def get_lines_count(self, obj):
+        count = getattr(obj, 'lines_count', None)
+        return count if count is not None else obj.lines.count()
+
+
+class PartnerDocumentDetailSerializer(PartnerDocumentSerializer):
+    lines = PartnerDocumentLineSerializer(many=True, read_only=True)
+    payments = PartnerPaymentSerializer(many=True, read_only=True)
+    tva_breakdown = serializers.SerializerMethodField()
+    partner_detail = serializers.SerializerMethodField()
+
+    class Meta(PartnerDocumentSerializer.Meta):
+        fields = PartnerDocumentSerializer.Meta.fields + [
+            'lines', 'payments', 'tva_breakdown', 'partner_detail',
+        ]
+        read_only_fields = fields
+
+    def get_tva_breakdown(self, obj):
+        """TVA summary for the facture: one row per rate."""
+        rows = {}
+        for line in obj.lines.all():
+            rate = line.tva_rate.normalize()
+            base, tva = rows.get(rate, (Decimal('0'), Decimal('0')))
+            rows[rate] = (base + line.total_ht + line.total_fodec, tva + line.total_tva)
+        return [
+            {'rate': str(rate), 'base': str(base), 'tva': str(tva)}
+            for rate, (base, tva) in sorted(rows.items())
+        ]
+
+    def get_partner_detail(self, obj):
+        p = obj.partner
+        return {
+            'name': p.name, 'address': p.address, 'city': p.city, 'phone': p.phone,
+            'email': p.email, 'matricule_fiscale': p.matricule_fiscale,
+        }
+
+
+class DocumentLineInputSerializer(serializers.Serializer):
+    product = serializers.PrimaryKeyRelatedField(
+        queryset=Product.objects.select_related('brand'), allow_null=True, required=False,
+    )
+    description = serializers.CharField(required=False, allow_blank=True, max_length=255)
+    quantity = serializers.IntegerField(min_value=1)
+    unit_price_ht = serializers.DecimalField(max_digits=14, decimal_places=3, min_value=Decimal('0'))
+    discount_percent = serializers.DecimalField(max_digits=5, decimal_places=2, required=False, default=Decimal('0'))
+    tva_rate = serializers.DecimalField(max_digits=5, decimal_places=2, required=False, default=Decimal('19'))
+
+
+class DocumentInputSerializer(serializers.Serializer):
+    doc_type = serializers.ChoiceField(choices=PartnerDocument.DocType.choices, required=False)
+    partner = serializers.PrimaryKeyRelatedField(queryset=Partner.objects.all(), required=False)
+    sales_channel = serializers.PrimaryKeyRelatedField(
+        queryset=SalesChannel.objects.select_related('brand'), allow_null=True, required=False,
+    )
+    date = serializers.DateField(required=False)
+    due_date = serializers.DateField(required=False, allow_null=True)
+    partner_reference = serializers.CharField(required=False, allow_blank=True, max_length=60)
+    notes = serializers.CharField(required=False, allow_blank=True)
+    fodec_rate = serializers.DecimalField(max_digits=5, decimal_places=2, required=False)
+    timbre = serializers.DecimalField(max_digits=14, decimal_places=3, required=False)
+    rs_rate = serializers.DecimalField(max_digits=5, decimal_places=2, required=False, allow_null=True)
+    lines = DocumentLineInputSerializer(many=True, required=False)
+
+
+class OpeningBalanceInputSerializer(serializers.Serializer):
+    doc_type = serializers.ChoiceField(choices=PartnerDocument.DocType.choices)
+    amount = serializers.DecimalField(max_digits=14, decimal_places=3)
+    date = serializers.DateField(required=False)
+    notes = serializers.CharField(required=False, allow_blank=True)
+
+
+class PaymentInputSerializer(serializers.Serializer):
+    document = serializers.PrimaryKeyRelatedField(queryset=PartnerDocument.objects.all())
+    amount = serializers.DecimalField(max_digits=14, decimal_places=3)
+    method = serializers.ChoiceField(choices=PartnerPayment.Method.choices)
+    date = serializers.DateField(required=False)
+    due_date = serializers.DateField(required=False, allow_null=True)
+    reference = serializers.CharField(required=False, allow_blank=True, max_length=60)
+    bank = serializers.CharField(required=False, allow_blank=True, max_length=60)
+    notes = serializers.CharField(required=False, allow_blank=True)
+
+
+class CancelInputSerializer(serializers.Serializer):
+    reason = serializers.CharField(required=False, allow_blank=True)

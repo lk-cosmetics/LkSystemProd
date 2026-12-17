@@ -1,0 +1,450 @@
+"""
+Partners API.
+
+    /api/v1/partners/                         suppliers & wholesale customers (+ balances)
+    /api/v1/partners/{id}/statement/          the partner's account (releve)
+    /api/v1/partners/{id}/opening-balance/    what was owed before LkSystem
+    /api/v1/partners/summary/                 totals owed both ways + upcoming cheques/traites
+    /api/v1/partner-documents/                purchases & wholesale sales
+    /api/v1/partner-documents/{id}/validate/  number it + move the stock
+    /api/v1/partner-documents/{id}/cancel/    put the stock back
+    /api/v1/partner-payments/                 payments, each settling one document
+    /api/v1/partner-payments/{id}/cancel/     bounced cheque / mistake
+
+Everything is scoped to the user's active company (a platform admin without a
+selected company sees every company but must select one to create anything).
+
+Three pages, three permission bundles:
+  partners   view_partners / manage_partners / manage_partner_payments
+  purchases  view_purchases / manage_purchases
+  wholesale  view_wholesale_sales / manage_wholesale_sales
+Documents and payments are listed only for the document types the user may
+view, so a role with only the Purchases page never sees wholesale figures.
+"""
+
+from datetime import date, timedelta
+from decimal import Decimal
+
+from django.db.models import Count, DecimalField, F, Q, Sum, Value
+from django.db.models.functions import Coalesce
+from django.utils import timezone
+from rest_framework import mixins, status, viewsets
+from rest_framework.permissions import SAFE_METHODS
+from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.response import Response
+
+from apps.rbac.permissions import ActionPermissionMixin, require_permission
+from apps.rbac.services import PermissionService
+
+from .models import Partner, PartnerDocument, PartnerPayment
+from .serializers import (
+    CancelInputSerializer,
+    DocumentInputSerializer,
+    OpeningBalanceInputSerializer,
+    PartnerDocumentDetailSerializer,
+    PartnerDocumentSerializer,
+    PartnerPaymentSerializer,
+    PartnerSerializer,
+    PaymentInputSerializer,
+)
+from .services import PartnerDocumentService, PartnerError, PartnerPaymentService, partner_statement
+
+MONEY = DecimalField(max_digits=16, decimal_places=3)
+ZERO = Value(Decimal('0'), output_field=MONEY)
+DOC_PERMISSION = {
+    PartnerDocument.DocType.PURCHASE: 'manage_purchases',
+    PartnerDocument.DocType.SALE: 'manage_wholesale_sales',
+}
+VIEW_DOC_PERMISSION = {
+    PartnerDocument.DocType.PURCHASE: 'view_purchases',
+    PartnerDocument.DocType.SALE: 'view_wholesale_sales',
+}
+
+
+def _exact(value):
+    """Money as 3-decimal strings, like every serializer field (the JSON
+    encoder would otherwise turn a bare Decimal into a float)."""
+    if isinstance(value, Decimal):
+        return str(value.quantize(Decimal('0.001')))
+    if isinstance(value, dict):
+        return {key: _exact(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_exact(item) for item in value]
+    return value
+
+
+def _parse_date(value):
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        raise ValidationError({'detail': f'Invalid date: {value}. Use YYYY-MM-DD.'})
+
+
+class CompanyScopedMixin:
+    """The user's active company, or every company for a platform admin who
+    has not selected one."""
+
+    def scope(self, queryset):
+        user = self.request.user
+        if user.current_company_id:
+            return queryset.filter(company_id=user.current_company_id)
+        if PermissionService.is_platform_admin(user):
+            return queryset
+        return queryset.none()
+
+    def active_company(self):
+        company = self.request.user.current_company
+        if company is None:
+            raise ValidationError({'detail': 'Select a company workspace first.'})
+        return company
+
+    def require(self, codename: str):
+        permission = require_permission(codename)()
+        if not permission.has_permission(self.request, self):
+            raise PermissionDenied('You do not have permission to perform this action.')
+
+    @staticmethod
+    def business_error(exc: PartnerError):
+        return Response(exc.payload, status=status.HTTP_400_BAD_REQUEST)
+
+
+class DocumentAccessMixin:
+    """Purchases and wholesale sales are separate pages: reading needs the
+    view permission of at least one of them, and rows are then limited to the
+    document types the user may view. ``write_codenames``: any of them lets an
+    unsafe request in; each action then checks the exact one it needs."""
+
+    write_codenames: tuple = ()
+
+    def get_permissions(self):
+        if self.request.method in SAFE_METHODS:
+            codenames = tuple(VIEW_DOC_PERMISSION.values())
+        else:
+            codenames = self.write_codenames
+        return [require_permission(*codenames, require_all=False)()]
+
+    def viewable_doc_types(self) -> list[str]:
+        user = self.request.user
+        if user.is_superuser or PermissionService.is_platform_admin(user):
+            return list(VIEW_DOC_PERMISSION)
+        perms = PermissionService.get_capability_permissions(user, company=user.current_company)
+        return [doc_type for doc_type, code in VIEW_DOC_PERMISSION.items() if code in perms]
+
+
+def _balance_annotations():
+    today = timezone.localdate()
+    remaining = F('documents__net_to_pay') - F('documents__amount_paid')
+    validated = Q(documents__status=PartnerDocument.Status.VALIDATED)
+    purchase = validated & Q(documents__doc_type=PartnerDocument.DocType.PURCHASE)
+    sale = validated & Q(documents__doc_type=PartnerDocument.DocType.SALE)
+    overdue = Q(documents__due_date__lt=today)
+    return {
+        'payable': Coalesce(Sum(remaining, filter=purchase, output_field=MONEY), ZERO),
+        'receivable': Coalesce(Sum(remaining, filter=sale, output_field=MONEY), ZERO),
+        'overdue_payable': Coalesce(Sum(remaining, filter=purchase & overdue, output_field=MONEY), ZERO),
+        'overdue_receivable': Coalesce(Sum(remaining, filter=sale & overdue, output_field=MONEY), ZERO),
+        'documents_count': Count('documents', filter=~Q(documents__status=PartnerDocument.Status.CANCELLED)),
+    }
+
+
+class PartnerViewSet(CompanyScopedMixin, ActionPermissionMixin, viewsets.ModelViewSet):
+    serializer_class = PartnerSerializer
+    default_read_permission = 'view_partners'
+    default_write_permission = 'manage_partners'
+    action_permissions = {
+        'statement': 'view_partners',
+        'summary': 'view_partners',
+        'opening_balance': 'manage_partners',
+    }
+    search_fields = ['name', 'contact_name', 'phone', 'email', 'matricule_fiscale', 'city']
+    ordering_fields = ['name', 'payable', 'receivable', 'created_at']
+    ordering = ['name']
+
+    def get_queryset(self):
+        qs = self.scope(Partner.objects.select_related('brand'))
+        params = self.request.query_params
+        kind = (params.get('kind') or '').lower()
+        if kind == 'supplier':
+            qs = qs.filter(kind__in=[Partner.Kind.SUPPLIER, Partner.Kind.BOTH])
+        elif kind == 'customer':
+            qs = qs.filter(kind__in=[Partner.Kind.CUSTOMER, Partner.Kind.BOTH])
+        active = params.get('is_active')
+        if active in ('true', 'false'):
+            qs = qs.filter(is_active=active == 'true')
+        if self.action in ('list', 'retrieve', 'update', 'partial_update'):
+            qs = qs.annotate(**_balance_annotations())
+        return qs
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        user = self.request.user
+        if getattr(self, 'action', None) == 'create':
+            context['company_id'] = user.current_company_id
+        return context
+
+    def perform_create(self, serializer):
+        serializer.save(company=self.active_company(), created_by=self.request.user)
+
+    def destroy(self, request, *args, **kwargs):
+        partner = self.get_object()
+        if partner.documents.exists():
+            return Response(
+                {'detail': 'This partner has documents. Deactivate it instead of deleting it.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        partner.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @action(detail=True, methods=['get'])
+    def statement(self, request, pk=None):
+        partner = self.get_object()
+        data = partner_statement(
+            partner,
+            date_from=_parse_date(request.query_params.get('date_from')),
+            date_to=_parse_date(request.query_params.get('date_to')),
+        )
+        return Response({'partner': PartnerSerializer(partner).data, **_exact(data)})
+
+    @action(detail=True, methods=['post'], url_path='opening-balance')
+    def opening_balance(self, request, pk=None):
+        partner = self.get_object()
+        payload = OpeningBalanceInputSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        data = payload.validated_data
+        self.require(DOC_PERMISSION[data['doc_type']])
+        try:
+            document = PartnerDocumentService.create_opening(
+                partner=partner, doc_type=data['doc_type'], amount=data['amount'],
+                on_date=data.get('date'), notes=data.get('notes', ''), actor=request.user,
+            )
+        except PartnerError as exc:
+            return self.business_error(exc)
+        return Response(PartnerDocumentDetailSerializer(document).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=False, methods=['get'])
+    def summary(self, request):
+        today = timezone.localdate()
+        docs = self.scope(PartnerDocument.objects.filter(status=PartnerDocument.Status.VALIDATED))
+        remaining = F('net_to_pay') - F('amount_paid')
+
+        def total(extra=Q()):
+            return docs.filter(extra).aggregate(
+                v=Coalesce(Sum(remaining, output_field=MONEY), ZERO),
+            )['v']
+
+        is_purchase = Q(doc_type=PartnerDocument.DocType.PURCHASE)
+        is_sale = Q(doc_type=PartnerDocument.DocType.SALE)
+        overdue = Q(due_date__lt=today)
+        upcoming = (
+            self.scope(PartnerPayment.objects.filter(
+                status=PartnerPayment.Status.VALID,
+                method__in=[PartnerPayment.Method.CHEQUE, PartnerPayment.Method.TRAITE],
+                due_date__gte=today, due_date__lte=today + timedelta(days=30),
+            ))
+            .select_related('partner', 'document').order_by('due_date', 'id')
+        )
+        return Response({
+            **_exact({
+                'payable': total(is_purchase),
+                'receivable': total(is_sale),
+                'overdue_payable': total(is_purchase & overdue),
+                'overdue_receivable': total(is_sale & overdue),
+            }),
+            'upcoming_payments': PartnerPaymentSerializer(upcoming[:50], many=True).data,
+        })
+
+
+class PartnerDocumentViewSet(DocumentAccessMixin, CompanyScopedMixin, viewsets.ModelViewSet):
+    write_codenames = tuple(DOC_PERMISSION.values())
+    search_fields = ['number', 'partner__name', 'partner_reference']
+    ordering_fields = ['date', 'number', 'net_to_pay', 'due_date', 'created_at']
+    ordering = ['-date', '-id']
+
+    def get_serializer_class(self):
+        if self.action == 'list':
+            return PartnerDocumentSerializer
+        return PartnerDocumentDetailSerializer
+
+    def get_queryset(self):
+        qs = self.scope(PartnerDocument.objects.select_related('partner', 'sales_channel'))
+        qs = qs.filter(doc_type__in=self.viewable_doc_types())
+        params = self.request.query_params
+        if self.action == 'list':
+            qs = qs.annotate(lines_count=Count('lines'))
+        else:
+            qs = qs.prefetch_related('lines__product', 'payments__partner', 'payments__document',
+                                     'payments__created_by')
+        for field in ('doc_type', 'status'):
+            value = params.get(field)
+            if value:
+                qs = qs.filter(**{field: value.upper()})
+        if params.get('partner'):
+            qs = qs.filter(partner_id=params['partner'])
+        date_from = _parse_date(params.get('date_from'))
+        if date_from:
+            qs = qs.filter(date__gte=date_from)
+        date_to = _parse_date(params.get('date_to'))
+        if date_to:
+            qs = qs.filter(date__lte=date_to)
+        validated = Q(status=PartnerDocument.Status.VALIDATED)
+        payment_status = (params.get('payment_status') or '').upper()
+        if payment_status == 'UNPAID':
+            qs = qs.filter(validated, amount_paid__lte=0)
+        elif payment_status == 'PARTIAL':
+            qs = qs.filter(validated, amount_paid__gt=0, amount_paid__lt=F('net_to_pay'))
+        elif payment_status == 'PAID':
+            qs = qs.filter(validated, amount_paid__gte=F('net_to_pay'))
+        elif payment_status == 'OPEN':
+            qs = qs.filter(validated, amount_paid__lt=F('net_to_pay'))
+        if params.get('overdue') in ('1', 'true'):
+            qs = qs.filter(validated, amount_paid__lt=F('net_to_pay'), due_date__lt=timezone.localdate())
+        return qs
+
+    def _input(self, partial: bool):
+        payload = DocumentInputSerializer(data=self.request.data, partial=partial)
+        payload.is_valid(raise_exception=True)
+        data = dict(payload.validated_data)
+        lines = data.pop('lines', None)
+        channel = data.get('sales_channel')
+        if channel is not None:
+            from apps.rbac.services import visible_sales_channel_ids
+            allowed = visible_sales_channel_ids(self.request.user)
+            if allowed is not None and channel.id not in allowed:
+                raise ValidationError({'sales_channel': 'This warehouse is outside your scope.'})
+        return data, lines
+
+    def create(self, request, *args, **kwargs):
+        data, lines = self._input(partial=False)
+        doc_type = data.get('doc_type')
+        if doc_type not in DOC_PERMISSION:
+            return Response({'doc_type': ['Choose a purchase or a wholesale sale.']}, status=400)
+        self.require(DOC_PERMISSION[doc_type])
+        try:
+            document = PartnerDocumentService.save_draft(
+                None, company=self.active_company(), data=data, lines=lines or [], actor=request.user,
+            )
+        except PartnerError as exc:
+            return self.business_error(exc)
+        return Response(PartnerDocumentDetailSerializer(document).data, status=status.HTTP_201_CREATED)
+
+    def update(self, request, *args, **kwargs):
+        document = self.get_object()
+        self.require(DOC_PERMISSION[document.doc_type])
+        data, lines = self._input(partial=True)
+        data.pop('doc_type', None)  # a draft keeps its type
+        if lines is None:
+            lines = [
+                {
+                    'product': line.product, 'description': line.description,
+                    'quantity': line.quantity, 'unit_price_ht': line.unit_price_ht,
+                    'discount_percent': line.discount_percent, 'tva_rate': line.tva_rate,
+                }
+                for line in document.lines.select_related('product')
+            ]
+        try:
+            document = PartnerDocumentService.save_draft(
+                document, company=document.company, data=data, lines=lines, actor=request.user,
+            )
+        except PartnerError as exc:
+            return self.business_error(exc)
+        return Response(PartnerDocumentDetailSerializer(self.get_queryset().get(pk=document.pk)).data)
+
+    def destroy(self, request, *args, **kwargs):
+        document = self.get_object()
+        self.require(DOC_PERMISSION[document.doc_type])
+        if document.status != PartnerDocument.Status.DRAFT:
+            return Response(
+                {'detail': 'Only a draft can be deleted. Cancel a validated document instead.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        document.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @action(detail=True, methods=['post'])
+    def validate(self, request, pk=None):
+        document = self.get_object()
+        self.require(DOC_PERMISSION[document.doc_type])
+        try:
+            PartnerDocumentService.validate(document, actor=request.user)
+        except PartnerError as exc:
+            return self.business_error(exc)
+        return Response(PartnerDocumentDetailSerializer(self.get_queryset().get(pk=document.pk)).data)
+
+    @action(detail=True, methods=['post'])
+    def cancel(self, request, pk=None):
+        document = self.get_object()
+        self.require(DOC_PERMISSION[document.doc_type])
+        payload = CancelInputSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        try:
+            PartnerDocumentService.cancel(
+                document, actor=request.user, reason=payload.validated_data.get('reason', ''),
+            )
+        except PartnerError as exc:
+            return self.business_error(exc)
+        return Response(PartnerDocumentDetailSerializer(self.get_queryset().get(pk=document.pk)).data)
+
+
+class PartnerPaymentViewSet(
+    DocumentAccessMixin, CompanyScopedMixin,
+    mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.CreateModelMixin,
+    viewsets.GenericViewSet,
+):
+    serializer_class = PartnerPaymentSerializer
+    write_codenames = ('manage_partner_payments',)
+    search_fields = ['reference', 'partner__name', 'document__number', 'bank']
+    ordering_fields = ['date', 'due_date', 'amount', 'created_at']
+    ordering = ['-date', '-id']
+
+    def get_queryset(self):
+        qs = self.scope(
+            PartnerPayment.objects.select_related('partner', 'document', 'created_by'),
+        ).filter(document__doc_type__in=self.viewable_doc_types())
+        params = self.request.query_params
+        for field in ('partner', 'document'):
+            if params.get(field):
+                qs = qs.filter(**{f'{field}_id': params[field]})
+        for field in ('method', 'status'):
+            if params.get(field):
+                qs = qs.filter(**{field: params[field].upper()})
+        direction = (params.get('direction') or '').lower()
+        if direction == 'in':
+            qs = qs.filter(document__doc_type=PartnerDocument.DocType.SALE)
+        elif direction == 'out':
+            qs = qs.filter(document__doc_type=PartnerDocument.DocType.PURCHASE)
+        if params.get('upcoming') in ('1', 'true'):
+            qs = qs.filter(
+                status=PartnerPayment.Status.VALID, due_date__gte=timezone.localdate(),
+                method__in=[PartnerPayment.Method.CHEQUE, PartnerPayment.Method.TRAITE],
+            ).order_by('due_date', 'id')
+        return qs
+
+    def create(self, request, *args, **kwargs):
+        payload = PaymentInputSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        data = dict(payload.validated_data)
+        document = data.pop('document')
+        visible = PartnerDocument.objects.filter(pk=document.pk, doc_type__in=self.viewable_doc_types())
+        if not self.scope(visible).exists():
+            return Response({'document': ['Document not found.']}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            payment = PartnerPaymentService.record(document, data=data, actor=request.user)
+        except PartnerError as exc:
+            return self.business_error(exc)
+        return Response(self.get_serializer(payment).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=['post'])
+    def cancel(self, request, pk=None):
+        payment = self.get_object()
+        payload = CancelInputSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        try:
+            payment = PartnerPaymentService.cancel(
+                payment, actor=request.user, reason=payload.validated_data.get('reason', ''),
+            )
+        except PartnerError as exc:
+            return self.business_error(exc)
+        return Response(self.get_serializer(payment).data)

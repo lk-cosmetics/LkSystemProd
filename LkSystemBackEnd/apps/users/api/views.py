@@ -313,6 +313,21 @@ class UserViewSet(viewsets.ModelViewSet):
         ).distinct()
 
     # ── Authorization for destructive / privileged actions on OTHER users ──
+    # Fields that scope or authorize an account. Nobody sets them on their own
+    # account (that would be self-escalation: every brand, leaving their sales
+    # point, reactivating themselves); someone above them does.
+    SELF_RESTRICTED_FIELDS = (
+        'current_company', 'allowed_brands', 'assigned_sales_channel',
+        'is_active', 'is_staff', 'is_superuser', 'matricule',
+    )
+
+    @classmethod
+    def _without_restricted_fields(cls, data):
+        data = data.copy()
+        for field in cls.SELF_RESTRICTED_FIELDS:
+            data.pop(field, None)
+        return data
+
     def _authz_manage_user(self, actor, target, *, codename, allow_self):
         """Authorize ``actor`` deleting / admin-editing ``target``.
 
@@ -373,12 +388,24 @@ class UserViewSet(viewsets.ModelViewSet):
         return super().destroy(request, *args, **kwargs)
 
     def update(self, request, *args, **kwargs):
-        """Admin-edit another user (PUT/PATCH) — gated by ``edit_users`` + privilege guard."""
+        """Admin-edit a user (PUT/PATCH) — gated by ``edit_users`` + privilege guard.
+
+        Editing your own account here follows the ``/me`` rules: the fields
+        that scope or authorize an account are ignored (superusers excepted).
+        """
+        target = self.get_object()
         self._authz_manage_user(
-            request.user, self.get_object(),
-            codename='edit_users', allow_self=True,
+            request.user, target, codename='edit_users', allow_self=True,
         )
-        return super().update(request, *args, **kwargs)
+        if target.id != request.user.id or request.user.is_superuser:
+            return super().update(request, *args, **kwargs)
+        serializer = self.get_serializer(
+            target, data=self._without_restricted_fields(request.data),
+            partial=kwargs.get('partial', False),
+        )
+        serializer.is_valid(raise_exception=True)
+        self.perform_update(serializer)
+        return Response(serializer.data)
 
     @extend_schema(
         tags=['Users'],
@@ -414,13 +441,7 @@ Get or update the currently authenticated user details.
         # themselves. ``assigned_sales_channel`` confines an operational account
         # to a sales point, so self-service editing would let a Cashier/Employee
         # re-scope their own data — it belongs with company/role/brands here.
-        data = request.data.copy()
-        restricted_fields = [
-            'current_company', 'allowed_brands', 'assigned_sales_channel',
-            'is_active', 'is_staff', 'is_superuser', 'matricule',
-        ]
-        for field in restricted_fields:
-            data.pop(field, None)
+        data = self._without_restricted_fields(request.data)
         
         serializer = UpdateUserSerializer(
             user,
@@ -600,32 +621,26 @@ Change the password for a user with role-based permission hierarchy.
         if requesting_user.is_superuser:
             return True, 'superadmin'
 
-        # Permission-based: ``edit_users`` at the right scope wins.
-        # Replaces the brittle hardcoded role-name ladder (SUPER ADMIN /
-        # CEO / MANAGER) that silently broke as soon as a role was
-        # renamed via the UI.
+        # ``edit_users`` at the target's scope, with the same privilege guard
+        # as editing or deleting the user: nobody resets the password of a
+        # platform admin or of someone whose permissions exceed their own —
+        # that is an account takeover (e.g. a Manager resetting the CEO's).
+        from rest_framework.exceptions import PermissionDenied
         from apps.rbac.services import PermissionService
+
+        try:
+            self._authz_manage_user(
+                requesting_user, target_user, codename='edit_users', allow_self=False,
+            )
+        except PermissionDenied:
+            return False, 'insufficient_permissions'
 
         target_company = getattr(target_user, 'current_company', None)
         if target_company and PermissionService.has_permission(
             requesting_user, 'edit_users', company=target_company,
         ):
             return True, 'company_edit_users'
-
-        target_brand_ids = set(target_user.allowed_brands.values_list('id', flat=True))
-        if target_brand_ids:
-            requester_brand_ids = set(
-                requesting_user.allowed_brands.values_list('id', flat=True)
-            )
-            shared = target_brand_ids & requester_brand_ids
-            from apps.brands.models import Brand
-            for brand in Brand.objects.filter(pk__in=shared):
-                if PermissionService.has_permission(
-                    requesting_user, 'edit_users', brand=brand,
-                ):
-                    return True, 'brand_edit_users'
-
-        return False, 'insufficient_permissions'
+        return True, 'brand_edit_users'
     
     @extend_schema(
         tags=['Users'],
