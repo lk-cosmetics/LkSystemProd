@@ -41,6 +41,43 @@ class ClientMatriculeFiscaleTests(TestCase):
         self.assertEqual(client.matricule_fiscale, '')
 
 
+class GlobalAdminClientCreateTests(TestCase):
+    """A global admin (no active company) creating a client from the Clients
+    page: the client takes the chosen brand's company instead of being saved
+    without one."""
+
+    def setUp(self):
+        from django.contrib.auth import get_user_model
+        from rest_framework.test import APIRequestFactory
+        self.company = Company.objects.create(name='Glob Co', abbreviation='GC')
+        self.brand = Brand.objects.create(company=self.company, name='GB')
+        self.admin = get_user_model().objects.create_user(
+            matricule='GADM', email='gadm@x.com', password='x',
+        )
+        self.admin.is_superuser = True
+        self.admin.save(update_fields=['is_superuser'])
+        self.factory = APIRequestFactory()
+
+    def _create(self, payload):
+        from rest_framework.test import force_authenticate
+        from apps.clients.views import ClientViewSet
+        request = self.factory.post('/api/v1/clients/', payload, format='json')
+        force_authenticate(request, user=self.admin)
+        return ClientViewSet.as_view({'post': 'create'})(request)
+
+    def test_client_takes_the_brand_company(self):
+        resp = self._create({
+            'brand': self.brand.id, 'first_name': 'Amal', 'phone': '24512995', 'email': 'amal@mail.tn',
+        })
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertEqual(Client.objects.get(phone_normalized='24512995').company, self.company)
+
+    def test_duplicate_email_in_that_company_is_a_400(self):
+        Client.objects.create(company=self.company, email='amal@mail.tn', first_name='A')
+        resp = self._create({'brand': self.brand.id, 'first_name': 'Amal', 'email': 'amal@mail.tn'})
+        self.assertEqual(resp.status_code, 400, resp.data)
+
+
 class POSClientCreateIdempotencyTests(TestCase):
     """create-from-pos must never dead-end on a duplicate: it selects the
     existing client (matched by normalized phone, then email) and flags

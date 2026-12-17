@@ -249,9 +249,6 @@ class OrderIngestionService:
         ):
             return self._refresh_wc_tracking(order, payload, created_by), False
 
-        # Track original status for tracking WooCommerce order completion
-        original_status = order.status if not is_new else None
-
         # 3. client auto-registration
         billing = payload.get('billing', {})
         client  = self._resolve_or_create_client(billing, company, sales_channel, source)
@@ -325,23 +322,9 @@ class OrderIngestionService:
         # 7. reconcile inventory movements for order status/line changes
         self._sync_inventory_movements(order, lines, sales_channel, created_by)
 
-        # 8. increment client's order count
-        # - For new orders (any source): always increment
-        # - For WooCommerce updates: increment if status changed to COMPLETED
-        should_increment = (
-            (is_new and client) or
-            (not is_new and client and source == Order.Source.WOOCOMMERCE
-             and original_status != Order.Status.DONE
-             and order.status == Order.Status.DONE)
-        )
-        
-        if should_increment:
-            client.number_of_orders = (client.number_of_orders or 0) + 1
-            client.save(update_fields=['number_of_orders', 'updated_at'])
-            logger.info(
-                "Client order count updated: client=%s now has %d orders",
-                client.id, client.number_of_orders
-            )
+        # 8. The client's counters (number_of_orders, points...) are derived from
+        # its orders by Client.recalculate_metrics, which the order post_save
+        # signal runs: never increment them here (that double-counted).
 
         # 9. auto-assign brand-new WooCommerce/API imports to a pool employee.
         # Best-effort, savepoint-isolated: a failure here must never roll back

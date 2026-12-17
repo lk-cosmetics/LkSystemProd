@@ -136,6 +136,19 @@ class ClientViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
             if provided is not None and allowed is not None and provided.id not in allowed:
                 serializer.validated_data['brand'] = None
 
+        if extra['company'] is None:
+            # A global admin has no active company: take the chosen brand's.
+            # A company-less client is invisible to that company, and its phone
+            # then collides with the company's own WooCommerce imports.
+            brand = serializer.validated_data.get('brand')
+            if brand is not None:
+                extra['company'] = brand.company
+                email = serializer.validated_data.get('email')
+                # The serializer checked email uniqueness without a company.
+                if email and Client.objects.filter(company=brand.company, email=email).exists():
+                    from rest_framework.exceptions import ValidationError
+                    raise ValidationError({'email': 'A client with this email already exists.'})
+
         serializer.save(**extra)
 
     @action(detail=False, methods=['post'], url_path='create-from-pos')

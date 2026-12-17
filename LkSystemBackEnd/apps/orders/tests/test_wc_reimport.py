@@ -17,6 +17,7 @@ from unittest.mock import patch
 from django.test import TestCase
 
 from apps.brands.models import Brand
+from apps.clients.models import Client
 from apps.company.models import Company
 from apps.inventory.models import SalesChannelInventory
 from apps.orders.handlers import ingest_wc_order
@@ -95,6 +96,10 @@ class WooCommerceReimportTests(TestCase):
         self.reimport(modified=LATER, address='Rue 2')
         self.order.refresh_from_db()
         self.assertEqual(self.order.billing_address_1, 'Rue 2')
+
+    def test_client_order_count_is_not_double_counted(self):
+        self.reimport(modified=LATER, address='Rue 2')
+        self.assertEqual(Client.objects.get(pk=self.order.client_id).number_of_orders, 1)
 
     def test_stale_or_duplicate_payload_is_ignored(self):
         self.reimport(modified=EARLIER, address='Rue 0')
