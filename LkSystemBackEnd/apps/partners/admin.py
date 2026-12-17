@@ -1,6 +1,13 @@
 from django.contrib import admin
 
-from .models import Partner, PartnerDocument, PartnerDocumentLine, PartnerPayment
+from .models import (
+    Partner,
+    PartnerAttachment,
+    PartnerDocument,
+    PartnerDocumentLine,
+    PartnerPayment,
+    PartnerSettings,
+)
 
 
 @admin.register(Partner)
@@ -31,3 +38,15 @@ class PartnerPaymentAdmin(admin.ModelAdmin):
     list_filter = ('method', 'status', 'company')
     search_fields = ('reference', 'partner__name', 'document__number')
     raw_id_fields = ('partner', 'document')
+
+
+@admin.register(PartnerSettings)
+class PartnerSettingsAdmin(admin.ModelAdmin):
+    list_display = ('company', 'timbre', 'purchase_rs_rate', 'purchase_rs_threshold', 'sale_rs_rate', 'updated_at')
+
+
+@admin.register(PartnerAttachment)
+class PartnerAttachmentAdmin(admin.ModelAdmin):
+    list_display = ('original_name', 'company', 'document', 'payment', 'size', 'created_at')
+    list_filter = ('company',)
+    raw_id_fields = ('document', 'payment', 'uploaded_by')

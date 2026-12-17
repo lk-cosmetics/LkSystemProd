@@ -10,6 +10,9 @@ Business rules for partner documents and payments.
 * A payment settles ONE validated document and can never exceed what is left
   to pay on it. ``PartnerDocument.amount_paid`` is recomputed from the valid
   payments under a row lock every time a payment is recorded or cancelled.
+* A new draft takes the company's ``PartnerSettings`` (timbre, FODEC, line
+  TVA) and a draft's suggested retenue follows them until it is validated; a
+  validated document keeps its own values for good.
 """
 
 from __future__ import annotations
@@ -22,8 +25,8 @@ from django.db import transaction
 from django.db.models import Sum
 from django.utils import timezone
 
-from .models import Partner, PartnerDocument, PartnerDocumentLine, PartnerPayment
-from .tax import ZERO, LineInput, compute_document, money, suggested_rs_rate
+from .models import Partner, PartnerDocument, PartnerDocumentLine, PartnerPayment, PartnerSettings
+from .tax import DEFAULT_TVA_RATE, ZERO, LineInput, compute_document, money, suggested_rs_rate
 
 
 class PartnerError(Exception):
@@ -75,6 +78,13 @@ class PartnerDocumentService:
             if document.doc_type not in PartnerDocument.DocType.values:
                 raise PartnerError('Choose a purchase or a wholesale sale.', 'doc_type')
 
+        defaults = PartnerSettings.get_for(company)
+        if document.pk is None:
+            # A new draft starts from the company's defaults; the payload
+            # below may still override them.
+            document.timbre = defaults.timbre
+            document.fodec_rate = defaults.default_fodec_rate
+
         partner = data.get('partner') or getattr(document, 'partner', None)
         cls._check_partner(partner, company, document.doc_type)
         document.partner = partner
@@ -101,8 +111,8 @@ class PartnerDocumentService:
         if 'rs_rate' in data:
             document.rs_rate = None if data['rs_rate'] in (None, '') else cls._rate(data['rs_rate'], 'rs_rate')
 
-        line_objs = cls._build_lines(lines, company)
-        cls._apply_totals(document, line_objs)
+        line_objs = cls._build_lines(lines, company, default_tva_rate=defaults.default_tva_rate)
+        cls._apply_totals(document, line_objs, defaults)
         document.save()
         document.lines.all().delete()
         for position, line in enumerate(line_objs):
@@ -132,7 +142,9 @@ class PartnerDocumentService:
             raise PartnerError('This partner is not a wholesale customer.', 'partner')
 
     @classmethod
-    def _build_lines(cls, lines: list[dict], company) -> list[PartnerDocumentLine]:
+    def _build_lines(
+        cls, lines: list[dict], company, default_tva_rate=DEFAULT_TVA_RATE,
+    ) -> list[PartnerDocumentLine]:
         built = []
         for index, raw in enumerate(lines or []):
             product = raw.get('product')
@@ -162,22 +174,32 @@ class PartnerDocumentService:
                 quantity=quantity,
                 unit_price_ht=price,
                 discount_percent=cls._rate(raw.get('discount_percent'), 'lines'),
-                tva_rate=cls._rate(raw.get('tva_rate', '19'), 'lines'),
+                tva_rate=cls._rate(
+                    default_tva_rate if raw.get('tva_rate') in (None, '') else raw['tva_rate'], 'lines',
+                ),
             ))
         return built
 
     @staticmethod
-    def _apply_totals(document: PartnerDocument, lines: list[PartnerDocumentLine]) -> None:
+    def _apply_totals(
+        document: PartnerDocument, lines: list[PartnerDocumentLine], defaults: PartnerSettings | None = None,
+    ) -> None:
         inputs = [
             LineInput(l.quantity, l.unit_price_ht, l.discount_percent, l.tva_rate) for l in lines
         ]
         rate = document.rs_rate
         if rate is None:
+            if defaults is None:
+                defaults = PartnerSettings.get_for(document.company_id)
+            is_purchase = document.doc_type == PartnerDocument.DocType.PURCHASE
+            general_rate, threshold = defaults.rs_rule(is_purchase=is_purchase)
             before_rs = compute_document(inputs, fodec_rate=document.fodec_rate, timbre=document.timbre)
             rate = suggested_rs_rate(
                 partner_rs_rate=document.partner.rs_rate,
-                is_purchase=document.doc_type == PartnerDocument.DocType.PURCHASE,
+                is_purchase=is_purchase,
                 total_ttc=before_rs.total_ttc,
+                general_rate=general_rate,
+                threshold=threshold,
             )
         totals = compute_document(
             inputs, fodec_rate=document.fodec_rate, timbre=document.timbre, rs_rate=rate,

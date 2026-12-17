@@ -5,7 +5,14 @@ from rest_framework import serializers
 from apps.products.models import Product
 from apps.sales_channels.models import SalesChannel
 
-from .models import Partner, PartnerDocument, PartnerDocumentLine, PartnerPayment
+from .models import (
+    Partner,
+    PartnerAttachment,
+    PartnerDocument,
+    PartnerDocumentLine,
+    PartnerPayment,
+    PartnerSettings,
+)
 
 MONEY_FIELD = {'max_digits': 14, 'decimal_places': 3}
 
@@ -86,12 +93,40 @@ class PartnerDocumentLineSerializer(serializers.ModelSerializer):
         ]
 
 
+def _user_name(user):
+    return (user.get_full_name() or user.email) if user else None
+
+
+def _attachments_count(obj) -> int:
+    """Annotated by the list views, else counted from the prefetch or the DB."""
+    count = getattr(obj, 'attachments_count', None)
+    if count is not None:
+        return count
+    prefetched = getattr(obj, '_prefetched_objects_cache', {})
+    if 'attachments' in prefetched:
+        return len(prefetched['attachments'])
+    return obj.attachments.count()
+
+
+class PartnerAttachmentSerializer(serializers.ModelSerializer):
+    uploaded_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = PartnerAttachment
+        fields = ['id', 'original_name', 'content_type', 'size', 'original_size', 'created_at', 'uploaded_by_name']
+        read_only_fields = fields
+
+    def get_uploaded_by_name(self, obj):
+        return _user_name(obj.uploaded_by)
+
+
 class PartnerPaymentSerializer(serializers.ModelSerializer):
     partner_name = serializers.CharField(source='partner.name', read_only=True)
     document_number = serializers.CharField(source='document.number', read_only=True)
     doc_type = serializers.CharField(source='document.doc_type', read_only=True)
     method_display = serializers.CharField(source='get_method_display', read_only=True)
     created_by_name = serializers.SerializerMethodField()
+    attachments_count = serializers.SerializerMethodField()
 
     class Meta:
         model = PartnerPayment
@@ -99,12 +134,25 @@ class PartnerPaymentSerializer(serializers.ModelSerializer):
             'id', 'partner', 'partner_name', 'document', 'document_number', 'doc_type',
             'amount', 'method', 'method_display', 'reference', 'bank', 'date', 'due_date',
             'status', 'notes', 'cancel_reason', 'created_by_name', 'created_at', 'cancelled_at',
+            'attachments_count',
         ]
         read_only_fields = fields
 
     def get_created_by_name(self, obj):
-        user = obj.created_by
-        return (user.get_full_name() or user.email) if user else None
+        return _user_name(obj.created_by)
+
+    def get_attachments_count(self, obj):
+        return _attachments_count(obj)
+
+
+class PartnerPaymentWithAttachmentsSerializer(PartnerPaymentSerializer):
+    """A payment inside a document's detail, with its justificatifs."""
+
+    attachments = PartnerAttachmentSerializer(many=True, read_only=True)
+
+    class Meta(PartnerPaymentSerializer.Meta):
+        fields = PartnerPaymentSerializer.Meta.fields + ['attachments']
+        read_only_fields = fields
 
 
 class PartnerDocumentSerializer(serializers.ModelSerializer):
@@ -114,6 +162,7 @@ class PartnerDocumentSerializer(serializers.ModelSerializer):
     remaining = serializers.DecimalField(**MONEY_FIELD, read_only=True)
     payment_status = serializers.CharField(read_only=True)
     lines_count = serializers.SerializerMethodField()
+    attachments_count = serializers.SerializerMethodField()
 
     class Meta:
         model = PartnerDocument
@@ -122,8 +171,8 @@ class PartnerDocumentSerializer(serializers.ModelSerializer):
             'partner', 'partner_name', 'partner_reference', 'sales_channel', 'sales_channel_name',
             'date', 'due_date', 'fodec_rate', 'timbre', 'rs_rate', 'rs_rate_applied',
             'total_ht', 'total_fodec', 'total_tva', 'total_ttc', 'rs_amount', 'net_to_pay',
-            'amount_paid', 'remaining', 'payment_status', 'lines_count', 'notes', 'cancel_reason',
-            'validated_at', 'cancelled_at', 'created_at', 'updated_at',
+            'amount_paid', 'remaining', 'payment_status', 'lines_count', 'attachments_count',
+            'notes', 'cancel_reason', 'validated_at', 'cancelled_at', 'created_at', 'updated_at',
         ]
         read_only_fields = fields
 
@@ -131,16 +180,20 @@ class PartnerDocumentSerializer(serializers.ModelSerializer):
         count = getattr(obj, 'lines_count', None)
         return count if count is not None else obj.lines.count()
 
+    def get_attachments_count(self, obj):
+        return _attachments_count(obj)
+
 
 class PartnerDocumentDetailSerializer(PartnerDocumentSerializer):
     lines = PartnerDocumentLineSerializer(many=True, read_only=True)
-    payments = PartnerPaymentSerializer(many=True, read_only=True)
+    payments = PartnerPaymentWithAttachmentsSerializer(many=True, read_only=True)
+    attachments = PartnerAttachmentSerializer(many=True, read_only=True)
     tva_breakdown = serializers.SerializerMethodField()
     partner_detail = serializers.SerializerMethodField()
 
     class Meta(PartnerDocumentSerializer.Meta):
         fields = PartnerDocumentSerializer.Meta.fields + [
-            'lines', 'payments', 'tva_breakdown', 'partner_detail',
+            'lines', 'payments', 'attachments', 'tva_breakdown', 'partner_detail',
         ]
         read_only_fields = fields
 
@@ -172,7 +225,8 @@ class DocumentLineInputSerializer(serializers.Serializer):
     quantity = serializers.IntegerField(min_value=1)
     unit_price_ht = serializers.DecimalField(max_digits=14, decimal_places=3, min_value=Decimal('0'))
     discount_percent = serializers.DecimalField(max_digits=5, decimal_places=2, required=False, default=Decimal('0'))
-    tva_rate = serializers.DecimalField(max_digits=5, decimal_places=2, required=False, default=Decimal('19'))
+    # Absent: the company's default TVA rate (PartnerSettings).
+    tva_rate = serializers.DecimalField(max_digits=5, decimal_places=2, required=False, allow_null=True)
 
 
 class DocumentInputSerializer(serializers.Serializer):
@@ -211,3 +265,27 @@ class PaymentInputSerializer(serializers.Serializer):
 
 class CancelInputSerializer(serializers.Serializer):
     reason = serializers.CharField(required=False, allow_blank=True)
+
+
+_PERCENT = {'min_value': Decimal('0'), 'max_value': Decimal('100')}
+
+
+class PartnerSettingsSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = PartnerSettings
+        fields = [
+            'timbre', 'default_tva_rate', 'default_fodec_rate',
+            'purchase_rs_rate', 'purchase_rs_threshold', 'sale_rs_rate', 'sale_rs_threshold',
+            'default_payment_terms_days', 'updated_at',
+        ]
+        read_only_fields = ['updated_at']
+        extra_kwargs = {
+            'timbre': _PERCENT,
+            'default_tva_rate': _PERCENT,
+            'default_fodec_rate': _PERCENT,
+            'purchase_rs_rate': _PERCENT,
+            'sale_rs_rate': _PERCENT,
+            'purchase_rs_threshold': {'min_value': Decimal('0')},
+            'sale_rs_threshold': {'min_value': Decimal('0')},
+            'default_payment_terms_days': {'min_value': 0, 'max_value': 365},
+        }
