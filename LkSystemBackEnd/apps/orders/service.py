@@ -34,12 +34,12 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Optional, Dict, Any, Tuple, List
 
 from django.db import models, transaction, IntegrityError
-from django.db.models import Q
+from django.db.models import F, Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from apps.clients.models import Client
-from apps.clients.utils import normalize_tunisian_phone
+from apps.clients.utils import phone_identity_key
 from apps.company.models import Company
 from apps.inventory.models import SalesChannelInventory, InventoryMovement
 from apps.orders.models import Order, OrderLine, OrderSyncEvent
@@ -84,7 +84,8 @@ class OrderIngestionService:
         # Cache key: (channel_id, wc_pid) → Product | None
         # Scoped to channel so products from different stores never collide.
         self._product_cache: Dict[Tuple[int, Any], Optional[Product]] = {}
-        self._client_cache: Dict[str, Optional[Client]] = {}   # email → Client
+        # Cache key: ('phone', identity key) or ('email', address) → Client
+        self._client_cache: Dict[Tuple[str, str], Client] = {}
         self._existing_order_ids: Optional[set] = None         # pre-fetched ext IDs
         self._existing_orders: Dict[str, Order] = {}           # ext ID → Order
 
@@ -143,16 +144,20 @@ class OrderIngestionService:
             ).distinct()
         }
 
-        # ── 3. Pre-fetch existing clients by email (1 query) ───────────────
-        emails = set()
+        # ── 3. Pre-fetch existing clients by phone and email (1 query) ─────
+        phones, emails = set(), set()
         for o in wc_orders:
-            email = (o.get('billing', {}).get('email') or '').strip().lower()
+            billing = o.get('billing') or {}
+            phone_key = phone_identity_key(billing.get('phone'))
+            if phone_key:
+                phones.add(phone_key)
+            email = (billing.get('email') or '').strip().lower()
             if email:
                 emails.add(email)
-        instance._client_cache = {
-            c.email: c
-            for c in Client.objects.filter(company=company, email__in=emails)
-        }
+        for existing in cls._client_scope(company).filter(
+            Q(phone_normalized__in=phones) | Q(email__in=emails)
+        ):
+            instance._remember_client(existing)
 
         # ── 4. Process orders ──────────────────────────────────────────────
         created = updated = errors = 0
@@ -589,32 +594,29 @@ class OrderIngestionService:
         from apps.orders.delivery_service import canonical_governorate_name
         email = (billing.get('email') or '').strip().lower() or None
         phone = (billing.get('phone') or '').strip() or None
-        phone_normalized = normalize_tunisian_phone(phone)
+        phone_key = phone_identity_key(phone)
 
         if not email and not phone:
             return None
 
-        # In-memory cache (keyed by email, scoped to this instance/run)
-        if email and email in self._client_cache:
-            return self._client_cache[email]
-
-        # DB lookup — email first, phone fallback
-        client = None
-        if email:
-            client = Client.objects.filter(company=company, email=email).first()
-        if client is None and phone_normalized:
-            client = Client.objects.filter(company=company, phone_normalized=phone_normalized).first()
+        # This run's cache first (same priority as the DB lookup), then the DB.
+        client = next(
+            (self._client_cache[key] for key in self._client_keys(phone_key, email)
+             if key in self._client_cache),
+            None,
+        ) or self._find_client(company, phone_key, email)
 
         if client is not None:
             wc_cid = billing.get('customer_id')
             update_fields = []
+            if self._adopt(client, company):
+                update_fields.append('company')
             if wc_cid and not client.wc_customer_id:
                 client.wc_customer_id = wc_cid
                 update_fields.append('wc_customer_id')
             for field, value in {
                 'first_name': billing.get('first_name', ''),
                 'last_name': billing.get('last_name', ''),
-                'phone': phone,
                 'address': billing.get('address_1', ''),
                 'state': canonical_governorate_name(billing.get('state', '')),
                 'postcode': billing.get('postcode', ''),
@@ -623,6 +625,11 @@ class OrderIngestionService:
                 if value and not getattr(client, field):
                     setattr(client, field, value)
                     update_fields.append(field)
+            # Client.phone is unique across every company: fill an empty number
+            # only if nobody holds it, never take it from another client.
+            if phone and not client.phone and not self._phone_taken(phone):
+                client.phone = phone
+                update_fields.append('phone')
             # Backfill the brand from the order's sales channel when missing —
             # WooCommerce-imported clients previously had no brand attributed.
             if getattr(sales_channel, 'brand_id', None) and not client.brand_id:
@@ -630,8 +637,7 @@ class OrderIngestionService:
                 update_fields.append('brand')
             if update_fields:
                 client.save(update_fields=[*update_fields, 'phone_normalized', 'updated_at'])
-            if email:
-                self._client_cache[email] = client
+            self._remember_client(client)
             return client
 
         # Create — guard against concurrent duplicate inserts
@@ -650,11 +656,22 @@ class OrderIngestionService:
             # for WooCommerce imports).
             'brand':         sales_channel.brand,
         }
-        
+
+        # The number belongs to a client this company can't reuse (another
+        # company's customer, or a placeholder such as '00000000'). Client.phone
+        # is unique across every company, so register without it; the order
+        # still keeps billing_phone for the courier.
+        if self._phone_taken(phone):
+            logger.warning(
+                "Phone %s already belongs to another client; registering the "
+                "new client of company=%s without it", phone, company.id,
+            )
+            defaults['phone'] = None
+
         # ─── Generate default email if missing ────────────────────────────────
         if not email:
             email = self._generate_default_email(phone, company, defaults)
-        
+
         try:
             with transaction.atomic():
                 client = Client.objects.create(
@@ -662,15 +679,11 @@ class OrderIngestionService:
                 )
             logger.info(
                 "Auto-registered client email=%s phone=%s company=%s",
-                email, phone, company.id,
+                email, defaults['phone'], company.id,
             )
         except IntegrityError:
             # Race condition — another concurrent request won the INSERT
-            client = None
-            if email:
-                client = Client.objects.filter(company=company, email=email).first()
-            if client is None and phone_normalized:
-                client = Client.objects.filter(company=company, phone_normalized=phone_normalized).first()
+            client = self._find_client(company, phone_key, email)
             if client is None:
                 logger.error(
                     "IntegrityError creating client but could not find "
@@ -682,16 +695,65 @@ class OrderIngestionService:
                 client.id,
             )
 
-        if email:
-            self._client_cache[email] = client
+        self._remember_client(client)
         return client
-    
+
+    @staticmethod
+    def _client_scope(company: Company):
+        """Clients an order of ``company`` may attach to: the company's own,
+        then unclaimed ones (saved without a company, e.g. by a global admin)
+        unless their brand belongs to another company."""
+        unclaimed = Q(company__isnull=True) & (Q(brand__isnull=True) | Q(brand__company=company))
+        return Client.objects.filter(Q(company=company) | unclaimed).order_by(
+            F('company').asc(nulls_last=True), '-created_at',
+        )
+
+    @classmethod
+    def _find_client(cls, company: Company, phone_key: str, email: Optional[str]) -> Optional[Client]:
+        """Phone first, then e-mail — the same order as the POS.
+
+        The phone is the customer's identity in Tunisian e-commerce (cash on
+        delivery, courier calls, the refusal-based auto-block), while e-mails
+        are often missing or invented at checkout.
+        """
+        clients = cls._client_scope(company)
+        if phone_key:
+            client = clients.filter(phone_normalized=phone_key).first()
+            if client is not None:
+                return client
+        return clients.filter(email=email).first() if email else None
+
+    @staticmethod
+    def _client_keys(phone_key: str, email: Optional[str]) -> List[Tuple[str, str]]:
+        """Cache keys, in the same priority order as ``_find_client``."""
+        return [key for key in (('phone', phone_key), ('email', email)) if key[1]]
+
+    def _remember_client(self, client: Client) -> None:
+        for key in self._client_keys(phone_identity_key(client.phone), client.email):
+            self._client_cache.setdefault(key, client)
+
+    @staticmethod
+    def _adopt(client: Client, company: Company) -> bool:
+        """Claim a client saved without a company, as the POS does — unless
+        this company already has a client with that e-mail."""
+        if client.company_id is not None:
+            return False
+        if Client.objects.filter(company=company, email=client.email).exists():
+            return False
+        client.company = company
+        return True
+
+    @staticmethod
+    def _phone_taken(phone: Optional[str]) -> bool:
+        """Whether any client, in any company, already holds this exact number."""
+        return bool(phone) and Client.objects.filter(phone=phone).exists()
+
     def _generate_default_email(self, phone: Optional[str], company: Company, billing_data: dict) -> str:
         """
         Generate a default email when order has no email address.
         
         Strategies:
-        1. If phone exists: use phone@noemail.company.abbreviation (e.g., 97835030@noemail.test)
+        1. If the phone identifies the customer: use phone@noemail.company.abbreviation (e.g., 97835030@noemail.test)
         2. Otherwise: use uuid@noemail.company.abbreviation
         
         Returns:
@@ -699,10 +761,10 @@ class OrderIngestionService:
         """
         company_abbr = (company.abbreviation or 'local').lower()
         
-        # Strategy 1: Use phone if available
-        if phone:
-            clean_phone = normalize_tunisian_phone(phone)
-            return f"{clean_phone}@noemail.{company_abbr}"
+        # Strategy 1: Use the phone when it identifies the customer
+        phone_key = phone_identity_key(phone)
+        if phone_key:
+            return f"{phone_key}@noemail.{company_abbr}"
         
         # Strategy 2: Use UUID
         unique_id = str(uuid.uuid4())[:8]
