@@ -20,6 +20,9 @@ import {
   IconCash,
   IconBuildingFactory,
   IconUserCircle,
+  IconAddressBook,
+  IconTruck,
+  IconTruckDelivery,
 } from '@tabler/icons-react';
 import { NavMain } from '@/components/nav-main';
 import { NavSecondary } from '@/components/nav-secondary';
@@ -148,6 +151,27 @@ const navMain = [
     icon: IconUsersGroup,
     requiredPermissions: ['view_clients'],
     page: 'clients',
+  },
+  {
+    title: 'Partners',
+    url: '/dashboard/partners',
+    icon: IconAddressBook,
+    requiredPermissions: ['view_partners'],
+    page: 'partners',
+  },
+  {
+    title: 'Purchases',
+    url: '/dashboard/purchases',
+    icon: IconTruck,
+    requiredPermissions: ['view_purchases'],
+    page: 'purchases',
+  },
+  {
+    title: 'Wholesale',
+    url: '/dashboard/wholesale',
+    icon: IconTruckDelivery,
+    requiredPermissions: ['view_wholesale_sales'],
+    page: 'wholesale',
   },
   {
     title: 'POS',

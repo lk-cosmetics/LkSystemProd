@@ -36,6 +36,9 @@ const PromotionsPage = lazyWithRetry(() => import('@/pages/PromotionsPage'));
 const OrdersPage = lazyWithRetry(() => import('@/pages/OrdersPage'));
 const MyOrdersPage = lazyWithRetry(() => import('@/pages/MyOrdersPage'));
 const InvoicesPage = lazyWithRetry(() => import('@/pages/InvoicesPage'));
+const PartnersPage = lazyWithRetry(() => import('@/pages/PartnersPage'));
+const PurchasesPage = lazyWithRetry(() => import('@/pages/PurchasesPage'));
+const WholesalePage = lazyWithRetry(() => import('@/pages/WholesalePage'));
 const ClientsPage = lazyWithRetry(() => import('@/pages/ClientsPage'));
 const POSPage = lazyWithRetry(() => import('@/pages/POSPage'));
 const NotificationsPage = lazyWithRetry(() => import('@/pages/NotificationsPage'));
@@ -242,6 +245,30 @@ export function AppRouter() {
               element={
                 <RoleGuard requiredPermission="view_clients" page="clients">
                   <ClientsPage />
+                </RoleGuard>
+              }
+            />
+            <Route
+              path="partners"
+              element={
+                <RoleGuard requiredPermission="view_partners" page="partners">
+                  <PartnersPage />
+                </RoleGuard>
+              }
+            />
+            <Route
+              path="purchases"
+              element={
+                <RoleGuard requiredPermission="view_purchases" page="purchases">
+                  <PurchasesPage />
+                </RoleGuard>
+              }
+            />
+            <Route
+              path="wholesale"
+              element={
+                <RoleGuard requiredPermission="view_wholesale_sales" page="wholesale">
+                  <WholesalePage />
                 </RoleGuard>
               }
             />
