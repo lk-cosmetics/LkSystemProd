@@ -58,31 +58,12 @@ import { OrderClientSelector } from './OrderClientSelector';
 import { useCurrentCompany } from '@/hooks/queries/useCompanies';
 import { InvoicePreviewDialog, invoiceFromOrder } from '@/components/invoice';
 import { ClientInfoDialog } from './ClientInfoDialog';
-import { OrderStatusBadge, SyncStatusBadge, orderStatusLabel } from './orderStatusBadges';
-
-// Mirrors the backend OrderStatusService.ALLOWED_TRANSITIONS (server
-// re-validates; this only drives which targets the UI offers).
-export const ALLOWED_NEXT_STATUSES: Record<string, OrderStatus[]> = {
-  new:          ['confirmed', 'not_answered', 'delayed', 'canceled'],
-  not_answered: ['confirmed', 'delayed', 'canceled'],
-  delayed:      ['confirmed', 'not_answered', 'canceled'],
-  confirmed:    ['packaging', 'delayed', 'canceled'],
-  packaging:    ['done', 'canceled'],
-  done:         ['returned'],
-  returned:     [],
-  canceled:     [],
-};
-
-// Terminal statuses can be REOPENED through the audited manual-override
-// endpoint (admin/manager permission) — mirrors the backend
-// ALLOWED_MANUAL_TRANSITIONS reopen entries.
-export const REOPEN_TARGETS: Record<string, OrderStatus[]> = {
-  canceled: ['new', 'confirmed'],
-  returned: ['done'],
-};
+import { OrderStatusBadge, SyncStatusBadge } from './orderStatusBadges';
+import { manualTargetsFor, moveBackLabel } from './OrderMoveBackDialog';
+import { OrderDeleteDialog } from './OrderDeleteDialog';
 import type {
   OrderDetail, OrderLine, OrderEditRequest, OrderLogEntry, OrderDiscountType,
-  ProductListItem, SalesChannel, OrderStatus, OrderStockByChannel,
+  ProductListItem, SalesChannel, OrderStockByChannel,
   POSOrderCreateRequest, Client, OrderSocialSource, DiscountCalculationResult,
   OrderChannelStock,
 } from '@/types';
@@ -434,20 +415,20 @@ function CustomerOverviewTab({
       {!stock ? (
         <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
           <AlertCircle className="size-4 shrink-0" />
-          Stock isn't tracked for this order's channel — availability can't be verified.
+          Stock isn&apos;t tracked for this order&apos;s channel — availability can&apos;t be verified.
         </div>
       ) : shortCount > 0 ? (
         <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" />
           <span>
             <span className="font-semibold">{shortCount} product{shortCount === 1 ? '' : 's'} short</span> on {stock.sales_channel.name}.
-            You can still confirm, but you'll be asked to review first.
+            You can still confirm, but you&apos;ll be asked to review first.
           </span>
         </div>
       ) : hasUntracked ? (
         <div className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
           <AlertCircle className="mt-0.5 size-4 shrink-0" />
-          Some products aren't linked to stock — availability couldn't be fully verified.
+          Some products aren&apos;t linked to stock — availability couldn&apos;t be fully verified.
         </div>
       ) : (
         <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700">
@@ -810,8 +791,12 @@ function ProductSearchSelect({
 
 interface OrderDialogPermissions {
   edit: boolean;
-  /** manual_status_override holders can reopen canceled/returned orders. */
+  /** manual_status_override holders get the audited "Move back / Reopen". */
   manualOverride?: boolean;
+  /** Record an unanswered call (update_unconfirmed_orders). */
+  noAnswer?: boolean;
+  /** Mark a POS-routed order as collected (validate_pos_orders). */
+  validatePos?: boolean;
   confirm: boolean;
   delay: boolean;
   cancel: boolean;
@@ -1319,7 +1304,6 @@ export function PackagingDialog({
 
 function OrderViewMode({
   order,
-  onStatusChange,
   onConfirm,
   onNotAnswered,
   onOpenDelay,
@@ -1327,6 +1311,8 @@ function OrderViewMode({
   onOpenCancel,
   onOpenSendPOS,
   onSendDelivery,
+  onValidatePos,
+  onOpenMoveBack,
   onProcessReturn,
   onPackageOrder,
   onUnpackageOrder,
@@ -1339,7 +1325,6 @@ function OrderViewMode({
   loadingPackagingProducts,
 }: Readonly<{
   order: OrderDetail;
-  onStatusChange: (id: number, status: OrderStatus) => void;
   onConfirm: () => void;
   onNotAnswered: () => void;
   onOpenDelay: () => void;
@@ -1347,12 +1332,14 @@ function OrderViewMode({
   onOpenCancel: () => void;
   onOpenSendPOS: () => void;
   onSendDelivery: () => void;
+  onValidatePos?: () => void;
+  onOpenMoveBack?: () => void;
   onProcessReturn: () => void;
   onPackageOrder: (items: Array<{ product_id: number; quantity: number }>, allowUpdate: boolean) => void;
   onUnpackageOrder: () => void;
   isLoading?: boolean;
   activeAction: string | null;
-  onRunAction: (name: string, action: () => void | Promise<void>) => void;
+  onRunAction: (name: string, action: () => unknown) => void;
   permissions?: OrderDialogPermissions;
   /** Per-order count of failed Confirm/Delay attempts; Cancel appears at 3. */
   failedActionAttempts?: number;
@@ -1391,7 +1378,10 @@ function OrderViewMode({
     (failedActionAttempts >= CANCEL_REVEAL_THRESHOLD ||
       notAnsweredAttempts >= CANCEL_REVEAL_THRESHOLD);
   const isDelayed = order.status === 'delayed';
+  const isConfirmed = order.status === 'confirmed';
+  const waitingAtPos = order.status === 'packaging' && !!order.sent_to_pos_at && !order.pos_validated_at;
   const canProcessAfterDone = order.status === 'done';
+  const moveBackTargets = manualTargetsFor(order.status);
 
   // Fulfilment-channel stock flag — drives the warning dot on the Stock tab.
   const stockByChannel = order.stock_by_channel;
@@ -1789,7 +1779,7 @@ function OrderViewMode({
                   Confirm Order
                 </Button>
               )}
-              {['new', 'delayed'].includes(order.status) && (
+              {permissions?.noAnswer && (
                 <Button
                   size="sm"
                   variant="outline"
@@ -1809,7 +1799,7 @@ function OrderViewMode({
                   onClick={() => onRunAction('restoreDelayed', onRestoreDelayed)}
                   disabled={isLoading}
                 >
-                  {isLoading && activeAction === 'restoreDelayed' ? <Loader2 className="size-3.5 animate-spin" /> : <Undo2 className="size-3.5" />} Restore to Pending
+                  {isLoading && activeAction === 'restoreDelayed' ? <Loader2 className="size-3.5 animate-spin" /> : <Undo2 className="size-3.5" />} Back to &ldquo;To confirm&rdquo;
                 </Button>
               )}
               {permissions?.delay && (
@@ -1847,7 +1837,8 @@ function OrderViewMode({
             <div className="space-y-2">
               <Separator />
               <h4 className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Fulfillment</h4>
-              {permissions?.sendToDelivery && !order.sent_to_pos_at && !order.delivery_reference && (
+              {/* Routing is only possible from confirmed (the backend rejects it otherwise). */}
+              {isConfirmed && permissions?.sendToDelivery && !order.sent_to_pos_at && !order.delivery_reference && (
                 <Button
                   size="sm"
                   className="w-full gap-1.5"
@@ -1858,7 +1849,7 @@ function OrderViewMode({
                   Send to Delivery
                 </Button>
               )}
-              {permissions?.sendToPos && !order.sent_to_pos_at && !order.delivery_reference && (
+              {isConfirmed && permissions?.sendToPos && !order.sent_to_pos_at && !order.delivery_reference && (
                 <Button
                   size="sm"
                   variant="outline"
@@ -1870,11 +1861,33 @@ function OrderViewMode({
                   Send to POS
                 </Button>
               )}
-              {order.sent_to_pos_at && (
+              {isConfirmed && permissions?.delay && !order.delivery_reference && (
+                <Button
+                  size="sm" variant="outline"
+                  className="w-full gap-1.5 text-amber-700 border-amber-200 hover:bg-amber-50"
+                  onClick={onOpenDelay}
+                  disabled={isLoading}
+                >
+                  <CalendarClock className="size-3.5" /> Delay Order
+                </Button>
+              )}
+              {waitingAtPos && (
                 <div className="rounded-md border bg-muted/30 px-3 py-2 text-xs">
                   <p className="font-medium">Waiting POS checkout</p>
                   <p className="text-muted-foreground">{order.pos_sales_channel_name ?? 'POS location selected'}</p>
                 </div>
+              )}
+              {waitingAtPos && permissions?.validatePos && onValidatePos && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="w-full gap-1.5"
+                  onClick={() => onRunAction('validatePos', onValidatePos)}
+                  disabled={isLoading}
+                >
+                  {isLoading && activeAction === 'validatePos' ? <Loader2 className="size-3.5 animate-spin" /> : <PackageCheck className="size-3.5" />}
+                  Validate POS checkout
+                </Button>
               )}
               {permissions?.processReturn && !order.returned_at && canProcessAfterDone && (
                 <Button
@@ -1886,6 +1899,17 @@ function OrderViewMode({
                 >
                   <RefreshCw className="size-3.5" />
                   Process Return
+                </Button>
+              )}
+              {/* Cancelling after confirmation: reason + confirmation dialog. */}
+              {permissions?.cancel && (isConfirmed || order.status === 'packaging') && (
+                <Button
+                  size="sm" variant="outline"
+                  className="w-full gap-1.5 text-red-600 border-red-200 hover:bg-red-50"
+                  onClick={onOpenCancel}
+                  disabled={isLoading}
+                >
+                  <Ban className="size-3.5" /> Cancel Order
                 </Button>
               )}
             </div>
@@ -1900,46 +1924,21 @@ function OrderViewMode({
             </div>
           )}
 
-          {(permissions?.edit || permissions?.manualOverride) && !order.is_deleted && (() => {
-            const matrixTargets = ALLOWED_NEXT_STATUSES[order.status] ?? [];
-            const reopenTargets = permissions?.manualOverride
-              ? (REOPEN_TARGETS[order.status] ?? [])
-              : [];
-            const targets = [...matrixTargets, ...reopenTargets];
-            return (
-              <div className="space-y-3">
-                <Separator />
-                <h4 className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Move Status</h4>
-                <div className="space-y-2">
-                  <Label className="text-[11px] text-muted-foreground">
-                    {reopenTargets.length > 0 && matrixTargets.length === 0
-                      ? 'Reopen this order (audited admin override)'
-                      : 'Allowed next steps (validated by the transition matrix)'}
-                  </Label>
-                  <Select
-                    value={order.status}
-                    onValueChange={value => onStatusChange(order.id, value as OrderStatus)}
-                    disabled={isLoading || targets.length === 0}
-                  >
-                    <SelectTrigger className="h-8 text-xs">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={order.status} disabled>
-                        {orderStatusLabel(order.status)} (current)
-                      </SelectItem>
-                      {targets.map(status => (
-                        <SelectItem key={status} value={status}>
-                          {orderStatusLabel(status)}
-                          {reopenTargets.includes(status) && !matrixTargets.includes(status) ? ' (reopen)' : ''}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-            );
-          })()}
+          {/* Manager override: audited, reason-required move back / reopen. */}
+          {permissions?.manualOverride && onOpenMoveBack && !order.is_deleted && moveBackTargets.length > 0 && (
+            <div className="space-y-2">
+              <Separator />
+              <Button
+                size="sm"
+                variant="ghost"
+                className="w-full gap-1.5 text-amber-700 hover:bg-amber-50 hover:text-amber-800"
+                onClick={onOpenMoveBack}
+                disabled={isLoading}
+              >
+                <ShieldAlert className="size-3.5" /> {moveBackLabel(order.status)}…
+              </Button>
+            </div>
+          )}
 
         </div>
       </div>
@@ -1962,7 +1961,7 @@ interface OrderEditModeProps {
   onRemoveLine: (index: number) => void;
   onSaveEdit: () => void;
   onCancel: () => void;
-  onChangeDiscount: (field: 'type' | 'value', val: string | OrderDiscountType) => void;
+  onChangeDiscount: (field: 'type' | 'value', val: string) => void;
   onChangeNote: (field: 'customer' | 'internal', val: string) => void;
   onChangeBilling: (field: keyof OrderEditRequest, val: string) => void;
   isSaving?: boolean;
@@ -2017,7 +2016,7 @@ function OrderEditMode({
                 <Package className="size-12 text-gray-300" />
               </div>
               <p className="text-sm font-medium text-gray-600">No items added yet</p>
-              <p className="text-xs text-gray-500">Click "Add Item" to start adding products to this order</p>
+              <p className="text-xs text-gray-500">Click &ldquo;Add Item&rdquo; to start adding products to this order</p>
             </div>
           ) : (
             <div className="space-y-3">
@@ -2380,6 +2379,9 @@ function OrderEditMode({
 /* ORDER DETAIL DIALOG                                                       */
 /* ═══════════════════════════════════════════════════════════════════════════ */
 
+/** `false` keeps the dialog open; anything else closes it. */
+type DialogSubmitResult = void | boolean | Promise<void | boolean>;
+
 interface OrderDetailDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -2395,14 +2397,19 @@ interface OrderDetailDialogProps {
   mutatingOrder: boolean;
   /** Per-order count of failed Confirm/Delay attempts; gates the Cancel button. */
   failedActionAttempts?: number;
-  onStatusChange: (id: number, status: OrderStatus) => void;
   onConfirmOrder: (id: number) => void;
   onNotAnswered: (id: number) => void;
-  onDelayOrder: (id: number, data: { delay_date: string; delay_reason: string; note?: string }) => void;
+  /** Resolve `false` to keep the delay dialog open (the action failed). */
+  onDelayOrder: (id: number, data: { delay_date: string; delay_reason: string; note?: string }) => DialogSubmitResult;
   onRestoreDelayed: (id: number) => void;
-  onCancelOrder: (id: number, data: { cancellation_reason: string; note?: string }) => void;
+  /** Resolve `false` to keep the cancel dialog open (the action failed). */
+  onCancelOrder: (id: number, data: { cancellation_reason: string; note?: string }) => DialogSubmitResult;
   onOpenSendPOS: (order: OrderDetail) => void;
   onSendDelivery: (id: number) => void;
+  /** Mark a POS-routed order as collected (validate POS checkout). */
+  onValidatePos?: (id: number) => void;
+  /** Open the audited "Move back / Reopen" dialog (manual_status_override). */
+  onOpenMoveBack?: (order: OrderDetail) => void;
   onProcessReturn: (id: number) => void;
   onPackageOrder: (id: number, items: Array<{ product_id: number; quantity: number }>, allowUpdate: boolean) => void;
   onUnpackageOrder: (id: number) => void;
@@ -2412,11 +2419,12 @@ interface OrderDetailDialogProps {
   onAddLine: () => void;
   onRemoveLine: (index: number) => void;
   onSaveEdit: () => void;
-  onChangeDiscount: (field: 'type' | 'value', val: string | OrderDiscountType) => void;
+  onChangeDiscount: (field: 'type' | 'value', val: string) => void;
   onChangeNote: (field: 'customer' | 'internal', val: string) => void;
   onChangeBilling: (field: keyof OrderEditRequest, val: string) => void;
   onOpenLogs: () => void;
-  onDelete: () => void;
+  /** Soft delete, called only after the user confirmed (with an optional reason). */
+  onDelete: (reason: string) => unknown;
   onRestore: () => void;
   onCreateInvoice?: () => Promise<void>;
   onUpdateInvoice?: (payload: InvoiceMutationPayload) => Promise<void>;
@@ -2435,8 +2443,9 @@ export function OrderDetailDialog({
   packagingProducts, loadingPackagingProducts,
   savingEdit, mutatingOrder, failedActionAttempts = 0,
   isLockOwner = true, lockedByName = null, onTakeOver,
-  onStatusChange, onConfirmOrder, onNotAnswered, onDelayOrder, onRestoreDelayed, onCancelOrder,
-  onOpenSendPOS, onSendDelivery, onProcessReturn, onPackageOrder, onUnpackageOrder,
+  onConfirmOrder, onNotAnswered, onDelayOrder, onRestoreDelayed, onCancelOrder,
+  onOpenSendPOS, onSendDelivery, onValidatePos, onOpenMoveBack,
+  onProcessReturn, onPackageOrder, onUnpackageOrder,
   onEditModeChange,
   onUpdateLine, onUpdateLineProduct,
   onAddLine, onRemoveLine, onSaveEdit,
@@ -2446,6 +2455,7 @@ export function OrderDetailDialog({
 }: Readonly<OrderDetailDialogProps>) {
   const [delayDialogOpen, setDelayDialogOpen] = useState(false);
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [invoiceOpen, setInvoiceOpen] = useState(false);
   // Keep one shared action key for the whole popup. The global mutation flag
   // disables every conflicting control, while only the clicked action spins.
@@ -2458,11 +2468,17 @@ export function OrderDetailDialog({
   }, [open, order?.id]);
   const runOrderAction = useCallback((
     name: string,
-    action: () => void | Promise<void>,
+    action: () => unknown,
   ) => {
     if (mutatingOrder) return;
     setActiveAction(name);
-    void action();
+    // Run synchronously (the parent flips `mutatingOrder` right away). The
+    // parent already reports failures; never leak an unhandled rejection.
+    try {
+      void Promise.resolve(action()).catch(() => setActiveAction(null));
+    } catch {
+      setActiveAction(null);
+    }
   }, [mutatingOrder]);
   // Seller billing data for the invoice (logo, Matricule Fiscale, footer…).
   const { data: invoiceCompany } = useCurrentCompany();
@@ -2507,7 +2523,7 @@ export function OrderDetailDialog({
           {mutatingOrder && activeAction === 'restoreOrder' ? <Loader2 className="size-3 animate-spin" /> : <Undo2 className="size-3" />} Restore
         </Button>
       ) : !order.is_deleted && permissions?.delete ? (
-        <Button size="sm" variant="outline" className="gap-1.5 h-8 text-xs text-red-600 border-red-200 hover:bg-red-50" onClick={() => runOrderAction('delete', onDelete)} disabled={mutatingOrder}>
+        <Button size="sm" variant="outline" className="gap-1.5 h-8 text-xs text-red-600 border-red-200 hover:bg-red-50" onClick={() => setDeleteConfirmOpen(true)} disabled={mutatingOrder}>
           {mutatingOrder && activeAction === 'delete' ? <Loader2 className="size-3 animate-spin" /> : <Trash2 className="size-3" />} Delete
         </Button>
       ) : null}
@@ -2540,7 +2556,7 @@ export function OrderDetailDialog({
                 <Lock className="size-4 shrink-0" />
                 <span>
                   This order is currently being handled by{' '}
-                  <span className="font-semibold">{lockedByName || 'another user'}</span>. You're in read-only mode.
+                  <span className="font-semibold">{lockedByName || 'another user'}</span>. You&apos;re in read-only mode.
                 </span>
               </span>
               {onTakeOver && (
@@ -2578,7 +2594,6 @@ export function OrderDetailDialog({
           {!isEditMode ? (
             <OrderViewMode
               order={order}
-              onStatusChange={onStatusChange}
               onConfirm={() => onConfirmOrder(order.id)}
               onNotAnswered={() => onNotAnswered(order.id)}
               onOpenDelay={() => setDelayDialogOpen(true)}
@@ -2586,6 +2601,8 @@ export function OrderDetailDialog({
               onOpenCancel={() => setCancelDialogOpen(true)}
               onOpenSendPOS={() => onOpenSendPOS(order)}
               onSendDelivery={() => onSendDelivery(order.id)}
+              onValidatePos={onValidatePos ? () => onValidatePos(order.id) : undefined}
+              onOpenMoveBack={onOpenMoveBack ? () => onOpenMoveBack(order) : undefined}
               onProcessReturn={() => onProcessReturn(order.id)}
               onPackageOrder={(items, allowUpdate) => onPackageOrder(order.id, items, allowUpdate)}
               onUnpackageOrder={() => onUnpackageOrder(order.id)}
@@ -2623,9 +2640,9 @@ export function OrderDetailDialog({
         <DelayOrderDialog
           open={delayDialogOpen}
           onOpenChange={setDelayDialogOpen}
-          onSubmit={(data) => {
-            onDelayOrder(order.id, data);
-            setDelayDialogOpen(false);
+          onSubmit={async (data) => {
+            const result = await onDelayOrder(order.id, data);
+            if (result !== false) setDelayDialogOpen(false);
           }}
           isLoading={mutatingOrder}
         />
@@ -2636,13 +2653,23 @@ export function OrderDetailDialog({
         <CancelOrderDialog
           open={cancelDialogOpen}
           onOpenChange={setCancelDialogOpen}
-          onSubmit={(data) => {
-            onCancelOrder(order.id, data);
-            setCancelDialogOpen(false);
+          orderNumber={order.order_number}
+          warning={cancelWarningFor(order)}
+          onSubmit={async (data) => {
+            const result = await onCancelOrder(order.id, data);
+            if (result !== false) setCancelDialogOpen(false);
           }}
           isLoading={mutatingOrder}
         />
       )}
+
+      {/* ── Soft-delete confirmation ── */}
+      <OrderDeleteDialog
+        orderNumber={order?.order_number}
+        open={deleteConfirmOpen && !!order}
+        onOpenChange={setDeleteConfirmOpen}
+        onConfirm={(reason) => runOrderAction('delete', () => onDelete(reason))}
+      />
 
       {/* ── Invoice preview / print ── */}
       <InvoicePreviewDialog
@@ -2762,9 +2789,24 @@ interface CancelOrderDialogProps {
   onOpenChange: (open: boolean) => void;
   onSubmit: (data: { cancellation_reason: string; note?: string }) => void;
   isLoading?: boolean;
+  orderNumber?: string;
+  /** Extra consequence to read before cancelling (courier parcel, POS…). */
+  warning?: string | null;
 }
 
-function CancelOrderDialog({ open, onOpenChange, onSubmit, isLoading }: Readonly<CancelOrderDialogProps>) {
+/** What else the agent must know before cancelling an order already in fulfilment. */
+function cancelWarningFor(order: OrderDetail): string | null {
+  const parcel = order.delivery_code || order.delivery_reference;
+  if (parcel) {
+    return `This order was already sent to the courier (${parcel}). Cancelling releases its reserved stock but does not cancel the parcel: cancel it with the courier too.`;
+  }
+  if (order.status === 'packaging' && order.sent_to_pos_at) {
+    return `This order is waiting for checkout at ${order.pos_sales_channel_name ?? 'a POS location'}. Tell the POS team it is cancelled.`;
+  }
+  return null;
+}
+
+function CancelOrderDialog({ open, onOpenChange, onSubmit, isLoading, orderNumber, warning }: Readonly<CancelOrderDialogProps>) {
   const [reason, setReason] = useState('');
   const [note, setNote] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -2789,7 +2831,7 @@ function CancelOrderDialog({ open, onOpenChange, onSubmit, isLoading }: Readonly
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-red-700">
-            <Ban className="size-5" /> Cancel Order
+            <Ban className="size-5" /> Cancel order{orderNumber ? ` ${orderNumber}` : ''}?
           </DialogTitle>
           <DialogDescription className="text-sm text-muted-foreground">
             This will cancel the order and set its status to Cancelled. This action cannot be easily undone.
@@ -2804,6 +2846,9 @@ function CancelOrderDialog({ open, onOpenChange, onSubmit, isLoading }: Readonly
                 The order will remain in the system for audit purposes.
               </p>
             </div>
+            {warning && (
+              <p className="mt-2 border-t border-red-200 pt-2 text-xs font-medium text-red-800 leading-relaxed">{warning}</p>
+            )}
           </div>
           <div>
             <Label className="text-xs font-semibold mb-1.5 block">Cancellation Reason *</Label>
@@ -2901,7 +2946,7 @@ export function SendToPOSDialog({
         <div className="rounded-lg border bg-muted/30 p-3 text-sm">
           <p className="font-medium">{order?.order_number ?? 'Order'}</p>
           <p className="text-xs text-muted-foreground">
-            Status stays Confirmed after routing. POS staff will validate checkout from the POS page.
+            The order moves to Packaging and waits there until the POS staff validate the checkout from the POS page.
           </p>
         </div>
 
@@ -3073,6 +3118,8 @@ interface ReturnDialogProps {
     lineConditions: ReturnLineCondition[];
   }) => void;
   isLoading?: boolean;
+  /** Last save error — shown inline; the per-item classification is kept. */
+  errorMessage?: string | null;
 }
 
 function isPackReturnLine(line: OrderLine) {
@@ -3278,7 +3325,7 @@ function ReturnItemRow({
  * written off as waste; the backend then restocks, records inventory movements,
  * flips the order to RETURNED, reverses revenue/KPIs/points, and logs the action.
  */
-export function ReturnDialog({ open, onOpenChange, order, onSubmit, isLoading }: Readonly<ReturnDialogProps>) {
+export function ReturnDialog({ open, onOpenChange, order, onSubmit, isLoading, errorMessage }: Readonly<ReturnDialogProps>) {
   const customerLines = useMemo(
     () => (order
       ? (order.customer_lines ?? order.lines.filter(l => l.product_type !== 'packaging_item' && !l.is_deleted))
@@ -3513,6 +3560,15 @@ export function ReturnDialog({ open, onOpenChange, order, onSubmit, isLoading }:
           </div>
         )}
 
+        {errorMessage && (
+          <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300">
+            <AlertCircle className="mt-0.5 size-4 shrink-0" />
+            <span className="min-w-0 break-words">
+              The return was not saved: {errorMessage} Your item choices are kept, fix the problem and save again.
+            </span>
+          </div>
+        )}
+
         <div className="space-y-1.5">
           <Label className="text-xs font-medium">Reason (optional)</Label>
           <Input
@@ -3713,7 +3769,6 @@ export function CreateOrderDialog({
       activeBrandId && brandOptions.some(b => b.id === activeBrandId) ? String(activeBrandId) : '',
     );
     // brandOptions/activeBrandId are read once at open time on purpose.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   // Drop the chosen channel if it no longer belongs to the focused brand, so the
@@ -3841,7 +3896,6 @@ export function CreateOrderDialog({
       return changed ? next : prev;
     });
     // Keyed on promoByProduct only: a manual edit must not retrigger this.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [promoByProduct]);
 
   const subtotal = useMemo(
@@ -4001,7 +4055,7 @@ export function CreateOrderDialog({
             />
             {!client && (
               <p className="text-[11px] text-muted-foreground">
-                The customer's name, phone and address are attached to the order and used
+                The customer&apos;s name, phone and address are attached to the order and used
                 for the delivery label. Leave empty only for anonymous walk-in orders.
               </p>
             )}
@@ -4630,7 +4684,8 @@ function formatLogValue(value: unknown): string {
       .map(([k, v]) => `${humanizeKey(k)}: ${formatLogValue(v)}`)
       .join(' · ');
   }
-  return String(value);
+  // Remaining primitives: bigint / symbol / function.
+  return typeof value === 'bigint' ? value.toString() : '—';
 }
 
 /** Pairs of detail keys that represent a "before → after" transition. */
@@ -4850,7 +4905,7 @@ export function MessageAlert({ open, onOpenChange, message, type, details }: Rea
         {hasDetails && (
           <div className="max-h-56 overflow-y-auto rounded-md border bg-muted/40 p-2 text-left">
             <ul className="space-y-1.5">
-              {details!.map((d, i) => (
+              {(details ?? []).map((d, i) => (
                 <li key={i} className="flex gap-2 text-xs text-red-700 dark:text-red-400">
                   <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
                   <span className="min-w-0 break-words">{d}</span>

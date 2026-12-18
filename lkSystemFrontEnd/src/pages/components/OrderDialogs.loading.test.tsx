@@ -57,7 +57,6 @@ function ActionLoadingHarness() {
       loadingPackagingProducts={false}
       savingEdit={false}
       mutatingOrder={busy}
-      onStatusChange={() => undefined}
       onConfirmOrder={() => setBusy(true)}
       onNotAnswered={() => setBusy(true)}
       onDelayOrder={() => setBusy(true)}
@@ -136,10 +135,16 @@ describe('OrderDetailDialog action loading', () => {
     expect(button('Delete').querySelector('.animate-spin')).toBeNull();
   });
 
-  it('shows a spinner only on Delete when Delete is clicked', () => {
+  it('asks for confirmation before deleting, then spins only on Delete', () => {
     renderHarness();
 
     act(() => button('Delete').click());
+
+    // Nothing happens until the user confirms in the dialog that names the order.
+    expect(document.body.textContent).toContain('Delete order ORD-TEST-1?');
+    expect(button('Confirm Order').disabled).toBe(false);
+
+    act(() => button('Delete order').click());
 
     expect(button('Delete').disabled).toBe(true);
     expect(button('Delete').querySelector('.animate-spin')).not.toBeNull();

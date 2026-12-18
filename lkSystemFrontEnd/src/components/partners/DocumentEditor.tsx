@@ -282,7 +282,7 @@ export function DocumentEditor({
     : null;
 
   return (
-    <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-6 p-4 pb-24 sm:p-6 lg:px-8">
+    <div className="flex w-full flex-1 flex-col gap-6 p-4 pb-24 sm:p-6 lg:px-8">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
           <Button variant="ghost" size="icon" className="size-9 shrink-0" onClick={leave} aria-label={`Back to ${copy.title}`}>

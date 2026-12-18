@@ -6,19 +6,20 @@
  * (via OrderDetailController) — identical design, behaviour, lifecycle actions,
  * and per-button loading.
  *
- * Defaults to FIFO (oldest order first). Supports search, sort, the full set of
- * status tabs, pagination, and a multi-select group-action bar (Send to POS /
- * Delivery / Cancel) that mirrors the Order Management page — each action gated
- * by the employee's own permissions.
+ * Defaults to the OPEN orders (new → packaging) in priority-queue order, so the
+ * next thing to do is always on top; finished orders are one toggle away. The
+ * list stays live (realtime socket + fallback poll) and pauses while the user is
+ * working. Search, sort, status chips, pagination, and a group-action bar (Send
+ * to POS / Delivery / Cancel) gated by the employee's own permissions.
  *
- * Mobile-first: card stack on phones, table on desktop; the popup is a bottom
+ * Mobile-first: stacked rows on phones, table from `sm`; the popup is a bottom
  * Drawer on phones.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Ban, CheckCircle, ChevronLeft, ChevronRight, ClipboardList, Loader2, Phone,
-  RefreshCw, Search, Star, Store, Truck, User, X,
+  ArrowUpDown, Ban, CheckCircle, ChevronLeft, ChevronRight, ClipboardList, Loader2, Phone,
+  RefreshCw, Search, Star, Store, Truck, X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -44,64 +45,78 @@ import { salesChannelService } from '@/services/salesChannel.service';
 import { useAuthStore } from '@/store/authStore';
 import { hasPermission } from '@/hooks/useAuth';
 import type { OrderListItem, SalesChannel } from '@/types';
-import { OrderStatusBadge, ORDER_STATUS_ROW_STYLES } from './components/orderStatusBadges';
+import {
+  OPEN_ORDER_STATUS_FILTER,
+  ORDERING_PRESETS,
+  PRIORITY_QUEUE_ORDERING,
+  isAbortError,
+  isInvalidPageError,
+  nextActionFor,
+  orderingLabel,
+} from './orderQueue';
+import { OrderStatusBadge } from './components/orderStatusBadges';
+import {
+  OrderBusinessSignals, OrderHandledBy, OrderNextActionChip,
+} from './components/OrderQueueChips';
+import { useOrdersLiveRefresh } from './components/useOrdersLiveRefresh';
 import {
   OrderDetailController, type OrderDetailControllerHandle,
 } from './components/OrderDetailController';
 
-const STATUS_FILTERS: Array<{ value: string; label: string }> = [
-  { value: 'all', label: 'All' },
+const OPEN_FILTERS: Array<{ value: string; label: string }> = [
   { value: 'new', label: 'New' },
-  { value: 'confirmed', label: 'Confirmed' },
-  { value: 'not_answered', label: 'Not answered' },
+  { value: 'not_answered', label: 'No answer' },
   { value: 'delayed', label: 'Delayed' },
+  { value: 'confirmed', label: 'Confirmed' },
   { value: 'packaging', label: 'Packaging' },
+];
+
+const FINISHED_FILTERS: Array<{ value: string; label: string }> = [
   { value: 'done', label: 'Done' },
   { value: 'returned', label: 'Returned' },
   { value: 'canceled', label: 'Canceled' },
 ];
-
-const SORT_OPTIONS: Array<{ value: string; label: string }> = [
-  { value: 'created_at', label: 'Oldest first (FIFO)' },
-  { value: '-created_at', label: 'Newest first' },
-  { value: '-updated_at', label: 'Recently updated' },
-  { value: '-total', label: 'Highest total' },
-];
+const FINISHED_VALUES = new Set(FINISHED_FILTERS.map(f => f.value));
 
 const PAGE_SIZE = 20;
+const SEARCH_DEBOUNCE_MS = 300;
 
 function fmtCurrency(currency: string, value: string | number) {
   const n = typeof value === 'number' ? value : Number(value || 0);
   return `${currency || 'TND'} ${n.toFixed(2)}`;
 }
 
-function fmtDate(iso: string | null) {
+function fmtDate(iso: string | null, withYear = true) {
   if (!iso) return '—';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+  return d.toLocaleDateString(undefined, withYear
+    ? { day: 'numeric', month: 'short', year: 'numeric' }
+    : { day: 'numeric', month: 'short' });
 }
 
-function PointsBadge({ points }: { points: number }) {
-  return (
-    <Badge variant="secondary" className="gap-1 tabular-nums font-medium">
-      <Star className="size-3 text-amber-500" /> {points}
-    </Badge>
-  );
+/** "Call back 12 Dec" for delayed orders, otherwise null. */
+function callBackLabel(order: OrderListItem) {
+  return order.status === 'delayed' && order.delay_date ? `Call back ${fmtDate(order.delay_date, false)}` : null;
 }
 
 export default function MyOrdersPage() {
   const user = useAuthStore(s => s.user);
   const [orders, setOrders] = useState<OrderListItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  // 'all' = every open status (or every status once finished ones are included).
   const [statusFilter, setStatusFilter] = useState('all');
-  const [ordering, setOrdering] = useState('created_at'); // FIFO default
+  const [includeFinished, setIncludeFinished] = useState(false);
+  const [ordering, setOrdering] = useState(PRIORITY_QUEUE_ORDERING);
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [channels, setChannels] = useState<SalesChannel[]>([]);
   const [currentPage, setCurrentPage] = useState(1);
   const [totalOrders, setTotalOrders] = useState(0);
   const detailCtrl = useRef<OrderDetailControllerHandle>(null);
+  const [detailBusy, setDetailBusy] = useState(false);
 
   // ── group-action selection ──
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
@@ -118,41 +133,88 @@ export default function MyOrdersPage() {
   const canBulk = canSendToPos || canSendToDelivery || canCancelOrders;
 
   const totalPages = Math.max(1, Math.ceil(totalOrders / PAGE_SIZE));
+  const statusFilters = includeFinished ? [...OPEN_FILTERS, ...FINISHED_FILTERS] : OPEN_FILTERS;
 
   // Debounce the search box.
   useEffect(() => {
-    const t = setTimeout(() => setSearch(searchInput.trim()), 350);
-    return () => clearTimeout(t);
+    const t = window.setTimeout(() => setSearch(searchInput.trim()), SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(t);
   }, [searchInput]);
 
-  // Any filter/search/sort change resets to page 1.
-  useEffect(() => { setCurrentPage(1); }, [statusFilter, search, ordering]);
+  // Any filter/search/sort change goes back to page 1 and drops the selection —
+  // adjusted during render so the stale page is never requested.
+  const viewKey = [statusFilter, includeFinished, search, ordering].join('|');
+  const [appliedViewKey, setAppliedViewKey] = useState(viewKey);
+  if (appliedViewKey !== viewKey) {
+    setAppliedViewKey(viewKey);
+    setCurrentPage(1);
+    setSelectedIds(new Set());
+  }
 
-  // Selection never spans pages/filters — clear it whenever the view changes.
-  useEffect(() => { setSelectedIds(new Set()); }, [statusFilter, search, ordering, currentPage]);
+  const toggleIncludeFinished = (checked: boolean) => {
+    setIncludeFinished(checked);
+    if (!checked && FINISHED_VALUES.has(statusFilter)) setStatusFilter('all');
+  };
 
-  const fetchOrders = useCallback(async ({ silent = false } = {}) => {
-    if (!silent) setLoading(true);
+  const requestSeqRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+  const hasDataRef = useRef(false);
+
+  const fetchOrders = useCallback(async ({ silent = false }: { silent?: boolean } = {}) => {
+    // Only the latest request may write state (older ones are aborted/ignored).
+    const seq = ++requestSeqRef.current;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    if (!hasDataRef.current) setLoading(true);
+    else if (!silent) setRefreshing(true);
+    const status = statusFilter !== 'all'
+      ? statusFilter
+      : (includeFinished ? undefined : OPEN_ORDER_STATUS_FILTER);
     try {
       const res = await orderService.getAll({
         assigned_to_me: true,
         page: currentPage,
         page_size: PAGE_SIZE,
         ordering,
-        ...(statusFilter !== 'all' ? { status: statusFilter } : {}),
+        ...(status ? { status } : {}),
         ...(search ? { search } : {}),
-      });
-      const paginated = !Array.isArray(res) && Array.isArray(res.results);
-      setOrders(paginated ? res.results : (res as OrderListItem[]));
-      setTotalOrders(paginated ? res.count : (res as OrderListItem[]).length);
+      }, { signal: controller.signal });
+      if (seq !== requestSeqRef.current) return;
+      const rows = Array.isArray(res) ? res : res.results;
+      setOrders(rows);
+      setTotalOrders(Array.isArray(res) ? res.length : res.count);
+      setLoadError(null);
+      hasDataRef.current = true;
     } catch (err) {
+      if (seq !== requestSeqRef.current || isAbortError(err)) return;
+      if (isInvalidPageError(err) && currentPage > 1) {
+        setCurrentPage(1); // the page emptied under us → page 1 (refetches)
+        return;
+      }
       console.error('Failed to load my orders', err);
+      setLoadError('Your orders could not be loaded.');
     } finally {
-      if (!silent) setLoading(false);
+      if (seq === requestSeqRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }, [statusFilter, ordering, search, currentPage]);
+  }, [statusFilter, includeFinished, ordering, search, currentPage]);
 
-  useEffect(() => { fetchOrders(); }, [fetchOrders]);
+  useEffect(() => { void fetchOrders(); }, [fetchOrders]);
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  const fetchRef = useRef(fetchOrders);
+  fetchRef.current = fetchOrders;
+  const refreshList = useCallback(() => { void fetchRef.current({ silent: true }); }, []);
+
+  // Live: new assignments and changes appear without a manual refresh; paused
+  // while the popup is open/busy, rows are selected, or a bulk action runs.
+  const wsConnected = useOrdersLiveRefresh(
+    refreshList,
+    () => detailBusy || bulkBusy || selectedIds.size > 0,
+  );
 
   // Channels power the popup's edit/packaging product loads + the bulk POS picker.
   useEffect(() => {
@@ -160,6 +222,16 @@ export default function MyOrdersPage() {
       .then(setChannels)
       .catch(err => console.error('Failed to load channels', err));
   }, []);
+
+  // Keep only selected orders that are still on screen after a refresh.
+  useEffect(() => {
+    setSelectedIds(prev => {
+      if (prev.size === 0) return prev;
+      const visible = new Set(orders.map(o => o.id));
+      const next = new Set([...prev].filter(id => visible.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [orders]);
 
   const openOrder = (o: OrderListItem) => detailCtrl.current?.open(o.id);
 
@@ -204,17 +276,18 @@ export default function MyOrdersPage() {
     options: { pos_sales_channel?: number; reason?: string } | undefined,
     verbPast: string,
   ) => {
-    if (ids.length === 0) return;
+    if (ids.length === 0 || bulkBusy) return;
     setBulkBusy(true);
     try {
       const res = await orderService.bulkAction(action, ids, options);
       const { succeeded, failed, total } = res.summary;
-      await fetchOrders({ silent: true });
       clearSelection();
+      refreshList();
       if (failed === 0) {
         toast.success(`${verbPast} ${succeeded} order${succeeded !== 1 ? 's' : ''}.`);
       } else {
-        toast.warning(`${verbPast} ${succeeded} of ${total}. ${failed} skipped.`);
+        const firstErr = res.results.find(r => !r.ok && r.error)?.error;
+        toast.warning(`${verbPast} ${succeeded} of ${total}. ${failed} skipped${firstErr ? `, e.g. "${firstErr}"` : ''}.`, { duration: 10000 });
       }
     } catch {
       toast.error('Bulk action failed.');
@@ -253,25 +326,48 @@ export default function MyOrdersPage() {
     setBulkReason('');
   };
 
+  const sortInfo = orderingLabel(ordering);
+  const isPresetOrdering = ORDERING_PRESETS.some(p => p.value === ordering);
+  const narrowed = !!search || statusFilter !== 'all';
+  const showSpinner = loading && orders.length === 0;
+
   return (
-    <div className="space-y-5 p-4 sm:p-6">
+    <div className={`space-y-4 p-4 sm:p-6 ${canBulk && selectedIds.size > 0 ? 'pb-28' : ''}`}>
       {/* Header */}
       <div className="flex items-start justify-between gap-3">
-        <div className="flex items-center gap-3">
+        <div className="flex min-w-0 items-center gap-3">
           <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
             <ClipboardList className="size-5" />
           </span>
-          <div>
+          <div className="min-w-0">
             <h1 className="text-lg font-bold sm:text-xl">My Orders</h1>
-            <p className="text-sm text-muted-foreground">
-              Orders assigned to {user?.full_name || 'you'} — worked oldest first.
+            <p className="truncate text-sm text-muted-foreground">
+              Orders assigned to {user?.full_name || 'you'}
             </p>
           </div>
         </div>
-        <Button variant="outline" size="sm" className="gap-1.5" onClick={() => fetchOrders()} disabled={loading}>
-          <RefreshCw className={`size-4 ${loading ? 'animate-spin' : ''}`} />
-          <span className="hidden sm:inline">Refresh</span>
-        </Button>
+        <div className="flex shrink-0 items-center gap-2">
+          <span
+            className={`hidden items-center gap-1.5 rounded-full px-2 py-1 text-[11px] font-medium sm:inline-flex ${
+              wsConnected
+                ? 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
+                : 'bg-amber-500/10 text-amber-800 dark:text-amber-300'
+            }`}
+            title={wsConnected ? 'Connected: changes appear instantly' : 'Reconnecting: the list still refreshes every few seconds'}
+          >
+            <span className={`size-1.5 rounded-full ${wsConnected ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+            {wsConnected ? 'Live' : 'Auto'}
+          </span>
+          <Button
+            variant="outline" size="sm" className="gap-1.5"
+            onClick={() => { void fetchOrders(); }}
+            disabled={loading || refreshing}
+            aria-label="Refresh"
+          >
+            <RefreshCw className={`size-4 ${loading || refreshing ? 'animate-spin' : ''}`} />
+            <span className="hidden sm:inline">Refresh</span>
+          </Button>
+        </div>
       </div>
 
       {/* Search + sort */}
@@ -281,75 +377,109 @@ export default function MyOrdersPage() {
           <Input
             value={searchInput}
             onChange={e => setSearchInput(e.target.value)}
-            placeholder="Search by order #, name, phone or address…"
+            placeholder="Search order #, name, phone or address…"
             className="h-10 pl-9 pr-9"
+            aria-label="Search my orders"
           />
           {searchInput && (
             <Button
               type="button" variant="ghost" size="icon"
               className="absolute right-1 top-1/2 size-8 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-              onClick={() => setSearchInput('')} aria-label="Clear search"
+              onClick={() => { setSearchInput(''); setSearch(''); }} aria-label="Clear search"
             >
               <X className="size-4" />
             </Button>
           )}
         </div>
         <Select value={ordering} onValueChange={setOrdering}>
-          <SelectTrigger className="h-10 w-full sm:w-56"><SelectValue placeholder="Sort" /></SelectTrigger>
+          <SelectTrigger className="h-10 w-full gap-1.5 sm:w-52" aria-label="Sort orders">
+            <ArrowUpDown className="size-3.5 text-muted-foreground" />
+            <SelectValue />
+          </SelectTrigger>
           <SelectContent>
-            {SORT_OPTIONS.map(o => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}
+            {!isPresetOrdering && <SelectItem value={ordering}>{sortInfo.title}</SelectItem>}
+            {ORDERING_PRESETS.map(o => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}
           </SelectContent>
         </Select>
       </div>
 
-      {/* Status filter tabs — the full lifecycle (swipeable on phones) */}
-      <div className="-mx-1 flex snap-x gap-2 overflow-x-auto px-1 pb-1">
-        {STATUS_FILTERS.map(s => {
-          const active = statusFilter === s.value;
-          return (
-            <button
-              key={s.value}
-              type="button"
-              onClick={() => setStatusFilter(s.value)}
-              aria-pressed={active}
-              className={`shrink-0 snap-start whitespace-nowrap rounded-full border px-3 py-1.5 text-sm font-medium transition ${
-                active
-                  ? 'border-primary bg-primary text-primary-foreground shadow-sm'
-                  : 'border-border bg-card text-foreground hover:border-primary/40 hover:bg-muted/50'
-              }`}
-            >
-              {s.label}
-            </button>
-          );
-        })}
+      {/* Status chips (one row, swipeable on phones) + finished toggle */}
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div className="-mx-4 min-w-0 overflow-x-auto px-4 [scrollbar-width:none] sm:mx-0 sm:flex-1 sm:px-0 [&::-webkit-scrollbar]:hidden">
+          <div className="flex w-max gap-1.5 pb-1" role="tablist" aria-label="Order status">
+            {[{ value: 'all', label: includeFinished ? 'All' : 'All open' }, ...statusFilters].map(s => {
+              const active = statusFilter === s.value;
+              return (
+                <button
+                  key={s.value}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setStatusFilter(s.value)}
+                  className={`h-8 shrink-0 whitespace-nowrap rounded-lg border px-3 text-sm font-medium transition-colors ${
+                    active
+                      ? 'border-primary bg-primary text-primary-foreground'
+                      : 'bg-card text-foreground hover:bg-muted'
+                  }`}
+                >
+                  {s.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        <label className="flex shrink-0 cursor-pointer items-center gap-2 text-sm text-muted-foreground">
+          <Checkbox checked={includeFinished} onCheckedChange={c => toggleIncludeFinished(Boolean(c))} />
+          Include finished
+        </label>
       </div>
 
       {/* List */}
-      <Card className="overflow-hidden border-muted/70">
-        {loading ? (
+      <Card className="gap-0 overflow-hidden py-0">
+        <div className="flex items-center justify-between gap-2 border-b px-3 py-2 sm:px-4">
+          <p className="min-w-0 truncate text-xs text-muted-foreground">
+            <span className="font-semibold text-foreground tabular-nums">{showSpinner ? '…' : totalOrders}</span>
+            {' '}order{totalOrders === 1 ? '' : 's'} · {sortInfo.title}
+          </p>
+          {refreshing && <Loader2 className="size-3.5 animate-spin text-muted-foreground" aria-label="Updating" />}
+        </div>
+
+        {loadError && orders.length > 0 && (
+          <div className="flex items-center justify-between gap-2 border-b bg-red-500/10 px-3 py-2 text-xs text-red-800 dark:text-red-300 sm:px-4">
+            <span className="min-w-0 truncate">Could not refresh. Showing the last loaded orders.</span>
+            <Button variant="ghost" size="sm" className="h-7 shrink-0 px-2 text-xs" onClick={() => { void fetchOrders(); }}>Retry</Button>
+          </div>
+        )}
+
+        {showSpinner ? (
           <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground">
             <Loader2 className="size-4 animate-spin" /> Loading your orders…
           </div>
         ) : orders.length === 0 ? (
-          <div className="flex flex-col items-center justify-center gap-2 py-16 text-center text-muted-foreground">
-            <CheckCircle className="size-8 text-emerald-500" />
+          <div className="flex flex-col items-center justify-center gap-2 px-4 py-16 text-center text-muted-foreground">
+            {!loadError && <CheckCircle className="size-8 text-emerald-500" />}
             <p className="text-sm font-medium text-foreground">
-              {search || statusFilter !== 'all' ? 'No orders match your filters' : 'No orders assigned to you'}
+              {loadError ?? (narrowed ? 'No orders match your filters' : includeFinished ? 'No orders assigned to you' : 'Nothing left to do')}
             </p>
             <p className="text-xs">
-              {search || statusFilter !== 'all'
-                ? 'Try a different search or status.'
-                : 'New orders you’re responsible for will appear here.'}
+              {loadError
+                ? 'Check your connection and try again.'
+                : narrowed
+                  ? 'Try a different search or status.'
+                  : 'New orders you’re responsible for will appear here.'}
             </p>
+            {loadError && (
+              <Button variant="outline" size="sm" className="mt-1" onClick={() => { void fetchOrders(); }}>Try again</Button>
+            )}
           </div>
         ) : (
-          <>
-            {/* Desktop table */}
-            <Table className="hidden md:table">
+          <div className={`transition-opacity ${refreshing ? 'opacity-60' : ''}`} aria-busy={refreshing}>
+            {/* Tablet / desktop table */}
+            <Table className="hidden sm:table">
               <TableHeader>
-                <TableRow>
+                <TableRow className="bg-muted/40 hover:bg-muted/40">
                   {canBulk && (
-                    <TableHead className="h-10 w-10 px-2">
+                    <TableHead className="h-10 w-10 px-3">
                       <Checkbox
                         checked={allSelected ? true : someSelected ? 'indeterminate' : false}
                         onCheckedChange={toggleSelectAll}
@@ -357,112 +487,127 @@ export default function MyOrdersPage() {
                       />
                     </TableHead>
                   )}
+                  <TableHead className="h-10 text-xs font-semibold">Next action</TableHead>
                   <TableHead className="h-10 text-xs font-semibold">Order</TableHead>
                   <TableHead className="h-10 text-xs font-semibold">Customer</TableHead>
-                  <TableHead className="h-10 text-xs font-semibold hidden lg:table-cell">Phone</TableHead>
-                  <TableHead className="h-10 text-xs font-semibold hidden lg:table-cell">Points</TableHead>
+                  <TableHead className="hidden h-10 text-xs font-semibold lg:table-cell">Phone</TableHead>
+                  <TableHead className="hidden h-10 text-xs font-semibold xl:table-cell">Points</TableHead>
                   <TableHead className="h-10 text-xs font-semibold">Status</TableHead>
                   <TableHead className="h-10 text-right text-xs font-semibold">Total</TableHead>
-                  <TableHead className="h-10 text-xs font-semibold hidden lg:table-cell">Created</TableHead>
+                  <TableHead className="hidden h-10 text-xs font-semibold md:table-cell">Date</TableHead>
                   <TableHead className="h-10 w-8" />
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {orders.map(o => (
-                  <TableRow
-                    key={o.id}
-                    className={`cursor-pointer ${ORDER_STATUS_ROW_STYLES[o.status] ?? ''}`}
-                    onClick={() => openOrder(o)}
-                  >
-                    {canBulk && (
-                      <TableCell className="px-2" onClick={e => e.stopPropagation()}>
-                        <Checkbox
-                          checked={selectedIds.has(o.id)}
-                          onCheckedChange={() => toggleSelectOne(o.id)}
-                          disabled={o.is_deleted}
-                          aria-label={`Select ${o.order_number}`}
-                        />
+                {orders.map(o => {
+                  const hasAction = !!nextActionFor(o);
+                  const callBack = callBackLabel(o);
+                  return (
+                    <TableRow key={o.id} className="cursor-pointer" onClick={() => openOrder(o)}>
+                      {canBulk && (
+                        <TableCell className="px-3" onClick={e => e.stopPropagation()}>
+                          <Checkbox
+                            checked={selectedIds.has(o.id)}
+                            onCheckedChange={() => toggleSelectOne(o.id)}
+                            disabled={o.is_deleted}
+                            aria-label={`Select ${o.order_number}`}
+                          />
+                        </TableCell>
+                      )}
+                      <TableCell>
+                        <div className="flex items-center gap-1.5">
+                          {hasAction ? <OrderNextActionChip order={o} /> : <span className="text-xs text-muted-foreground">—</span>}
+                          <OrderBusinessSignals order={o} />
+                        </div>
                       </TableCell>
-                    )}
-                    <TableCell className="font-medium">{o.order_number}</TableCell>
-                    <TableCell className="max-w-[12rem] truncate">
-                      <span className="flex items-center gap-1.5">
-                        {o.delivery_name || o.client_name || '—'}
-                        {o.client_is_blocked && (
-                          <Badge variant="destructive" className="h-4 shrink-0 px-1 text-[9px]">Blocked</Badge>
-                        )}
-                      </span>
-                    </TableCell>
-                    <TableCell className="hidden lg:table-cell tabular-nums text-sm">
-                      {o.delivery_phone || o.client_phone || '—'}
-                    </TableCell>
-                    <TableCell className="hidden lg:table-cell">
-                      <PointsBadge points={o.client_points ?? 0} />
-                    </TableCell>
-                    <TableCell><OrderStatusBadge status={o.status} label={o.status_display} /></TableCell>
-                    <TableCell className="text-right font-semibold tabular-nums">
-                      {fmtCurrency(o.currency, o.total)}
-                    </TableCell>
-                    <TableCell className="hidden lg:table-cell text-xs text-muted-foreground">{fmtDate(o.created_at)}</TableCell>
-                    <TableCell><ChevronRight className="size-4 text-muted-foreground" /></TableCell>
-                  </TableRow>
-                ))}
+                      <TableCell>
+                        <div className="font-mono text-xs font-semibold">{o.order_number}</div>
+                        <OrderHandledBy order={o} currentUserId={user?.id} />
+                      </TableCell>
+                      <TableCell className="max-w-[12rem]">
+                        <span className="flex items-center gap-1.5">
+                          <span className="truncate">{o.delivery_name || o.client_name || '—'}</span>
+                          {o.client_is_blocked && (
+                            <Badge variant="destructive" className="h-4 shrink-0 px-1 text-[9px]">Blocked</Badge>
+                          )}
+                        </span>
+                      </TableCell>
+                      <TableCell className="hidden text-sm tabular-nums lg:table-cell">
+                        {o.delivery_phone || o.client_phone || '—'}
+                      </TableCell>
+                      <TableCell className="hidden xl:table-cell">
+                        <span className="inline-flex items-center gap-1 text-xs tabular-nums text-muted-foreground">
+                          <Star className="size-3" /> {o.client_points ?? 0}
+                        </span>
+                      </TableCell>
+                      <TableCell><OrderStatusBadge status={o.status} label={o.status_display} /></TableCell>
+                      <TableCell className="whitespace-nowrap text-right font-semibold tabular-nums">
+                        {fmtCurrency(o.currency, o.total)}
+                      </TableCell>
+                      <TableCell className="hidden whitespace-nowrap text-xs text-muted-foreground md:table-cell">
+                        {fmtDate(o.created_at)}
+                        {callBack && <div className="text-[11px] font-medium text-violet-700 dark:text-violet-300">{callBack}</div>}
+                      </TableCell>
+                      <TableCell><ChevronRight className="size-4 text-muted-foreground" /></TableCell>
+                    </TableRow>
+                  );
+                })}
               </TableBody>
             </Table>
 
-            {/* Mobile cards */}
-            <div className="divide-y md:hidden">
-              {orders.map(o => (
-                <div key={o.id} className="flex items-start gap-2 p-3">
-                  {canBulk && (
-                    <Checkbox
-                      checked={selectedIds.has(o.id)}
-                      onCheckedChange={() => toggleSelectOne(o.id)}
-                      disabled={o.is_deleted}
-                      className="mt-1 shrink-0"
-                      aria-label={`Select ${o.order_number}`}
-                    />
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => openOrder(o)}
-                    className="flex min-w-0 flex-1 flex-col gap-2 text-left"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold">{o.order_number}</span>
-                      <OrderStatusBadge status={o.status} label={o.status_display} />
-                    </div>
-                    <div className="flex items-center gap-1.5 text-sm">
-                      <User className="size-3.5 shrink-0 text-muted-foreground" />
-                      <span className="truncate">{o.delivery_name || o.client_name || '—'}</span>
-                      {o.client_is_blocked && (
-                        <Badge variant="destructive" className="h-4 shrink-0 px-1 text-[9px]">Blocked</Badge>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                      {(o.delivery_phone || o.client_phone) && (
-                        <a
-                          href={`tel:${o.delivery_phone || o.client_phone}`}
-                          onClick={e => e.stopPropagation()}
-                          className="flex items-center gap-1 text-primary"
-                        >
-                          <Phone className="size-3 shrink-0" />
-                          <span className="truncate">{o.delivery_phone || o.client_phone}</span>
-                        </a>
-                      )}
-                      <span className="inline-flex items-center gap-1">
-                        <Star className="size-3 text-amber-500" /> {o.client_points ?? 0} pts
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between gap-2 border-t border-border/50 pt-2">
-                      <span className="text-xs text-muted-foreground">{fmtDate(o.created_at)}</span>
-                      <span className="text-sm font-semibold tabular-nums">{fmtCurrency(o.currency, o.total)}</span>
-                    </div>
-                  </button>
-                </div>
-              ))}
-            </div>
-          </>
+            {/* Phones: stacked rows — customer and total; the chip and date; the order number. */}
+            <ul className="divide-y sm:hidden">
+              {orders.map(o => {
+                const hasAction = !!nextActionFor(o);
+                const callBack = callBackLabel(o);
+                const phone = o.delivery_phone || o.client_phone;
+                return (
+                  <li key={o.id} className="flex items-start gap-2.5 px-3 py-2.5">
+                    {canBulk && (
+                      <Checkbox
+                        checked={selectedIds.has(o.id)}
+                        onCheckedChange={() => toggleSelectOne(o.id)}
+                        disabled={o.is_deleted}
+                        className="mt-1 shrink-0"
+                        aria-label={`Select ${o.order_number}`}
+                      />
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => openOrder(o)}
+                      className="min-w-0 flex-1 text-left"
+                    >
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="min-w-0 truncate text-sm font-medium">{o.delivery_name || o.client_name || '—'}</span>
+                        <span className="shrink-0 text-sm font-semibold tabular-nums">{fmtCurrency(o.currency, o.total)}</span>
+                      </div>
+                      <div className="mt-1.5 flex items-center justify-between gap-2">
+                        <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                          {hasAction ? <OrderNextActionChip order={o} /> : <OrderStatusBadge status={o.status} label={o.status_display} />}
+                          <OrderBusinessSignals order={o} />
+                          {o.client_is_blocked && <Badge variant="destructive" className="h-4 px-1 text-[9px]">Blocked</Badge>}
+                        </span>
+                        <span className={`shrink-0 text-[11px] ${callBack ? 'font-medium text-violet-700 dark:text-violet-300' : 'text-muted-foreground'}`}>
+                          {callBack ?? fmtDate(o.created_at, false)}
+                        </span>
+                      </div>
+                      <span className="mt-1 block truncate font-mono text-[11px] text-muted-foreground">{o.order_number}</span>
+                      <OrderHandledBy order={o} currentUserId={user?.id} />
+                    </button>
+                    {phone && (
+                      <a
+                        href={`tel:${phone}`}
+                        className="flex size-9 shrink-0 items-center justify-center rounded-lg text-primary hover:bg-muted"
+                        aria-label={`Call ${phone}`}
+                      >
+                        <Phone className="size-4" />
+                      </a>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
         )}
       </Card>
 
@@ -476,7 +621,7 @@ export default function MyOrdersPage() {
           <div className="flex items-center justify-between gap-2 sm:justify-end">
             <Button
               variant="outline" size="sm" className="flex-1 gap-1 sm:flex-none"
-              disabled={loading || currentPage <= 1}
+              disabled={currentPage <= 1}
               onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
             >
               <ChevronLeft className="size-4" /> Previous
@@ -486,7 +631,7 @@ export default function MyOrdersPage() {
             </span>
             <Button
               variant="outline" size="sm" className="flex-1 gap-1 sm:flex-none"
-              disabled={loading || currentPage >= totalPages}
+              disabled={currentPage >= totalPages}
               onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
             >
               Next <ChevronRight className="size-4" />
@@ -550,7 +695,7 @@ export default function MyOrdersPage() {
           <DialogHeader>
             <DialogTitle>Send {posEligibleIds.length} order{posEligibleIds.length !== 1 ? 's' : ''} to POS</DialogTitle>
             <DialogDescription>
-              Pick the point of sale that will fulfil the selected confirmed orders. Any selected order that isn't eligible is skipped.
+              Pick the point of sale that will fulfil the selected confirmed orders. They move to Packaging until the POS validates the checkout. Selected orders that aren&apos;t eligible are skipped.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-1.5">
@@ -581,7 +726,7 @@ export default function MyOrdersPage() {
           <DialogHeader>
             <DialogTitle>Cancel {selectedIds.size} order{selectedIds.size !== 1 ? 's' : ''}?</DialogTitle>
             <DialogDescription>
-              The selected orders will be marked cancelled. Orders that can't be cancelled from their current status are skipped.
+              The selected orders will be marked cancelled. Orders that can&apos;t be cancelled from their current status are skipped.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-1.5">
@@ -610,7 +755,8 @@ export default function MyOrdersPage() {
       <OrderDetailController
         ref={detailCtrl}
         channels={channels}
-        onChanged={() => fetchOrders({ silent: true })}
+        onChanged={refreshList}
+        onBusyChange={setDetailBusy}
       />
     </div>
   );
