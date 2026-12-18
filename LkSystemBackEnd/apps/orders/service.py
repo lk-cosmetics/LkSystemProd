@@ -322,6 +322,12 @@ class OrderIngestionService:
         # 7. reconcile inventory movements for order status/line changes
         self._sync_inventory_movements(order, lines, sales_channel, created_by)
 
+        # 7b. stock_status / priority_level drive the queue order, so compute
+        # them at import (WooCommerce webhook / sync, manual, POS) instead of
+        # leaving every new order on the model defaults until its first
+        # transition. Best-effort and savepoint-isolated: never blocks an import.
+        self._refresh_aux_fields(order, created_by)
+
         # 8. The client's counters (number_of_orders, points...) are derived from
         # its orders by Client.recalculate_metrics, which the order post_save
         # signal runs: never increment them here (that double-counted).
@@ -347,6 +353,20 @@ class OrderIngestionService:
             order.order_number, action, order.status, source, company.id,
         )
         return order, is_new
+
+    @staticmethod
+    def _refresh_aux_fields(order: Order, created_by) -> None:
+        """Best-effort ``OrderLifecycleService.refresh_aux_fields`` after an
+        import (its own savepoint, so a failure never rolls back the import)."""
+        try:
+            from apps.orders.lifecycle_service import OrderLifecycleService
+            with transaction.atomic():
+                OrderLifecycleService.refresh_aux_fields(order, actor=created_by)
+        except Exception:  # noqa: BLE001 - derived fields must never block an import
+            logger.exception(
+                "Could not compute stock/priority for imported order %s",
+                getattr(order, 'order_number', None),
+            )
 
     # ─── re-imports of orders the team already works on ─────────────────────
 
@@ -376,23 +396,138 @@ class OrderIngestionService:
         modified = self._parse_dt(payload.get('date_modified'))
         return bool(modified and order.wc_date_modified and modified <= order.wc_date_modified)
 
-    @staticmethod
-    def _apply_wc_terminal_status(order: Order, payload: Dict[str, Any], created_by) -> bool:
-        """Move the order to a WooCommerce terminal status (a forced, audited
-        system event). Returns whether it moved."""
+    @classmethod
+    def _apply_wc_terminal_status(cls, order: Order, payload: Dict[str, Any], created_by) -> bool:
+        """Apply a website terminal status (cancelled / failed / refunded) to an
+        existing order. Returns whether the local status moved.
+
+        A local ``canceled`` / ``returned`` order is never touched (never
+        resurrected, never re-cancelled). WooCommerce orders go through the
+        lifecycle cancel (see ``_apply_wc_cancellation``); other sources keep
+        the historical forced, audited system transition."""
         if order.status in (Order.Status.RETURNED, Order.Status.CANCELED):
             return False
+        wc_status = (payload.get('status') or '').lower()
         target = {
             'cancelled': Order.Status.CANCELED,
             'failed': Order.Status.CANCELED,
             'refunded': Order.Status.RETURNED,
-        }.get((payload.get('status') or '').lower())
+        }.get(wc_status)
         if not target:
             return False
+        if order.source == Order.Source.WOOCOMMERCE:
+            return cls._apply_wc_cancellation(order, wc_status, created_by)
         from apps.orders.status_service import OrderStatusService
         OrderStatusService.transition(
             order, target, actor=created_by,
             note=f'WooCommerce webhook: {payload.get("status")}', force=True,
+        )
+        return True
+
+    @staticmethod
+    def _apply_wc_cancellation(order: Order, wc_status: str, created_by) -> bool:
+        """The customer / shop cancelled, refunded or failed a website order.
+
+        * Not yet done locally (new … packaging): cancel it through
+          ``OrderLifecycleService.cancel`` — delay fields cleared, delivery
+          reservation released, any leftover sale reversed, loyalty reversed,
+          audited. The website already holds that status, so the order is
+          marked synced instead of queued for a push back (no loop).
+        * Already ``done`` locally (packaged / delivered / validated at the
+          till): NOT cancelled and no stock is moved — the goods physically
+          left, so restocking them blindly would corrupt stock. The conflict is
+          logged and management is notified; staff process a return when (if)
+          the goods come back.
+
+        Returns whether the local status moved."""
+        from apps.orders.lifecycle_service import LifecycleError, OrderLifecycleService
+        from apps.orders.logging_service import OrderLoggingService
+        from apps.orders.models import OrderLog
+        from apps.orders.status_service import TransitionError
+
+        if order.is_deleted:
+            return False
+
+        if order.status == Order.Status.DONE:
+            OrderLoggingService.log(
+                order=order,
+                action=OrderLog.Action.WOOCOMMERCE_STATUS_CHANGED,
+                user=created_by,
+                details={
+                    'direction': 'wc_to_local',
+                    'wc_status': wc_status,
+                    'local_status': order.status,
+                    'applied': False,
+                    'conflict': True,
+                    'reason': (
+                        f'WooCommerce reports "{wc_status}" but the order is already '
+                        f'done locally. Not cancelled, stock untouched: check with the '
+                        f'customer and process a return if the goods come back.'
+                    ),
+                },
+            )
+            logger.warning(
+                "WooCommerce marked order %s as %s after it was completed locally — "
+                "left done, flagged for review.", order.order_number, wc_status,
+            )
+            try:
+                from apps.notifications.services import (
+                    AUDIENCE_MANAGEMENT, Category, NotificationService, Priority,
+                )
+                NotificationService.notify(
+                    company=order.company_id, category=Category.SYNC,
+                    priority=Priority.HIGH, role_names=AUDIENCE_MANAGEMENT,
+                    title=f'Website {wc_status} after completion · {order.order_number}',
+                    body=(
+                        f'WooCommerce marked order {order.order_number} as {wc_status} '
+                        f'but it is already done here. It was not cancelled; check it '
+                        f'and process a return if the goods come back.'
+                    ),
+                    link_url='/dashboard/orders', entity_type='order',
+                    entity_id=order.id, exclude_actor=False,
+                )
+            except Exception:  # pragma: no cover - notifications never block
+                logger.exception("Conflict notification failed for order %s", order.pk)
+            return False
+
+        had_parcel = bool(order.delivery_reference)
+        try:
+            OrderLifecycleService.cancel(
+                order, actor=created_by,
+                reason=f'Cancelled on the website (WooCommerce: {wc_status})',
+                note='Applied from WooCommerce',
+            )
+        except (LifecycleError, TransitionError) as exc:
+            logger.warning(
+                "WooCommerce %s not applied to order %s: %s",
+                wc_status, order.order_number, getattr(exc, 'message', exc),
+            )
+            return False
+
+        # cancel() worked on its own locked copy: reload this instance.
+        order.refresh_from_db()
+        update_fields: list[str] = []
+        if order.sync_status == Order.SyncStatus.PENDING_SYNC:
+            # WooCommerce already holds this status — nothing to push back.
+            order.sync_status = Order.SyncStatus.SYNCED
+            update_fields.append('sync_status')
+        if wc_status == 'refunded' and order.payment_status != Order.PaymentStatus.REFUNDED:
+            order.payment_status = Order.PaymentStatus.REFUNDED
+            update_fields.append('payment_status')
+        if update_fields:
+            order.save(update_fields=[*update_fields, 'updated_at'])
+        OrderLoggingService.log(
+            order=order,
+            action=OrderLog.Action.WOOCOMMERCE_STATUS_CHANGED,
+            user=created_by,
+            details={
+                'direction': 'wc_to_local',
+                'wc_status': wc_status,
+                'local_status': order.status,
+                'applied': True,
+                **({'courier_parcel': order.delivery_reference,
+                    'note': 'Cancel the courier parcel too.'} if had_parcel else {}),
+            },
         )
         return True
 

@@ -20,6 +20,7 @@ from datetime import timedelta
 from typing import Optional
 from urllib.parse import urlparse
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.db.models import Count, Q
 from django.utils import timezone
@@ -72,6 +73,7 @@ from .invoice_service import InvoiceService, InvoiceError
 from .order_management_service import OrderManagementService
 from .service import OrderIngestionService, OrderIngestionError
 from .lifecycle_service import OrderLifecycleService, LifecycleError
+from .status_service import TransitionError
 from .woocommerce_sync_service import WooCommerceSyncService
 from .kpi_service import OrderKPIService
 from .delivery_service import DeliveryError
@@ -94,6 +96,11 @@ WC_PREVIEW_FIELDS      = (
     'date_created,payment_method_title'
 )
 SYNC_OVERLAP_MINUTES   = 5
+
+# Business-rule failures a lifecycle endpoint turns into a readable 400 (never
+# a 500): the service's own errors, an off-matrix status move, and a model
+# validation error raised by Order.save() -> full_clean().
+_LIFECYCLE_ERRORS = (LifecycleError, TransitionError, DjangoValidationError)
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -145,13 +152,16 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
         'client__first_name', 'client__last_name',
         'billing_first_name', 'billing_last_name',
         'shipping_first_name', 'shipping_last_name', 'sales_channel__name',
-        'sync_status', 'priority_level',
+        'sync_status', 'priority_level', 'delay_date',
     ]
+    # Default queue order: action band, then business priority, then OLDEST
+    # first inside a band (FIFO — client points no longer jump the queue, they
+    # starved guest orders), ``id`` as the stable tie-breaker for pagination.
     ordering            = [
         'lifecycle_priority',
         'business_priority_rank',
-        '-client__points',
-        '-created_at',
+        'created_at',
+        'id',
     ]
 
     def get_serializer_class(self):
@@ -194,7 +204,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
             name = holder.get_full_name() or holder.get_username()
             exc = APIException({
                 'detail': f'This order is being handled by {name}. Your action was not applied.',
-                'lock': self._lock_payload(order),
+                'lock': self._lock_payload(order, self.request.user),
             })
             exc.status_code = status.HTTP_409_CONFLICT
             raise exc
@@ -302,6 +312,15 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
     @staticmethod
     def _permission_for_edit(order: Order) -> str:
         return order_permissions.permission_for_edit(order)
+
+    @staticmethod
+    def _lifecycle_error_response(exc) -> Response:
+        """400 with a readable ``detail`` for any of ``_LIFECYCLE_ERRORS``."""
+        if isinstance(exc, DjangoValidationError):
+            message = ' '.join(str(m) for m in exc.messages) or 'Invalid order data.'
+        else:
+            message = getattr(exc, 'message', '') or str(exc)
+        return Response({'detail': message}, status=status.HTTP_400_BAD_REQUEST)
 
     def _transition_response(self, order: Order, request) -> Response:
         """Serialize a mutated order and schedule any pending WooCommerce push.
@@ -681,7 +700,6 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
         target = data['status']
         note = data.get('note', '')
 
-        from apps.orders.status_service import TransitionError
         S = Order.Status
         try:
             if target == S.CONFIRMED:
@@ -751,8 +769,8 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
                     order, target=S.NEW, actor=request.user,
                     reason=note or 'reset to new',
                 )
-        except (LifecycleError, TransitionError) as exc:
-            return Response({'detail': exc.message}, status=status.HTTP_400_BAD_REQUEST)
+        except _LIFECYCLE_ERRORS as exc:
+            return self._lifecycle_error_response(exc)
 
         return self._transition_response(order, request)
 
@@ -916,7 +934,9 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
 
         reason = (request.data.get('reason') or '').strip()
         scoped = self._scope_queryset(Order.objects.all(), request.user, 'view_orders')
-        by_id = {o.id: o for o in scoped.filter(id__in=ids)}
+        by_id = {
+            o.id: o for o in scoped.filter(id__in=ids).select_related('edit_locked_by')
+        }
 
         results = []
         for raw_id in ids:
@@ -925,6 +945,23 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
                 results.append({'id': raw_id, 'ok': False, 'error': 'Not found or not permitted.'})
                 continue
             entry = {'id': order.id, 'order_number': order.order_number}
+            # Same rule as the single-order write actions: never act on an order
+            # another user is handling right now (e.g. on the phone with the
+            # customer). Assignment actions do not change the order, so they
+            # stay allowed.
+            holder = (
+                self._active_lock_holder(order)
+                if action_name in self._BULK_LOCK_ENFORCED_ACTIONS else None
+            )
+            if holder is not None:
+                entry.update({
+                    'ok': False,
+                    'skipped': True,
+                    'locked_by': holder,
+                    'error': f'Skipped: {holder} is handling this order.',
+                })
+                results.append(entry)
+                continue
             try:
                 self._require_permission(request.user, perm_by_action[action_name], order)
                 if action_name == 'send_to_pos':
@@ -966,19 +1003,61 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
                 'total': len(results),
                 'succeeded': succeeded,
                 'failed': len(results) - succeeded,
+                'skipped_locked': sum(1 for r in results if r.get('skipped')),
             },
         })
 
+    #: Bulk actions that change the order itself, so they honour the edit lock.
+    _BULK_LOCK_ENFORCED_ACTIONS = frozenset({'send_to_pos', 'submit_delivery', 'cancel', 'delete'})
+
+    def _active_lock_holder(self, order: Order) -> str | None:
+        """Display name of ANOTHER user holding an unexpired edit lock, else None
+        (same test as ``_assert_lock_available``, without raising)."""
+        if not (
+            order.edit_locked_by_id
+            and order.edit_locked_by_id != self.request.user.id
+            and order.edit_lock_expires_at
+            and order.edit_lock_expires_at > timezone.now()
+        ):
+            return None
+        holder = order.edit_locked_by
+        return (holder.get_full_name() or holder.get_username()) if holder else 'another user'
+
     @staticmethod
-    def _lock_payload(order: Order) -> dict:
+    def _write_lock_fields(order: Order) -> None:
+        """Persist ONLY the edit-lock columns with a queryset ``update()``.
+
+        The lock is presence metadata, not an order change: a regular
+        ``save()`` bumped ``updated_at`` and fired the post_save websocket
+        broadcast, so opening an order (and every 20 s heartbeat) reordered
+        everyone's list and triggered a refetch on every open screen. No
+        ``updated_at``, no model validation, no signals here."""
+        Order.all_objects.filter(pk=order.pk).update(
+            edit_locked_by=order.edit_locked_by,
+            edit_locked_at=order.edit_locked_at,
+            edit_lock_heartbeat_at=order.edit_lock_heartbeat_at,
+            edit_lock_expires_at=order.edit_lock_expires_at,
+            edit_lock_token=order.edit_lock_token,
+        )
+
+    @staticmethod
+    def _lock_payload(order: Order, viewer=None) -> dict:
+        """Lock state for the UI. ``token`` is the holder's secret (it proves
+        ownership on heartbeat / release): only returned to ``viewer`` when
+        they hold the lock, '' for everyone else (e.g. a 409 conflict)."""
         user = order.edit_locked_by
+        viewer_holds = bool(
+            viewer is not None
+            and getattr(viewer, 'id', None)
+            and order.edit_locked_by_id == viewer.id
+        )
         return {
             'locked': bool(user and order.edit_lock_expires_at and order.edit_lock_expires_at > timezone.now()),
             'user_id': user.id if user else None,
             'user_name': user.get_full_name() or user.get_username() if user else None,
             'locked_at': order.edit_locked_at,
             'expires_at': order.edit_lock_expires_at,
-            'token': order.edit_lock_token,
+            'token': (order.edit_lock_token or '') if viewer_holds else '',
         }
 
     @action(detail=True, methods=['post'], url_path='edit-lock')
@@ -1015,7 +1094,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
             )
             if active_other and not serializer.validated_data.get('force'):
                 return Response(
-                    {'detail': 'Order is currently being edited.', 'lock': self._lock_payload(locked)},
+                    {'detail': 'Order is currently being edited.', 'lock': self._lock_payload(locked, request.user)},
                     status=status.HTTP_409_CONFLICT,
                 )
 
@@ -1026,11 +1105,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
             locked.edit_lock_heartbeat_at = now
             locked.edit_lock_expires_at = now + timedelta(seconds=90)
             locked.edit_lock_token = token
-            locked._actor = request.user
-            locked.save(update_fields=[
-                'edit_locked_by', 'edit_locked_at', 'edit_lock_heartbeat_at',
-                'edit_lock_expires_at', 'edit_lock_token', 'updated_at',
-            ])
+            self._write_lock_fields(locked)
             if previous_user and previous_user.id != request.user.id:
                 OrderLoggingService.log(
                     order=locked,
@@ -1046,7 +1121,10 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
                     details={},
                 )
 
-        return Response({'lock': self._lock_payload(locked), 'order': OrderDetailSerializer(locked).data})
+        return Response({
+            'lock': self._lock_payload(locked, request.user),
+            'order': OrderDetailSerializer(locked, context={'request': request}).data,
+        })
 
     @action(detail=True, methods=['post'], url_path='edit-lock-heartbeat')
     def heartbeat_edit_lock(self, request, pk=None):
@@ -1082,7 +1160,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
             )
             if active_other:
                 return Response(
-                    {'detail': 'Another user is editing this order.', 'lock': self._lock_payload(locked)},
+                    {'detail': 'Another user is editing this order.', 'lock': self._lock_payload(locked, request.user)},
                     status=status.HTTP_409_CONFLICT,
                 )
             # Nobody else holds it → (re)grant and refresh for the caller so a
@@ -1095,11 +1173,8 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
             locked.edit_lock_expires_at = now + timedelta(seconds=90)
             if token:
                 locked.edit_lock_token = token
-            locked.save(update_fields=[
-                'edit_locked_by', 'edit_locked_at', 'edit_lock_heartbeat_at',
-                'edit_lock_expires_at', 'edit_lock_token', 'updated_at',
-            ])
-        return Response({'lock': self._lock_payload(locked)})
+            self._write_lock_fields(locked)
+        return Response({'lock': self._lock_payload(locked, request.user)})
 
     @action(detail=True, methods=['post'], url_path='release-edit-lock')
     def release_edit_lock(self, request, pk=None):
@@ -1126,18 +1201,14 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
                 locked.edit_lock_heartbeat_at = None
                 locked.edit_lock_expires_at = None
                 locked.edit_lock_token = ''
-                locked._actor = request.user
-                locked.save(update_fields=[
-                    'edit_locked_by', 'edit_locked_at', 'edit_lock_heartbeat_at',
-                    'edit_lock_expires_at', 'edit_lock_token', 'updated_at',
-                ])
+                self._write_lock_fields(locked)
                 OrderLoggingService.log(
                     order=locked,
                     action=OrderLog.Action.EDIT_LOCK_RELEASED,
                     user=request.user,
                     details={},
                 )
-        return Response({'lock': self._lock_payload(locked)})
+        return Response({'lock': self._lock_payload(locked, request.user)})
 
     # ── Delivery endpoints ────────────────────────────────────────────────
 
@@ -1263,8 +1334,8 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
             order = OrderLifecycleService.confirm(
                 order, actor=request.user, note=data.get('note', ''),
             )
-        except LifecycleError as exc:
-            return Response({'detail': exc.message}, status=status.HTTP_400_BAD_REQUEST)
+        except _LIFECYCLE_ERRORS as exc:
+            return self._lifecycle_error_response(exc)
 
         return self._transition_response(order, request)
 
@@ -1279,8 +1350,8 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
                 actor=request.user,
                 note=request.data.get('note', ''),
             )
-        except LifecycleError as exc:
-            return Response({'detail': exc.message}, status=status.HTTP_400_BAD_REQUEST)
+        except _LIFECYCLE_ERRORS as exc:
+            return self._lifecycle_error_response(exc)
         return self._transition_response(order, request)
 
     @action(detail=True, methods=['post'], url_path='restore-delayed')
@@ -1290,8 +1361,8 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
         self._require_permission(request.user, 'delay_orders', order)
         try:
             order = OrderLifecycleService.restore_delayed(order, actor=request.user)
-        except LifecycleError as exc:
-            return Response({'detail': exc.message}, status=status.HTTP_400_BAD_REQUEST)
+        except _LIFECYCLE_ERRORS as exc:
+            return self._lifecycle_error_response(exc)
         return self._transition_response(order, request)
 
     @action(detail=True, methods=['post'], url_path='delay')
@@ -1317,8 +1388,8 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
                 delay_reason=data['delay_reason'],
                 note=data.get('note', ''),
             )
-        except LifecycleError as exc:
-            return Response({'detail': exc.message}, status=status.HTTP_400_BAD_REQUEST)
+        except _LIFECYCLE_ERRORS as exc:
+            return self._lifecycle_error_response(exc)
 
         return self._transition_response(order, request)
 
@@ -1345,8 +1416,8 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
                 reason=data['cancellation_reason'],
                 note=data.get('note', ''),
             )
-        except LifecycleError as exc:
-            return Response({'detail': exc.message}, status=status.HTTP_400_BAD_REQUEST)
+        except _LIFECYCLE_ERRORS as exc:
+            return self._lifecycle_error_response(exc)
 
         return self._transition_response(order, request)
 
@@ -1565,8 +1636,8 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
                 actor=request.user,
                 reason=data['reason'],
             )
-        except LifecycleError as exc:
-            return Response({'detail': exc.message}, status=status.HTTP_400_BAD_REQUEST)
+        except _LIFECYCLE_ERRORS as exc:
+            return self._lifecycle_error_response(exc)
 
         return self._transition_response(order, request)
 
@@ -1701,6 +1772,17 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
 
     # ── Summary / stats ──────────────────────────────────────────────────
 
+    @staticmethod
+    def _filter_assignment(qs, params: dict, request):
+        """Apply only the assignment filters of ``OrderFilterSet`` to ``qs``.
+        Invalid values raise the same 400 the list returns."""
+        from rest_framework.exceptions import ValidationError as DRFValidationError
+
+        filterset = OrderFilterSet(data=params, queryset=qs, request=request)
+        if not filterset.is_valid():
+            raise DRFValidationError(filterset.errors)
+        return filterset.qs
+
     @action(detail=False, methods=['get'], url_path='summary')
     def summary(self, request):
         """Return order KPIs for the dashboard (aggregates ALL statuses)."""
@@ -1719,7 +1801,6 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
             ('company', 'company_id'),
             ('sales_channel', 'sales_channel_id'),
             ('brand', 'sales_channel__brand_id'),
-            ('status', 'status'),
             ('wc_status', 'wc_status'),
             ('source', 'source'),
             ('payment_status', 'payment_status'),
@@ -1729,6 +1810,26 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
             if value and value != 'all':
                 qs = qs.filter(**{field: value})
                 deleted_qs = deleted_qs.filter(**{field: value})
+
+        # ``status`` accepts a comma-separated union, exactly like the list.
+        statuses = [
+            v.strip() for v in (request.query_params.get('status') or '').split(',')
+            if v.strip() and v.strip() != 'all'
+        ]
+        if statuses:
+            qs = qs.filter(status__in=statuses)
+            deleted_qs = deleted_qs.filter(status__in=statuses)
+
+        # The assignment filters go through the list's own FilterSet so the tab
+        # counts always match the rows the list shows for the same filters.
+        assignment_params = {
+            key: request.query_params.get(key)
+            for key in ('assigned_to', 'assigned_to_me', 'unassigned', 'assignment_type')
+            if request.query_params.get(key) not in (None, '', 'all')
+        }
+        if assignment_params:
+            qs = self._filter_assignment(qs, assignment_params, request)
+            deleted_qs = self._filter_assignment(deleted_qs, assignment_params, request)
 
         qs = self._apply_search(qs, request.query_params.get('search'))
         deleted_qs = self._apply_search(deleted_qs, request.query_params.get('search'))

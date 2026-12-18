@@ -258,14 +258,15 @@ class OrderLifecycleService:
         order.not_answered_attempts = (order.not_answered_attempts or 0) + 1
         if not order.not_answered_at:
             order.not_answered_at = now
-        order.delay_date = None
-        order.delay_reason = ''
+        # The delay date is NOT cleared here: a delayed order that stays delayed
+        # (attempts below the threshold) must keep it (Order.clean() requires
+        # it), and OrderStatusService.transition() clears it together with the
+        # status when the order actually leaves delayed.
         order.outcome_note = note or ''
         order.outcome_changed_at = now
         order.outcome_changed_by = actor
         order.save(update_fields=[
-            'not_answered_attempts', 'not_answered_at',
-            'delay_date', 'delay_reason', 'outcome_note',
+            'not_answered_attempts', 'not_answered_at', 'outcome_note',
             'outcome_changed_at', 'outcome_changed_by', 'updated_at',
         ])
         OrderLoggingService.log(
@@ -299,8 +300,8 @@ class OrderLifecycleService:
         if order.status != Order.Status.DELAYED:
             raise LifecycleError('Only delayed orders can be restored to pending.')
 
-        order.delay_date = None
-        order.delay_reason = ''
+        # delay_date / delay_reason are cleared by the status transition below
+        # (same save as the status change — see OrderStatusService.transition).
         order.outcome_note = ''
         order.confirmed_at = None
         order.not_answered_at = None
@@ -308,7 +309,6 @@ class OrderLifecycleService:
         order.outcome_changed_at = timezone.now()
         order.outcome_changed_by = actor
         order.save(update_fields=[
-            'delay_date', 'delay_reason',
             'outcome_note', 'confirmed_at', 'not_answered_at',
             'not_answered_attempts', 'outcome_changed_at',
             'outcome_changed_by', 'updated_at',
@@ -337,15 +337,14 @@ class OrderLifecycleService:
         order.outcome_note = note or ''
         order.outcome_changed_at = now
         order.outcome_changed_by = actor
-        order.delay_date = None
-        order.delay_reason = ''
+        # delay_date / delay_reason are cleared by the status transition below
+        # (same save as the status change — see OrderStatusService.transition).
         order.cancellation_reason = ''
         order.not_answered_attempts = 0
         order.not_answered_at = None
         order.save(update_fields=[
             'confirmed_at', 'outcome_note', 'outcome_changed_at',
-            'outcome_changed_by', 'delay_date', 'delay_reason',
-            'cancellation_reason', 'not_answered_attempts',
+            'outcome_changed_by', 'cancellation_reason', 'not_answered_attempts',
             'not_answered_at', 'updated_at',
         ])
         OrderLoggingService.log(
@@ -415,12 +414,12 @@ class OrderLifecycleService:
         order.outcome_changed_at = now
         order.outcome_changed_by = actor
         order.confirmed_at = None
-        order.delay_date = None
-        order.delay_reason = ''
+        # delay_date / delay_reason are cleared by the status transition below
+        # (same save as the status change — see OrderStatusService.transition).
         order.save(update_fields=[
             'cancellation_reason', 'outcome_note',
             'outcome_changed_at', 'outcome_changed_by', 'confirmed_at',
-            'delay_date', 'delay_reason', 'updated_at',
+            'updated_at',
         ])
         OrderLoggingService.log(
             order=order,
@@ -435,10 +434,11 @@ class OrderLifecycleService:
         OrderStatusService.transition(
             order, Order.Status.CANCELED, actor=actor, note=reason,
         )
-        # The order never completed, so release any stock it reserved at confirm
-        # back to available. Idempotent (no-op if it held no reservation).
-        from apps.orders.stock_service import OrderStockReservationService
-        OrderStockReservationService.release(order, actor=actor)
+        # The order never completed: release the stock it reserved for
+        # delivery and undo any customer-line sale still recorded for it (e.g.
+        # an order packaged then un-packaged before that step reversed the
+        # sale). Idempotent net-delta engine: stock is restored exactly once.
+        cls._reverse_unfinished_sale(order, actor=actor)
         return order
 
     @classmethod
@@ -630,6 +630,48 @@ class OrderLifecycleService:
     # ── Packaging step ───────────────────────────────────────────────────────
     # Adding packaging items is a separate operator step from POS validation.
     # It MUST NOT touch order.status / delivery_status / final_outcome.
+
+    @staticmethod
+    def _sale_channels(order: Order) -> list:
+        """Channels a customer-line sale of this order can sit on: the
+        fulfilling channel (POS location when routed there — what
+        package_order / validate_pos / the courier sell from) and the order's
+        own channel."""
+        channels = []
+        for channel in (order.pos_sales_channel, order.sales_channel):
+            if channel is not None and channel not in channels:
+                channels.append(channel)
+        return channels
+
+    @classmethod
+    def _reverse_unfinished_sale(cls, order: Order, *, actor) -> None:
+        """Bring the stock of an order that is NOT done back to "nothing sold,
+        nothing reserved": release its reservation and reverse any net
+        customer-line sale recorded for it.
+
+        Uses the idempotent delta engine (desired quantity is 0 for any status
+        other than done), so calling it again is a no-op. Packaging items are
+        not touched (they are owned by package/unpackage)."""
+        if order.status == Order.Status.DONE:
+            return
+        from apps.orders.service import OrderIngestionError, OrderIngestionService
+        from apps.orders.stock_service import OrderStockReservationService
+        OrderStockReservationService.release(order, actor=actor)
+        lines = list(order.lines.filter(is_deleted=False).select_related('product'))
+        for channel in cls._sale_channels(order):
+            try:
+                OrderIngestionService._sync_inventory_movements(order, lines, channel, actor)
+            except OrderIngestionError as exc:  # pragma: no cover - reversal never deducts
+                raise LifecycleError(exc.message) from exc
+
+    @staticmethod
+    def _restore_delivery_reservation(order: Order, *, actor) -> None:
+        """An order sent to the courier holds a stock reservation until it is
+        packaged (submit_delivery reserves; the sale supersedes it). Stepping
+        back from done to packaging takes it again (backorder-safe)."""
+        if order.status == Order.Status.PACKAGING and order.delivery_reference:
+            from apps.orders.stock_service import OrderStockReservationService
+            OrderStockReservationService.reserve(order, actor=actor, force=True)
 
     @staticmethod
     def _packaging_channel(order: Order):
@@ -936,6 +978,14 @@ class OrderLifecycleService:
                 Order.Status.PACKAGING if in_fulfilment else Order.Status.CONFIRMED,
                 actor=actor, note='packaging reversed', force=True,
             )
+        # Packaging recorded the customer-line SALE (package_order). The order
+        # is no longer done, so undo that sale and, for a courier order, take
+        # its delivery reservation back — exactly the stock state it had
+        # before packaging. A later cancel then has nothing left to lose and a
+        # re-package sells again through the same idempotent engine.
+        if order.status in (Order.Status.PACKAGING, Order.Status.CONFIRMED):
+            cls._reverse_unfinished_sale(order, actor=actor)
+            cls._restore_delivery_reservation(order, actor=actor)
         return order
 
     @classmethod
@@ -996,6 +1046,11 @@ class OrderLifecycleService:
           MISSING   → no movement
           EXCHANGED → RETURN_IN for original line + SALE for replacement_product
         When omitted, falls back to legacy whole-order stock restoration.
+
+        A ``packaging`` order (sent to the courier / POS, never sold) holds a
+        reservation, not a sale: its reservation is released, GOOD units get no
+        movement, DAMAGED / MISSING units are written off on-hand and an
+        exchange is refused.
         """
         order = cls._lock(order)
         cls._ensure_active(order)
@@ -1053,8 +1108,18 @@ class OrderLifecycleService:
             details={'return_type': resolved_return_type},
         )
 
+        # A packaging order was never sold: its units are still in on-hand
+        # stock, only reserved. "Good" units must NOT be added back (they never
+        # left the books); damaged / missing units leave on-hand now, which is
+        # the same end state as a done order whose sold units are not restocked.
+        never_sold = order.status == Order.Status.PACKAGING
+
         if line_conditions:
-            cls._apply_structured_return_conditions(order, line_conditions, actor=actor)
+            cls._apply_structured_return_conditions(
+                order, line_conditions, actor=actor, unsold=never_sold,
+            )
+        elif never_sold:
+            cls._write_off_unsold_return(order, resolved_return_type, actor=actor)
         else:
             # Backward compatibility: whole-order restoration based on return_type.
             if resolved_return_type in (Order.ReturnType.DAMAGED, Order.ReturnType.MISSING):
@@ -1079,7 +1144,73 @@ class OrderLifecycleService:
             note=reason or resolved_return_type,
             force=(order.status != Order.Status.DONE),
         )
+        if never_sold:
+            # Same as the courier "returned" path: release the delivery
+            # reservation (and reverse any leftover sale) — nothing was sold.
+            cls._reverse_unfinished_sale(order, actor=actor)
         return order
+
+    @classmethod
+    def _write_off_unsold_return(cls, order: Order, return_type: str, *, actor) -> None:
+        """Whole-order return (no per-line classification) of an order that was
+        never sold (packaging). ``returned`` keeps every unit in stock (they never
+        left on-hand); ``damaged`` / ``missing`` write the units off on-hand."""
+        from apps.orders.stock_service import OrderStockAvailabilityService
+
+        written_off: list[dict] = []
+        if return_type in (Order.ReturnType.DAMAGED, Order.ReturnType.MISSING):
+            channel = order.pos_sales_channel or order.sales_channel
+            required, _meta, _unlinked = (
+                OrderStockAvailabilityService._required_customer_quantities(order)
+            )
+            inventories = {
+                inv.product_id: inv
+                for inv in (
+                    SalesChannelInventory.objects
+                    .select_for_update()
+                    .filter(sales_channel=channel, product_id__in=required.keys())
+                )
+            }
+            movement_type = (
+                InventoryMovement.MovementType.DAMAGE
+                if return_type == Order.ReturnType.DAMAGED
+                else InventoryMovement.MovementType.ADJUSTMENT_OUT
+            )
+            for product_id, quantity in required.items():
+                inventory = inventories.get(product_id)
+                if inventory is None or quantity <= 0:
+                    continue  # untracked on this channel: nothing to write off
+                before = inventory.quantity
+                InventoryMovement.objects.create(
+                    sales_channel=channel,
+                    product_id=product_id,
+                    movement_type=movement_type,
+                    status=InventoryMovement.MovementStatus.COMPLETED,
+                    quantity=quantity,
+                    quantity_before=before,
+                    quantity_after=before - quantity,
+                    external_reference=order.order_number,
+                    notes=(
+                        f"Return {return_type} for order {order.order_number} "
+                        f"(never sold — written off)"
+                    ),
+                    created_by=actor,
+                    completed_at=timezone.now(),
+                )
+                inventory.quantity = before - quantity
+                written_off.append({'product_id': product_id, 'quantity': quantity})
+
+        order.stock_restored_at = timezone.now()
+        order.stock_restored_by = actor
+        order.save(update_fields=['stock_restored_at', 'stock_restored_by', 'updated_at'])
+        OrderLoggingService.log(
+            order=order, action=OrderLog.Action.STOCK_RESTORED,
+            user=actor, details={
+                'reason': 'never_sold_return',
+                'return_type': return_type,
+                'written_off': written_off,
+            },
+        )
 
     @staticmethod
     def _pack_component_ids(product: Product | None) -> set[int]:
@@ -1239,16 +1370,24 @@ class OrderLifecycleService:
 
     @classmethod
     def _apply_structured_return_conditions(
-        cls, order: Order, line_conditions: list[dict], *, actor,
+        cls, order: Order, line_conditions: list[dict], *, actor, unsold: bool = False,
     ) -> None:
         """Apply the per-line stock-movement matrix for a structured return.
         Pack entries may also include component_conditions with quantity splits.
+
+        ``unsold=True`` is a return of an order that was never sold (packaging):
+        its units are still counted in on-hand, so GOOD units get no movement,
+        DAMAGED / MISSING units are written off on-hand (DAMAGE /
+        ADJUSTMENT_OUT) and an exchange is refused.
         """
-        sales_channel = (
-            order.pos_sales_channel
-            if order.pos_validated_at and order.pos_sales_channel_id
-            else order.sales_channel
-        )
+        if unsold:
+            sales_channel = order.pos_sales_channel or order.sales_channel
+        else:
+            sales_channel = (
+                order.pos_sales_channel
+                if order.pos_validated_at and order.pos_sales_channel_id
+                else order.sales_channel
+            )
 
         line_map = {ln.id: ln for ln in order.lines.filter(is_deleted=False).select_related('product')}
         replacement_ids = {
@@ -1336,7 +1475,58 @@ class OrderLifecycleService:
                     inventory = inventories.get(product.id)
                     before = inventory.quantity if inventory else 0
                     pack_note = f" (pack: {source_pack.name})" if source_pack else ''
-                    if item_condition == line.ReturnCondition.GOOD:
+                    if unsold and item_condition == line.ReturnCondition.GOOD:
+                        # Never left on-hand: nothing to add back (the
+                        # reservation is released by process_return()).
+                        restored.append({
+                            'line_id': line.id,
+                            'product_id': product.id,
+                            'source_pack_id': source_pack.id if source_pack else None,
+                            'source_pack_name': source_pack.name if source_pack else '',
+                            'action': 'kept_in_stock',
+                            'quantity': item_qty,
+                        })
+                    elif unsold:
+                        # DAMAGED / MISSING unit of an order never sold: it is
+                        # still counted in on-hand, so write it off now.
+                        is_damaged = item_condition == line.ReturnCondition.DAMAGED
+                        entry = {
+                            'line_id': line.id,
+                            'product_id': product.id,
+                            'source_pack_id': source_pack.id if source_pack else None,
+                            'source_pack_name': source_pack.name if source_pack else '',
+                            'action': 'damage' if is_damaged else 'missing_written_off',
+                            'quantity': item_qty,
+                        }
+                        if inventory is not None:
+                            InventoryMovement.objects.create(
+                                sales_channel=sales_channel,
+                                product=product,
+                                movement_type=(
+                                    InventoryMovement.MovementType.DAMAGE
+                                    if is_damaged
+                                    else InventoryMovement.MovementType.ADJUSTMENT_OUT
+                                ),
+                                status=InventoryMovement.MovementStatus.COMPLETED,
+                                quantity=item_qty,
+                                quantity_before=before,
+                                quantity_after=before - item_qty,
+                                external_reference=order.order_number,
+                                notes=(
+                                    f"Return {item_condition} for order "
+                                    f"{order.order_number}{pack_note} "
+                                    f"(never sold — written off)"
+                                ),
+                                created_by=actor,
+                                completed_at=timezone.now(),
+                            )
+                            inventory.quantity = before - item_qty
+                        else:
+                            entry['action'] = 'untracked_no_movement'
+                        if is_damaged:
+                            damaged_items.append(entry)
+                        restored.append(entry)
+                    elif item_condition == line.ReturnCondition.GOOD:
                         after = before + item_qty
                         InventoryMovement.objects.create(
                             sales_channel=sales_channel,
@@ -1412,6 +1602,11 @@ class OrderLifecycleService:
                     )
 
             elif condition == line.ReturnCondition.EXCHANGED:
+                if unsold:
+                    raise LifecycleError(
+                        'An order that was never delivered cannot be exchanged. '
+                        'Return it (good / damaged / missing) and create a new order.'
+                    )
                 rep_id = item.get('replacement_product_id')
                 if not rep_id:
                     raise LifecycleError(
@@ -1708,6 +1903,14 @@ class OrderLifecycleService:
             note=f'manual override: {reason}', force=True,
         )
 
+        # done → packaging: the order is no longer sold — reverse the sale and
+        # take the courier reservation back (same as unpackage_order), so a
+        # later cancel / courier return restores stock exactly once.
+        if current == S.DONE and target == S.PACKAGING:
+            cls._reverse_unfinished_sale(order, actor=actor)
+            cls._restore_delivery_reservation(order, actor=actor)
+            notes['stock'] = 'sale_reversed'
+
         # returned → done: re-apply the sale through the idempotent delta
         # engine AFTER the status landed on done (the engine keys on it).
         if current == S.RETURNED and target == S.DONE:
@@ -1770,9 +1973,10 @@ class OrderLifecycleService:
 
     @classmethod
     def _mt_done_to_packaging(cls, order: Order, *, actor, notes: dict) -> None:
-        """Unwind the done push: reverse packaging only; the customer-line sale
-        stays deducted (the order is still selling) and re-validation /
-        re-packaging is idempotent, so no double-counting occurs."""
+        """Unwind the done push: reverse packaging materials and the POS
+        validation. The customer-line sale is reversed by manual_transition()
+        AFTER the status lands on packaging (the stock engine keys on it);
+        re-validation / re-packaging sells again idempotently."""
         if order.packaged_at:
             cls._apply_packaging_stock(order, desired={}, actor=actor)
             order.lines.filter(
@@ -1814,9 +2018,20 @@ class OrderLifecycleService:
 
     @classmethod
     def _mt_clear_holds_to_pending(cls, order: Order, *, actor, notes: dict) -> None:
-        """confirmed / delayed / not_answered → new: clear holds."""
-        order.delay_date = None
-        order.delay_reason = ''
+        """confirmed / delayed / not_answered → new: clear holds.
+
+        A delayed order keeps delay_date / delay_reason here: the status
+        transition that follows clears them in the same save as the status
+        (Order.clean() requires a delay date while the order is delayed)."""
+        update_fields = [
+            'delay_until', 'delay_note',
+            'not_answered_attempts', 'not_answered_at', 'confirmed_at',
+            'outcome_changed_at', 'outcome_changed_by', 'updated_at',
+        ]
+        if order.status != Order.Status.DELAYED:
+            order.delay_date = None
+            order.delay_reason = ''
+            update_fields += ['delay_date', 'delay_reason']
         order.delay_until = None
         order.delay_note = ''
         order.not_answered_attempts = 0
@@ -1824,11 +2039,7 @@ class OrderLifecycleService:
         order.confirmed_at = None
         order.outcome_changed_at = timezone.now()
         order.outcome_changed_by = actor
-        order.save(update_fields=[
-            'delay_date', 'delay_reason', 'delay_until', 'delay_note',
-            'not_answered_attempts', 'not_answered_at', 'confirmed_at',
-            'outcome_changed_at', 'outcome_changed_by', 'updated_at',
-        ])
+        order.save(update_fields=update_fields)
         notes['holds'] = 'cleared'
 
     @classmethod

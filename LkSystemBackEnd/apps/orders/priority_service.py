@@ -49,18 +49,23 @@ class OrderPriorityService:
         """Return the ``Order.PriorityLevel`` value for this order.
 
         Rules (STATUS_MAP.md 5.6), applied top-down, first match wins:
+          * ``mapping_required`` (unlinked lines, cannot be stock-checked) -> ``low``
+          * ``out_of_stock`` -> ``low``, whatever the total (it cannot ship)
           * ``total >= high_min`` and ``stock_status == in_stock`` -> ``high``
           * ``(medium_min <= total < high_min)`` or ``partial_stock`` -> ``medium``
-          * ``total < medium_min`` or ``out_of_stock`` -> ``low``
+          * otherwise (``total < medium_min``) -> ``low``
 
-        Section 5.5 additionally forces ``mapping_required`` orders to ``low``
-        because they cannot be reliably stock-checked; that override wins.
+        Out-of-stock is checked BEFORE the amount bands: with the amount bands
+        first, a 150 DT out-of-stock order was ``medium`` while a 400 DT one was
+        ``low`` (inverted).
         """
         PL = Order.PriorityLevel
         SS = Order.StockStatus
         stock_status = stock_status or order.stock_status
 
         if mapping_required:
+            return PL.LOW
+        if stock_status == SS.OUT_OF_STOCK:
             return PL.LOW
 
         high_min, medium_min = cls._thresholds(order)

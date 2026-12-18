@@ -21,6 +21,10 @@ from apps.orders.models import Order
 logger = logging.getLogger(__name__)
 
 WC_IMPORT_STATUS = 'processing'
+# Website end states applied to orders that ALREADY exist locally (never
+# imported as new orders): cancelled / failed → cancel, refunded → cancel +
+# refunded payment (an order already done here is flagged, not cancelled).
+WC_TERMINAL_STATUSES = frozenset({'cancelled', 'refunded', 'failed'})
 WC_API_TIMEOUT_SECONDS = 15
 
 
@@ -46,6 +50,11 @@ def ingest_wc_order(sales_channel, payload: dict) -> dict:
 
     wc_status = (payload.get('status') or '').lower()
     if wc_status != WC_IMPORT_STATUS:
+        # Only 'processing' orders are IMPORTED. A cancellation / refund /
+        # failure of an order we already hold (same channel + WC id) must still
+        # reach it, otherwise the team confirms and ships a cancelled order.
+        if wc_status in WC_TERMINAL_STATUSES and _local_order_exists(sales_channel, payload.get('id')):
+            return apply_wc_terminal_update(sales_channel, payload)
         logger.info(
             "WooCommerce order WC#%s received via webhook but NOT imported — its "
             "status is '%s' (only '%s' orders are imported).",
@@ -96,6 +105,64 @@ def ingest_wc_order(sales_channel, payload: dict) -> dict:
     except Exception as exc:
         logger.exception("Unexpected error ingesting order: %s", exc)
         return {'detail': f'Error: {exc}'}
+
+
+def apply_wc_terminal_update(sales_channel, payload: dict) -> dict:
+    """Apply a website cancellation / refund / failure to the EXISTING local
+    order (same company + channel + WooCommerce id). Never creates an order.
+
+    Goes through the ingestion tracking path: duplicate / out-of-order payloads
+    (``date_modified`` not newer) are ignored, ``wc_status`` is recorded, then
+    the lifecycle cancel runs (``OrderIngestionService._apply_wc_cancellation``
+    — a canceled / returned order is never touched, a done one is flagged)."""
+    from django.db import transaction
+    from apps.orders.service import OrderIngestionService
+
+    wc_id = str((payload or {}).get('id', '') or '')
+    wc_status = ((payload or {}).get('status') or '').lower()
+    try:
+        with transaction.atomic():
+            order = (
+                Order.all_objects
+                .select_for_update(of=('self',))
+                .filter(
+                    company=sales_channel.brand.company,
+                    sales_channel=sales_channel,
+                    external_order_id=wc_id,
+                    is_deleted=False,
+                )
+                .first()
+            )
+            if order is None:
+                return {'detail': f'Order WC#{wc_id} not found locally — ignored', 'status': wc_status}
+            before = order.status
+            service = OrderIngestionService()
+            stale = service._is_stale_payload(order, payload)
+            service._refresh_wc_tracking(order, payload, None)
+            order.refresh_from_db()
+    except Exception as exc:  # never let one event break the webhook / sync run
+        logger.exception("Could not apply WooCommerce %s to WC#%s: %s", wc_status, wc_id, exc)
+        return {'detail': f'Error: {exc}', 'status': wc_status}
+
+    if stale:
+        action = 'duplicate_ignored'
+    elif order.status != before:
+        action = order.status
+    elif before == Order.Status.DONE:
+        action = 'flagged'
+    else:
+        action = 'unchanged'
+    logger.info(
+        "WooCommerce %s for WC#%s applied to local order %s: %s → %s (%s)",
+        wc_status, wc_id, order.order_number, before, order.status, action,
+    )
+    return {
+        'detail': f'WooCommerce {wc_status} applied ({action})',
+        'order_id': order.id,
+        'order_number': order.order_number,
+        'action': action,
+        'status': wc_status,
+    }
 
 
 def soft_delete_wc_order(sales_channel, payload: dict) -> dict:
@@ -209,6 +276,19 @@ def register_webhook_handlers():
 # ═════════════════════════════════════════════════════════════════════════════
 # Helpers
 # ═════════════════════════════════════════════════════════════════════════════
+
+def _local_order_exists(sales_channel, wc_order_id) -> bool:
+    """Whether this channel already holds an active local copy of WC order
+    ``wc_order_id`` (same company + channel + WooCommerce id)."""
+    if not wc_order_id:
+        return False
+    return Order.all_objects.filter(
+        company=sales_channel.brand.company,
+        sales_channel=sales_channel,
+        external_order_id=str(wc_order_id),
+        is_deleted=False,
+    ).exists()
+
 
 def _fetch_full_wc_order(sales_channel, wc_order_id):
     """Fetch one complete order from the WooCommerce REST API — the same

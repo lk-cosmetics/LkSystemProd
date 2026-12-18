@@ -17,7 +17,7 @@ import re
 from decimal import Decimal
 
 from django.conf import settings
-from django.db import models
+from django.db import models, transaction
 from django.core.exceptions import ValidationError
 from django.core.validators import RegexValidator
 from django.utils import timezone
@@ -734,36 +734,70 @@ class Order(models.Model):
     def soft_delete(self, user=None, reason: str = ''):
         if self.is_deleted:
             return
-        self.is_deleted  = True
-        self.deleted_at  = timezone.now()
-        self.deleted_by  = user
-        self.delete_reason = reason or ''
-        self.save(update_fields=[
-            'is_deleted', 'deleted_at', 'deleted_by', 'delete_reason', 'updated_at',
-        ])
-        OrderLine.all_objects.filter(order=self, is_deleted=False).update(is_deleted=True)
         from .logging_service import OrderLoggingService
-        OrderLoggingService.log(
-            order=self, action=OrderLog.Action.SOFT_DELETED,
-            user=user, details={'reason': reason},
-        )
+        from .stock_service import OrderStockReservationService
+        with transaction.atomic():
+            # A deleted order can no longer ship, so give back any stock it
+            # holds — BEFORE its lines are hidden (the release is computed
+            # from the active lines). Remembered in the log so a restore can
+            # take the reservation again.
+            held_reservation = Order.all_objects.filter(
+                pk=self.pk, stock_reserved=True,
+            ).exists()
+            if held_reservation:
+                OrderStockReservationService.release(self, actor=user)
+            self.is_deleted  = True
+            self.deleted_at  = timezone.now()
+            self.deleted_by  = user
+            self.delete_reason = reason or ''
+            self.save(update_fields=[
+                'is_deleted', 'deleted_at', 'deleted_by', 'delete_reason', 'updated_at',
+            ])
+            OrderLine.all_objects.filter(order=self, is_deleted=False).update(is_deleted=True)
+            OrderLoggingService.log(
+                order=self, action=OrderLog.Action.SOFT_DELETED,
+                user=user, details={
+                    'reason': reason,
+                    **({'reservation_released': True} if held_reservation else {}),
+                },
+            )
 
     def restore(self, user=None):
         if not self.is_deleted:
             return
-        self.is_deleted = False
-        self.deleted_at = None
-        self.deleted_by = None
-        self.delete_reason = ''
-        self.save(update_fields=[
-            'is_deleted', 'deleted_at', 'deleted_by', 'delete_reason', 'updated_at',
-        ])
-        OrderLine.all_objects.filter(order=self, is_deleted=True).update(is_deleted=False)
         from .logging_service import OrderLoggingService
-        OrderLoggingService.log(
-            order=self, action=OrderLog.Action.RESTORED,
-            user=user or getattr(self, '_actor', None), details={},
-        )
+        from .stock_service import OrderStockReservationService
+        with transaction.atomic():
+            self.is_deleted = False
+            self.deleted_at = None
+            self.deleted_by = None
+            self.delete_reason = ''
+            self.save(update_fields=[
+                'is_deleted', 'deleted_at', 'deleted_by', 'delete_reason', 'updated_at',
+            ])
+            OrderLine.all_objects.filter(order=self, is_deleted=True).update(is_deleted=False)
+            # Take back the reservation the delete released (backorder-safe:
+            # restoring an in-flight order must never fail on stock).
+            last_delete = (
+                OrderLog.objects
+                .filter(order=self, action=OrderLog.Action.SOFT_DELETED)
+                .order_by('-id')
+                .first()
+            )
+            if (
+                last_delete is not None
+                and (last_delete.details or {}).get('reservation_released')
+                and self.status not in (
+                    self.Status.DONE, self.Status.RETURNED, self.Status.CANCELED,
+                )
+            ):
+                OrderStockReservationService.reserve(
+                    self, actor=user or getattr(self, '_actor', None), force=True,
+                )
+            OrderLoggingService.log(
+                order=self, action=OrderLog.Action.RESTORED,
+                user=user or getattr(self, '_actor', None), details={},
+            )
 
     def recalculate_totals(self, *, save: bool = False):
         active_lines = OrderLine.objects.filter(order=self)
