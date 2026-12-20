@@ -3,8 +3,9 @@
  * the settlement bar, labelled fields, sheet sections and empty states.
  * Colour is kept for meaning only (paid, partly paid, unpaid, late).
  */
-import type { ReactNode } from 'react';
-import type { LucideIcon } from 'lucide-react';
+import { useEffect, useRef, type ReactNode } from 'react';
+import { ChevronLeft, ChevronRight, CloudOff, type LucideIcon } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
 import { formatDt, type PartnerDocument } from '@/services/partner.service';
@@ -59,7 +60,8 @@ export function SettleBar({ paid, total, className }: { paid: string | number; t
   );
 }
 
-export function Field({ label, hint, htmlFor, children, className }: {
+export function Field({ id, label, hint, htmlFor, children, className }: {
+  id?: string;
   label: string;
   hint?: ReactNode;
   htmlFor?: string;
@@ -67,7 +69,7 @@ export function Field({ label, hint, htmlFor, children, className }: {
   className?: string;
 }) {
   return (
-    <div className={cn('grid content-start gap-1.5', className)}>
+    <div id={id} className={cn('grid grid-cols-1 content-start gap-1.5', className)}>
       <Label htmlFor={htmlFor} className="text-[13px] font-medium text-foreground/80">{label}</Label>
       {children}
       {hint && <p className="text-xs leading-relaxed text-muted-foreground">{hint}</p>}
@@ -75,7 +77,8 @@ export function Field({ label, hint, htmlFor, children, className }: {
   );
 }
 
-/** A titled block inside a sheet or the editor. */
+/** A titled block inside a sheet or the editor. (`overflow-visible!`: globals.css
+ *  clips every <section>, which would cut the focus ring of its fields.) */
 export function Section({ title, description, action, children, className }: {
   title: string;
   description?: ReactNode;
@@ -84,7 +87,7 @@ export function Section({ title, description, action, children, className }: {
   className?: string;
 }) {
   return (
-    <section className={cn('grid gap-3', className)}>
+    <section className={cn('grid grid-cols-1 gap-3 overflow-visible!', className)}>
       <div className="flex items-end justify-between gap-3">
         <div>
           <h3 className="text-sm font-semibold">{title}</h3>
@@ -115,6 +118,60 @@ export function EmptyState({ icon: Icon, title, body, action }: {
   );
 }
 
+/** The list could not be loaded: say so (an empty list would be a lie) and offer a retry. */
+export function LoadError({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <EmptyState
+      icon={CloudOff}
+      title="Could not load this list"
+      body={message}
+      action={<Button variant="outline" onClick={onRetry}>Try again</Button>}
+    />
+  );
+}
+
+/** Placeholder rows while a list loads for the first time. */
+export function ListSkeleton({ rows = 6 }: { rows?: number }) {
+  return (
+    <div className="divide-y" aria-busy="true" aria-label="Loading">
+      {Array.from({ length: rows }).map((_, index) => (
+        <div key={index} className="flex items-center gap-6 px-4 py-4">
+          <div className="h-4 w-28 animate-pulse rounded bg-muted" />
+          <div className="hidden h-4 w-40 animate-pulse rounded bg-muted sm:block" />
+          <div className="ml-auto h-4 w-24 animate-pulse rounded bg-muted" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** The foot of a list: how many there are, and the pages when there are several. */
+export function Pager({ count, noun, page, pageSize, onPage }: {
+  count: number;
+  noun: string;
+  page: number;
+  pageSize: number;
+  onPage: (page: number) => void;
+}) {
+  const pages = Math.max(1, Math.ceil(count / pageSize));
+  return (
+    <div className="flex min-h-13 items-center justify-between gap-3 border-t px-4 py-2 text-sm">
+      <span className="text-muted-foreground">{count} {count === 1 ? noun : `${noun}s`}</span>
+      {pages > 1 && (
+        <nav className="flex items-center gap-1" aria-label="Pages">
+          <Button size="icon" variant="ghost" className="size-9" disabled={page <= 1} onClick={() => onPage(page - 1)} aria-label="Previous page">
+            <ChevronLeft className="size-4" />
+          </Button>
+          <span className="px-1 tabular-nums text-muted-foreground">{page} / {pages}</span>
+          <Button size="icon" variant="ghost" className="size-9" disabled={page >= pages} onClick={() => onPage(page + 1)} aria-label="Next page">
+            <ChevronRight className="size-4" />
+          </Button>
+        </nav>
+      )}
+    </div>
+  );
+}
+
 /** One line of a totals block: label left, amount right. */
 export function AmountRow({ label, value, strong = false, negative = false, className }: {
   label: ReactNode;
@@ -126,38 +183,73 @@ export function AmountRow({ label, value, strong = false, negative = false, clas
   return (
     <div className={cn('flex items-baseline justify-between gap-4 py-1', strong && 'font-semibold text-foreground', className)}>
       <span className={strong ? '' : 'text-muted-foreground'}>{label}</span>
-      <span className="tabular-nums">{negative ? `− ${formatDt(value)}` : formatDt(value)}</span>
+      <span className="whitespace-nowrap tabular-nums">{negative ? `− ${formatDt(value)}` : formatDt(value)}</span>
     </div>
   );
 }
 
-/** A figure in the balance strip at the top of a page. */
-export function Figure({ label, value, detail, tone }: {
+/** A figure in the balance strip at the top of a page. With `onClick` it is a
+ *  shortcut to the documents behind the number. */
+export function Figure({ label, value, detail, tone, onClick, className }: {
   label: string;
   value: string;
   detail?: ReactNode;
   tone?: 'rose';
+  onClick?: () => void;
+  className?: string;
 }) {
-  return (
-    <div className="min-w-0 px-4 py-3 sm:px-5 sm:py-4">
-      <p className="text-xs font-medium text-muted-foreground">{label}</p>
-      <p className={cn('mt-1 truncate text-xl font-semibold tabular-nums tracking-tight', tone === 'rose' && 'text-rose-700 dark:text-rose-300')}>
+  const body = (
+    <>
+      <span className="block text-xs font-medium text-muted-foreground">{label}</span>
+      <span className={cn(
+        'mt-1 block truncate text-lg font-semibold tabular-nums tracking-tight sm:text-xl',
+        tone === 'rose' && 'text-rose-700 dark:text-rose-300',
+      )}>
         {value}
-      </p>
-      {detail && <p className="mt-0.5 truncate text-xs text-muted-foreground">{detail}</p>}
-    </div>
+      </span>
+      {detail && <span className="mt-0.5 block text-xs text-muted-foreground">{detail}</span>}
+    </>
   );
+  const box = cn('min-w-0 px-4 py-3 text-left sm:px-5 sm:py-4', className);
+  return onClick ? (
+    <button type="button" onClick={onClick}
+      className={cn(box, 'transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring')}>
+      {body}
+    </button>
+  ) : <div className={box}>{body}</div>;
 }
 
-/** Segmented quick filter: one row of choices, the active one raised. */
-export function Segmented<T extends string>({ value, options, onChange, label }: {
+/** Segmented choice: the active one raised. One row that slides sideways when
+ *  it does not fit (filters), or `wrap` to keep every choice in view (forms). */
+export function Segmented<T extends string>({ value, options, onChange, label, wrap = false }: {
   value: T;
   options: { value: T; label: string }[];
   onChange: (value: T) => void;
   label: string;
+  wrap?: boolean;
 }) {
+  const rowRef = useRef<HTMLDivElement>(null);
+
+  // Keep the active choice in view when the row is wider than the screen.
+  useEffect(() => {
+    const row = rowRef.current;
+    const active = row?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!row || !active || row.scrollWidth <= row.clientWidth) return;
+    row.scrollTo({ left: active.offsetLeft - (row.clientWidth - active.offsetWidth) / 2 });
+  }, [value]);
+
   return (
-    <div role="tablist" aria-label={label} className="inline-flex max-w-full gap-1 overflow-x-auto rounded-lg bg-muted p-1">
+    <div
+      ref={rowRef}
+      role="tablist"
+      aria-label={label}
+      className={cn(
+        'relative gap-1 rounded-lg bg-muted p-1',
+        wrap
+          ? 'flex flex-wrap sm:inline-flex sm:w-fit'
+          : 'inline-flex max-w-full self-start overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+      )}
+    >
       {options.map(option => (
         <button
           key={option.value}
@@ -166,7 +258,9 @@ export function Segmented<T extends string>({ value, options, onChange, label }:
           aria-selected={option.value === value}
           onClick={() => onChange(option.value)}
           className={cn(
-            'h-8 whitespace-nowrap rounded-md px-3 text-sm font-medium text-muted-foreground transition-colors',
+            'h-9 whitespace-nowrap rounded-md px-3 text-sm font-medium text-muted-foreground transition-colors sm:h-8',
+            wrap && 'flex-1 sm:flex-none',
+            wrap && options.length > 4 && 'basis-[30%] sm:basis-auto',
             'hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
             option.value === value && 'bg-background text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.08)]',
           )}

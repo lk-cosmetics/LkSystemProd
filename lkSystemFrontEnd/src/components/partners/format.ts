@@ -1,9 +1,11 @@
 /**
  * Small helpers shared by the Partners, Purchases and Wholesale screens.
  */
+import { nowTunisLocal } from '@/lib/tunisTime';
 import type { PartnerDocument, PartnerSettings } from '@/services/partner.service';
 
-export const today = () => new Date().toISOString().slice(0, 10);
+/** Today's date in Tunisia (UTC would still be yesterday until 01:00). */
+export const today = () => nowTunisLocal().slice(0, 10);
 
 export const num = (value: string | number | null | undefined) => {
   const parsed = typeof value === 'number' ? value : Number(value);

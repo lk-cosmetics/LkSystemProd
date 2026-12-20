@@ -1,4 +1,4 @@
-import type { PartnerDocType } from '@/services/partner.service';
+import { formatDt, type PartnerDocType } from '@/services/partner.service';
 
 /** Wording that differs between purchases and wholesale sales. */
 export const DOCUMENT_COPY = {
@@ -41,3 +41,14 @@ export const DOCUMENT_COPY = {
 } satisfies Record<PartnerDocType, Record<string, string>>;
 
 export type DocumentCopy = (typeof DOCUMENT_COPY)[PartnerDocType];
+
+/** What validating does, said before it is done: stock, debt, and no way back but cancelling. */
+export function validationNotice(docType: PartnerDocType, { warehouse, net, partner }: {
+  warehouse: string | null;
+  net: string | number;
+  partner: string;
+}) {
+  const stock = warehouse ? `${DOCUMENT_COPY[docType].stockEffect} ${warehouse}` : 'no stock moves (no warehouse chosen)';
+  const owed = docType === 'PURCHASE' ? 'owed to' : 'owed by';
+  return `It gets its number and ${stock}. ${formatDt(net)} becomes ${owed} ${partner}. After this it can no longer be edited, only cancelled.`;
+}

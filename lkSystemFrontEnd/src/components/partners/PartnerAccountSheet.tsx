@@ -25,9 +25,10 @@ import {
   type PartnerDocType,
   type PartnerKind,
   type PartnerStatement,
+  type StatementEntry,
 } from '@/services/partner.service';
 import { dateLabel, num, today } from './format';
-import { Chip, Field, Section, Segmented } from './partner-ui';
+import { Chip, Field, ListSkeleton, Section, Segmented } from './partner-ui';
 
 interface Permissions {
   canManage: boolean;
@@ -35,7 +36,9 @@ interface Permissions {
   canSell: boolean;
 }
 
-export function PartnerAccountSheet({ partner, onOpenChange, onEdit, onChanged, permissions }: {
+export function PartnerAccountSheet({ open, partner, onOpenChange, onEdit, onChanged, permissions }: {
+  open: boolean;
+  /** null while it loads. */
   partner: Partner | null;
   onOpenChange: (open: boolean) => void;
   onEdit: (partner: Partner) => void;
@@ -62,14 +65,16 @@ export function PartnerAccountSheet({ partner, onOpenChange, onEdit, onChanged, 
     }
   }, []);
 
+  // Once per account opened: fresh balances for the same partner must not
+  // reset the period or close the form being filled.
   useEffect(() => {
-    if (!partner) return;
+    if (!open || !partner) return;
     const period = { from: '', to: '' };
     setRange(period);
     setStatement(null);
     setOpeningOpen(false);
     void loadStatement(partner, period);
-  }, [partner, loadStatement]);
+  }, [open, partner?.id, loadStatement]);
 
   const supplies = partner ? partner.kind !== 'CUSTOMER' : false;
   const buys = partner ? partner.kind !== 'SUPPLIER' : false;
@@ -78,15 +83,24 @@ export function PartnerAccountSheet({ partner, onOpenChange, onEdit, onChanged, 
 
   const startDocument = (path: 'purchases' | 'wholesale') => {
     if (!partner) return;
-    void navigate(`/dashboard/${path}?new=1&partner=${partner.id}`);
+    void navigate(`/dashboard/${path}?edit=new&partner=${partner.id}`);
   };
 
   return (
-    <Sheet open={partner !== null} onOpenChange={onOpenChange}>
+    <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent className="w-full gap-0 overflow-y-auto sm:max-w-2xl">
+        {!partner && (
+          <>
+            <SheetHeader className="border-b px-4 py-5 sm:px-6">
+              <SheetTitle className="text-lg">Opening…</SheetTitle>
+              <SheetDescription className="sr-only">The account is loading.</SheetDescription>
+            </SheetHeader>
+            <ListSkeleton rows={5} />
+          </>
+        )}
         {partner && (
           <>
-            <SheetHeader className="gap-3 border-b px-6 py-5">
+            <SheetHeader className="gap-3 border-b px-4 py-4 sm:px-6 sm:py-5">
               <div className="flex flex-wrap items-center gap-2 pr-8">
                 <SheetTitle className="text-lg">{partner.name}</SheetTitle>
                 {partner.kind === 'BOTH' && <Chip>Supplier &amp; customer</Chip>}
@@ -94,8 +108,8 @@ export function PartnerAccountSheet({ partner, onOpenChange, onEdit, onChanged, 
               </div>
               <SheetDescription asChild>
                 <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
-                  {partner.phone && <Contact icon={Phone}>{partner.phone}</Contact>}
-                  {partner.email && <Contact icon={Mail}>{partner.email}</Contact>}
+                  {partner.phone && <Contact icon={Phone} href={`tel:${partner.phone.replace(/[^\d+]/g, '')}`}>{partner.phone}</Contact>}
+                  {partner.email && <Contact icon={Mail} href={`mailto:${partner.email}`}>{partner.email}</Contact>}
                   {partner.city && <Contact icon={MapPin}>{partner.city}</Contact>}
                   {partner.matricule_fiscale && <Contact icon={Hash}>{partner.matricule_fiscale}</Contact>}
                   {!partner.phone && !partner.email && !partner.city && !partner.matricule_fiscale && (
@@ -105,7 +119,7 @@ export function PartnerAccountSheet({ partner, onOpenChange, onEdit, onChanged, 
               </SheetDescription>
             </SheetHeader>
 
-            <div className="grid gap-8 px-6 py-6">
+            <div className="grid grid-cols-1 gap-7 px-4 py-5 sm:gap-8 sm:px-6 sm:py-6">
               <div className={cn('grid gap-px overflow-hidden rounded-xl border bg-border', supplies && buys && 'sm:grid-cols-2')}>
                 {supplies && (
                   <BalanceFigure label="We owe them" amount={partner.payable} overdue={partner.overdue_payable} />
@@ -161,21 +175,21 @@ export function PartnerAccountSheet({ partner, onOpenChange, onEdit, onChanged, 
                 description="Validated documents and payments, oldest first."
               >
                 <form
-                  className="flex flex-wrap items-end gap-3"
+                  className="grid grid-cols-2 items-end gap-3 sm:flex sm:flex-wrap"
                   onSubmit={event => {
                     event.preventDefault();
                     void loadStatement(partner, range);
                   }}
                 >
                   <Field label="From" htmlFor="statement-from">
-                    <Input id="statement-from" type="date" className="w-40" value={range.from}
+                    <Input id="statement-from" type="date" className="px-2 sm:w-40 sm:px-3" value={range.from}
                       onChange={event => setRange({ ...range, from: event.target.value })} />
                   </Field>
                   <Field label="To" htmlFor="statement-to">
-                    <Input id="statement-to" type="date" className="w-40" value={range.to}
+                    <Input id="statement-to" type="date" className="px-2 sm:w-40 sm:px-3" value={range.to}
                       onChange={event => setRange({ ...range, to: event.target.value })} />
                   </Field>
-                  <Button type="submit" variant="outline" disabled={loading}>Show</Button>
+                  <Button type="submit" variant="outline" className="col-span-2" disabled={loading}>Show this period</Button>
                 </form>
 
                 {loading || !statement ? (
@@ -208,13 +222,17 @@ export function PartnerAccountSheet({ partner, onOpenChange, onEdit, onChanged, 
   );
 }
 
-function Contact({ icon: Icon, children }: { icon: typeof Phone; children: string }) {
-  return (
-    <span className="inline-flex items-center gap-1.5">
-      <Icon className="size-3.5" />
-      {children}
-    </span>
+function Contact({ icon: Icon, href, children }: { icon: typeof Phone; href?: string; children: string }) {
+  const body = (
+    <>
+      <Icon className="size-3.5 shrink-0" />
+      <span className="min-w-0 break-words">{children}</span>
+    </>
   );
+  const row = 'inline-flex min-w-0 items-center gap-1.5';
+  return href
+    ? <a href={href} className={cn(row, 'underline-offset-4 hover:text-foreground hover:underline')}>{body}</a>
+    : <span className={row}>{body}</span>;
 }
 
 function Detail({ label, children, className }: { label: string; children: string; className?: string }) {
@@ -255,8 +273,9 @@ function StatementTable({ statement, kind }: { statement: PartnerStatement; kind
   }
   return (
     <div className="overflow-hidden rounded-xl border">
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm">
+      <StatementList statement={statement} sign={sign} balanceHeader={balanceHeader} />
+      <div className="hidden overflow-x-auto sm:block">
+        <table className="w-full whitespace-nowrap text-sm">
           <thead className="bg-muted/50 text-xs text-muted-foreground">
             <tr>
               <th className="px-3 py-2 text-left font-medium">Date</th>
@@ -278,9 +297,7 @@ function StatementTable({ statement, kind }: { statement: PartnerStatement; kind
                 <td className="whitespace-nowrap px-3 py-2.5 text-muted-foreground">{dateLabel(entry.date)}</td>
                 <td className="px-3 py-2.5">
                   <p>
-                    {entry.kind === 'PAYMENT'
-                      ? `Payment · ${entry.label}${entry.reference ? ` ${entry.reference}` : ''}`
-                      : entry.is_opening ? 'Opening balance' : entry.label}
+                    {operationLabel(entry)}
                   </p>
                   {entry.number && <p className="text-xs text-muted-foreground tabular-nums">{entry.number}</p>}
                 </td>
@@ -305,6 +322,50 @@ function StatementTable({ statement, kind }: { statement: PartnerStatement; kind
       {kind === 'BOTH' && (
         <p className="border-t px-3 py-2 text-xs text-muted-foreground">Balance above zero: they owe us. Below zero: we owe them.</p>
       )}
+    </div>
+  );
+}
+
+const operationLabel = (entry: StatementEntry) =>
+  entry.kind === 'PAYMENT'
+    ? `Payment · ${entry.label}${entry.reference ? ` ${entry.reference}` : ''}`
+    : entry.is_opening ? 'Opening balance' : entry.label;
+
+/** The statement on a phone: one operation per row, with the balance after it. */
+function StatementList({ statement, sign, balanceHeader }: {
+  statement: PartnerStatement;
+  sign: 1 | -1;
+  balanceHeader: string;
+}) {
+  const closing = num(statement.closing_balance);
+  return (
+    <div className="text-sm sm:hidden">
+      <ul className="divide-y">
+        {num(statement.opening_balance) !== 0 && (
+          <li className="flex justify-between gap-3 px-4 py-3 text-muted-foreground">
+            Brought forward
+            <span className="tabular-nums">{formatDt(sign * num(statement.opening_balance))}</span>
+          </li>
+        )}
+        {statement.entries.map(entry => (
+          <li key={`${entry.kind}-${entry.id}`} className="grid grid-cols-1 gap-0.5 px-4 py-3">
+            <div className="flex justify-between gap-3">
+              <span className="min-w-0 font-medium">{operationLabel(entry)}</span>
+              <span className={cn('shrink-0 tabular-nums', entry.kind === 'PAYMENT' && 'text-emerald-700 dark:text-emerald-300')}>
+                {entry.kind === 'PAYMENT' ? '− ' : ''}{formatDt(num(entry.debit) || num(entry.credit))}
+              </span>
+            </div>
+            <div className="flex flex-wrap justify-between gap-x-3 text-xs text-muted-foreground tabular-nums">
+              <span>{dateLabel(entry.date)}{entry.number ? ` · ${entry.number}` : ''}</span>
+              <span>{balanceHeader.toLowerCase()} {formatDt(sign * num(entry.balance))}</span>
+            </div>
+          </li>
+        ))}
+      </ul>
+      <p className="flex justify-between gap-3 border-t bg-muted/30 px-4 py-3 font-medium">
+        {closing > 0 ? 'They owe us' : closing < 0 ? 'We owe them' : 'Settled'}
+        <span className="tabular-nums">{formatDt(Math.abs(closing))}</span>
+      </p>
     </div>
   );
 }
@@ -341,7 +402,7 @@ function OpeningBalanceForm({ partner, allowPurchase, allowSale, onDone, onCance
 
   return (
     <form
-      className="grid gap-4 rounded-xl bg-muted/50 p-5"
+      className="grid grid-cols-1 gap-4 rounded-xl bg-muted/50 p-4 sm:p-5"
       onSubmit={event => {
         event.preventDefault();
         void save();
@@ -356,6 +417,7 @@ function OpeningBalanceForm({ partner, allowPurchase, allowSale, onDone, onCance
       {allowPurchase && allowSale && (
         <Segmented
           label="Who owes whom"
+          wrap
           value={docType}
           onChange={setDocType}
           options={[

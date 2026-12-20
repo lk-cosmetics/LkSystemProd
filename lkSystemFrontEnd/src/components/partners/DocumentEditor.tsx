@@ -1,7 +1,8 @@
 /**
  * Full-page editor for a purchase or a wholesale sale draft: who, where and
  * when on the left, the product lines below, and the totals with the tax
- * options in a column that stays in view. Saving keeps a draft (no stock
+ * options in a column that stays in view (on a phone: the net amount and the
+ * actions stay at the bottom of the screen). Saving keeps a draft (no stock
  * moves); validating numbers it and moves the stock.
  */
 import { useEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent } from 'react';
@@ -42,12 +43,14 @@ import {
   type PartnerDocumentDetail,
   type PartnerSettings,
 } from '@/services/partner.service';
+import { useAuthStore } from '@/store/authStore';
 import type { ProductListItem } from '@/types';
 import { Attachments, QueuedFiles, uploadFiles } from './Attachments';
-import { DOCUMENT_COPY } from './documentCopy';
+import { DOCUMENT_COPY, validationNotice } from './documentCopy';
 import { amountLabel, dateLabel, num, rateLabel, round3, rsRuleLabel, suggestedRsRate, today } from './format';
 import { AmountRow, Field, Section } from './partner-ui';
 import { TVA_RATES } from './TaxSettingsSheet';
+import { clearUnsaved, readUnsaved, unsavedKey, writeUnsaved } from './unsavedDocument';
 
 export interface LineDraft {
   key: string;
@@ -83,7 +86,8 @@ export interface Channel {
 
 let lineSeed = 0;
 const newLine = (tvaRate: string): LineDraft => ({
-  key: `line-${++lineSeed}`,
+  // Unique across page loads: restored lines keep the keys they had.
+  key: `new-${Date.now()}-${++lineSeed}`,
   product: null,
   productLabel: '',
   description: '',
@@ -124,7 +128,7 @@ export function editorStateFrom(doc: PartnerDocumentDetail): EditorState {
     fodec_rate: String(num(doc.fodec_rate)),
     rs_rate: doc.rs_rate == null ? '' : String(num(doc.rs_rate)),
     lines: doc.lines.map(line => ({
-      key: `line-${++lineSeed}`,
+      key: `line-${line.id}`,
       product: line.product,
       productLabel: line.product_name ?? '',
       description: line.description,
@@ -160,6 +164,24 @@ function previewTotals(editor: EditorState, partner: Partner | undefined, isPurc
   return { ht: round3(ht), fodec: round3(fodec), tva: round3(tva), ttc, rsRate, automatic, rs, timbre, net: round3(ttc + timbre - rs) };
 }
 
+const isUsed = (line: LineDraft) => line.product !== null || line.description.trim() !== '';
+
+/** Why the lines cannot be saved as they are, or null. Prices may stay empty in a draft. */
+export function lineProblem(lines: LineDraft[], validating: boolean): string | null {
+  const used = lines.filter(isUsed);
+  if (lines.some(line => !isUsed(line) && num(line.unit_price_ht) > 0)) {
+    return 'A line has a price but no product: choose a product or describe the line.';
+  }
+  if (used.length === 0) return 'Add at least one product or a described line.';
+  for (const line of used) {
+    const name = line.productLabel || line.description.trim();
+    const quantity = num(line.quantity);
+    if (!Number.isInteger(quantity) || quantity < 1) return `${name}: the quantity must be a whole number, at least 1.`;
+    if (validating && line.unit_price_ht.trim() === '') return `${name}: enter the price (0 if it is free).`;
+  }
+  return null;
+}
+
 function addDays(iso: string, days: number) {
   const date = new Date(`${iso}T00:00:00`);
   date.setDate(date.getDate() + days);
@@ -189,18 +211,44 @@ export function DocumentEditor({
 }) {
   const copy = DOCUMENT_COPY[docType];
   const isPurchase = docType === 'PURCHASE';
-  const [editor, setEditor] = useState<EditorState>(initial);
+  const userId = useAuthStore(state => state.user?.id);
+  const storageKey = unsavedKey(userId, docType, initial.id);
+  const [restored, setRestored] = useState(() => readUnsaved(storageKey, initial));
+  const [editor, setEditor] = useState<EditorState>(restored?.state ?? initial);
   const [attachments, setAttachments] = useState<PartnerAttachment[]>(initialAttachments);
   const [queued, setQueued] = useState<File[]>([]);
   const [saving, setSaving] = useState<'draft' | 'validate' | null>(null);
   const [errors, setErrors] = useState<{ partner?: string; channel?: string; lines?: string }>({});
   const [confirmLeave, setConfirmLeave] = useState(false);
+  const [confirmValidate, setConfirmValidate] = useState(false);
   const snapshot = useRef(JSON.stringify(initial));
 
   const partner = partners.find(p => String(p.id) === editor.partner);
   const totals = useMemo(() => previewTotals(editor, partner, isPurchase, settings), [editor, partner, isPurchase, settings]);
   const dirty = JSON.stringify(editor) !== snapshot.current || queued.length > 0;
   const hasProducts = editor.lines.some(line => line.product);
+
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, []);
+
+  // Keep what is typed until it is saved or given up.
+  useEffect(() => {
+    if (dirty) writeUnsaved(storageKey, { state: editor, files: queued.length, base: snapshot.current });
+    else clearUnsaved(storageKey);
+  }, [dirty, editor, queued.length, storageKey]);
+
+  const startOver = () => {
+    setEditor(initial);
+    setQueued([]);
+    setErrors({});
+    setRestored(null);
+  };
+
+  const giveUp = () => {
+    clearUnsaved(storageKey);
+    onClose();
+  };
 
   // Picking a partner clears the "choose one" message.
   useEffect(() => {
@@ -215,21 +263,28 @@ export function DocumentEditor({
     }));
   const addLine = () => setEditor(current => ({ ...current, lines: [...current.lines, newLine(settingsTva(settings))] }));
 
-  const leave = () => (dirty ? setConfirmLeave(true) : onClose());
+  const leave = () => (dirty ? setConfirmLeave(true) : giveUp());
 
-  const save = async (thenValidate: boolean) => {
-    const lines = editor.lines.filter(line => line.product || line.description.trim());
+  /** Says what is missing and brings it into view; true when nothing is. */
+  const check = (validating: boolean) => {
     const nextErrors: typeof errors = {};
     if (!editor.partner) nextErrors.partner = `Choose the ${copy.partner.toLowerCase()}.`;
-    if (lines.length === 0) nextErrors.lines = 'Add at least one product or a described line.';
     if (!editor.sales_channel && hasProducts) {
       nextErrors.channel = 'Choose whose stock this moves, or “No stock movement”.';
     }
+    const lines = lineProblem(editor.lines, validating);
+    if (lines) nextErrors.lines = lines;
     setErrors(nextErrors);
-    if (Object.keys(nextErrors).length) {
-      toast.error(Object.values(nextErrors)[0]);
-      return;
-    }
+    const first = Object.entries(nextErrors)[0];
+    if (!first) return true;
+    toast.error(first[1]);
+    document.getElementById(`document-${first[0]}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    return false;
+  };
+
+  const save = async (thenValidate: boolean) => {
+    if (!check(thenValidate)) return;
+    const lines = editor.lines.filter(isUsed);
     const payload: DocumentInput = {
       partner: Number(editor.partner),
       sales_channel: editor.sales_channel && editor.sales_channel !== 'none' ? Number(editor.sales_channel) : null,
@@ -243,7 +298,7 @@ export function DocumentEditor({
       lines: lines.map(line => ({
         product: line.product,
         description: line.description.trim(),
-        quantity: Math.max(1, Math.trunc(num(line.quantity))),
+        quantity: num(line.quantity),
         unit_price_ht: line.unit_price_ht || '0',
         discount_percent: line.discount_percent || '0',
         tva_rate: line.tva_rate,
@@ -262,13 +317,14 @@ export function DocumentEditor({
       if (thenValidate) {
         try {
           doc = await partnerService.validateDocument(doc.id);
-          toast.success(`${doc.number} validated. Stock updated.`);
+          toast.success(`${doc.number} validated.${doc.sales_channel ? ' Stock updated.' : ''}`);
         } catch (error) {
           toast.error(partnerApiError(error, 'Saved as a draft, but it could not be validated.'));
         }
       } else {
         toast.success('Draft saved. No stock has moved yet.');
       }
+      clearUnsaved(storageKey);
       onSaved(doc);
     } catch (error) {
       toast.error(partnerApiError(error, 'Could not save this document.'));
@@ -281,11 +337,24 @@ export function DocumentEditor({
     ? addDays(editor.date, partner.payment_terms_days)
     : null;
 
+  const actions = (
+    <>
+      <Button variant="outline" onClick={() => void save(false)} disabled={saving !== null}>
+        {saving === 'draft' && <Loader2 className="mr-2 size-4 animate-spin" />}
+        Save draft
+      </Button>
+      <Button onClick={() => check(true) && setConfirmValidate(true)} disabled={saving !== null} className="gap-2">
+        {saving === 'validate' ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />}
+        Validate
+      </Button>
+    </>
+  );
+
   return (
-    <div className="flex w-full flex-1 flex-col gap-6 p-4 pb-24 sm:p-6 lg:px-8">
-      <header className="flex flex-wrap items-center justify-between gap-3">
+    <div data-sticky-page className="flex w-full flex-1 flex-col gap-4 px-4 pb-20 sm:gap-6 sm:p-6 lg:px-8">
+      <header className="flex items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
-          <Button variant="ghost" size="icon" className="size-9 shrink-0" onClick={leave} aria-label={`Back to ${copy.title}`}>
+          <Button variant="ghost" size="icon" className="-ml-2 size-10 shrink-0 sm:ml-0 sm:size-9" onClick={leave} aria-label={`Back to ${copy.title}`}>
             <ArrowLeft className="size-4" />
           </Button>
           <div className="min-w-0">
@@ -296,23 +365,26 @@ export function DocumentEditor({
             </h1>
           </div>
         </div>
-        <div className="flex gap-2">
-          <Button variant="outline" onClick={() => void save(false)} disabled={saving !== null}>
-            {saving === 'draft' && <Loader2 className="mr-2 size-4 animate-spin" />}
-            Save draft
-          </Button>
-          <Button onClick={() => void save(true)} disabled={saving !== null} className="gap-2">
-            {saving === 'validate' ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />}
-            Validate
-          </Button>
-        </div>
+        <div className="hidden shrink-0 gap-2 sm:flex">{actions}</div>
       </header>
 
-      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
-        <div className="grid min-w-0 gap-6">
-          <section className="rounded-xl border bg-card p-5 sm:p-6">
-            <div className="grid gap-5 md:grid-cols-2">
+      {restored && (
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-lg bg-sky-500/10 px-4 py-2.5 text-sm text-sky-900 dark:text-sky-200" role="status">
+          <p>
+            We kept what you typed before leaving.
+            {restored.files > 0 && ' Add its files again: they could not be kept.'}
+          </p>
+          <button type="button" onClick={startOver} className="py-1 font-medium underline underline-offset-4">Start over</button>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 items-start gap-4 sm:gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="grid min-w-0 grid-cols-1 gap-4 sm:gap-6">
+          {/* globals.css clips every <section>; here the search results must open over the next one. */}
+          <section className="overflow-visible! rounded-xl border bg-card p-4 sm:p-6">
+            <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
               <Field
+                id="document-partner"
                 label={copy.partner}
                 hint={errors.partner
                   ? <span className="text-destructive">{errors.partner}</span>
@@ -331,6 +403,7 @@ export function DocumentEditor({
                 />
               </Field>
               <Field
+                id="document-channel"
                 label="Warehouse"
                 hint={errors.channel
                   ? <span className="text-destructive">{errors.channel}</span>
@@ -352,7 +425,7 @@ export function DocumentEditor({
                   </SelectContent>
                 </Select>
               </Field>
-              <div className="grid gap-5 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
                 <Field label="Date" htmlFor="doc-date">
                   <Input id="doc-date" type="date" value={editor.date} onChange={event => patch({ date: event.target.value })} />
                 </Field>
@@ -370,8 +443,8 @@ export function DocumentEditor({
             </div>
           </section>
 
-          <section className="@container rounded-xl border bg-card">
-            <div className="flex items-end justify-between gap-3 px-5 pb-3 pt-5 sm:px-6">
+          <section id="document-lines" className="@container overflow-visible! rounded-xl border bg-card">
+            <div className="flex items-end justify-between gap-3 px-4 pb-3 pt-4 sm:px-6 sm:pt-5">
               <div>
                 <h2 className="text-sm font-semibold">Lines</h2>
                 <p className={cn('mt-0.5 text-xs', errors.lines ? 'text-destructive' : 'text-muted-foreground')}>
@@ -388,27 +461,29 @@ export function DocumentEditor({
               <span className="text-right">Total HT</span>
               <span />
             </div>
-            <div className="divide-y px-5 sm:px-6">
+            <div className="divide-y px-4 sm:px-6">
               {editor.lines.map((line, index) => (
                 <div
                   key={line.key}
                   className="grid grid-cols-2 gap-x-2 gap-y-3 py-4 @lg:grid-cols-[76px_112px_76px_92px_minmax(0,1fr)_32px] @lg:items-end @4xl:grid-cols-[minmax(0,1fr)_76px_112px_76px_92px_112px_32px] @4xl:items-start @4xl:gap-y-2 @4xl:py-3"
                 >
-                  <div className="col-span-2 grid min-w-0 gap-1.5 @lg:col-span-6 @4xl:col-span-1">
+                  <div className="col-span-2 grid min-w-0 grid-cols-1 gap-1.5 @lg:col-span-6 @4xl:col-span-1">
                     <ProductPicker
                       label={line.productLabel}
                       isPurchase={isPurchase}
                       autoFocus={index === editor.lines.length - 1 && index > 0 && !line.product}
-                      onPick={product => updateLine(line.key, {
-                        product: product?.id ?? null,
-                        productLabel: product?.name ?? '',
-                        description: product?.name ?? '',
-                        unit_price_ht: product && isPurchase && !line.unit_price_ht ? product.purchase_price : line.unit_price_ht,
+                      onPick={product => updateLine(line.key, product ? {
+                        product: product.id,
+                        productLabel: product.name,
+                        description: product.name,
+                        ...(isPurchase && !line.unit_price_ht && num(product.purchase_price) > 0 ? { unit_price_ht: product.purchase_price } : {}),
+                      } : {
+                        // The price belonged to that product: never carry it to the next one.
+                        product: null, productLabel: '', description: '', unit_price_ht: '',
                       })}
                     />
                     {!line.product && (
                       <Input
-                        className="h-8 text-sm"
                         value={line.description}
                         onChange={event => updateLine(line.key, { description: event.target.value })}
                         placeholder="…or describe it (transport, service)"
@@ -431,15 +506,15 @@ export function DocumentEditor({
                       </SelectContent>
                     </Select>
                   </div>
-                  <div className="flex items-end justify-between gap-2 @lg:h-9 @lg:items-center @lg:justify-end @4xl:block @4xl:h-auto @4xl:pt-2 @4xl:text-right">
+                  <div className="flex h-9 items-center justify-between gap-2 @lg:justify-end @4xl:block @4xl:h-auto @4xl:pt-2 @4xl:text-right">
                     <span className="text-xs text-muted-foreground @lg:sr-only">Total HT</span>
                     <span className="text-sm font-medium tabular-nums">{formatDt(lineHt(line))}</span>
                   </div>
-                  <div className="flex items-end justify-end @4xl:block">
+                  <div className="flex h-9 items-center justify-end @4xl:block">
                     <Button
                       size="icon"
                       variant="ghost"
-                      className="size-8 text-muted-foreground hover:text-destructive"
+                      className="size-9 text-muted-foreground hover:text-destructive"
                       aria-label="Remove line"
                       disabled={editor.lines.length === 1}
                       onClick={() => patch({ lines: editor.lines.filter(l => l.key !== line.key) })}
@@ -458,7 +533,7 @@ export function DocumentEditor({
             </div>
           </section>
 
-          <section className="grid gap-6 rounded-xl border bg-card p-5 sm:p-6 2xl:grid-cols-2">
+          <section className="grid grid-cols-1 gap-6 rounded-xl border bg-card p-4 sm:p-6 2xl:grid-cols-2">
             <Section title="Justificatifs" description="Kept with the document. Photos are compressed automatically.">
               {editor.id ? (
                 <Attachments
@@ -483,7 +558,7 @@ export function DocumentEditor({
           </section>
         </div>
 
-        <aside className="grid gap-4 lg:sticky lg:top-4">
+        <aside className="grid grid-cols-1 gap-4 lg:sticky lg:top-4">
           <div className="rounded-xl border bg-card">
             <div className="px-5 pb-4 pt-5">
               <p className="text-xs font-medium text-muted-foreground">Net à payer</p>
@@ -539,6 +614,34 @@ export function DocumentEditor({
         </aside>
       </div>
 
+      {/* Phone: the amount and the actions stay under the thumb. */}
+      <div className="fixed inset-x-0 bottom-0 z-20 flex items-center justify-between gap-3 border-t bg-background px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:hidden">
+        <div className="min-w-0">
+          <p className="text-xs text-muted-foreground">Net à payer</p>
+          <p className="truncate font-semibold tabular-nums">{formatDt(totals.net)}</p>
+        </div>
+        <div className="flex shrink-0 gap-2">{actions}</div>
+      </div>
+
+      <AlertDialog open={confirmValidate} onOpenChange={setConfirmValidate}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Validate this {copy.single}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {validationNotice(docType, {
+                warehouse: channels.find(channel => String(channel.id) === editor.sales_channel)?.name ?? null,
+                net: totals.net,
+                partner: partner?.name ?? '',
+              })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Not yet</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void save(true)}>Validate</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       <AlertDialog open={confirmLeave} onOpenChange={setConfirmLeave}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -547,7 +650,7 @@ export function DocumentEditor({
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Keep editing</AlertDialogCancel>
-            <AlertDialogAction onClick={onClose}>Leave</AlertDialogAction>
+            <AlertDialogAction onClick={giveUp}>Leave</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -578,10 +681,15 @@ function ProductPicker({ label, isPurchase, autoFocus, onPick }: {
 }) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<ProductListItem[]>([]);
+  /** The search the results belong to: anything else typed is still being searched. */
+  const [resultsFor, setResultsFor] = useState('');
   const [open, setOpen] = useState(false);
-  const [searching, setSearching] = useState(false);
   const [active, setActive] = useState(0);
   const boxRef = useRef<HTMLDivElement>(null);
+  /** Enter came before the results (a barcode scanner types faster than the search). */
+  const enterPressed = useRef(false);
+  const term = query.trim();
+  const searching = term.length >= 2 && resultsFor !== term;
 
   useEffect(() => {
     const onMouseDown = (event: MouseEvent) => {
@@ -591,38 +699,44 @@ function ProductPicker({ label, isPurchase, autoFocus, onPick }: {
     return () => document.removeEventListener('mousedown', onMouseDown);
   }, []);
 
+  const pick = (product: ProductListItem) => {
+    onPick(product);
+    setQuery('');
+    setOpen(false);
+  };
+
   useEffect(() => {
-    if (!open || query.trim().length < 2) {
+    enterPressed.current = false;
+    if (!open || term.length < 2) {
       setResults([]);
+      setResultsFor('');
       return undefined;
     }
     let stale = false;
     const timer = window.setTimeout(async () => {
-      setSearching(true);
+      let found: ProductListItem[] = [];
       try {
-        const page = await productService.getProductsPaginated({ search: query.trim(), page_size: 15 });
+        const page = await productService.getProductsPaginated({ search: term, page_size: 15 });
         // Packs hold no stock of their own: their items are added instead.
-        if (!stale) {
-          setResults(page.results.filter(product => product.product_type !== 'pack'));
-          setActive(0);
-        }
+        found = page.results.filter(product => product.product_type !== 'pack');
       } catch {
-        if (!stale) setResults([]);
-      } finally {
-        if (!stale) setSearching(false);
+        if (!stale) toast.error('The product search failed. Check the connection.');
+      }
+      if (stale) return;
+      setResults(found);
+      setResultsFor(term);
+      setActive(0);
+      if (enterPressed.current) {
+        enterPressed.current = false;
+        const scanned = found.find(product => product.barcode === term) ?? (found.length === 1 ? found[0] : undefined);
+        if (scanned) pick(scanned);
       }
     }, 250);
     return () => {
       stale = true;
       window.clearTimeout(timer);
     };
-  }, [open, query]);
-
-  const pick = (product: ProductListItem) => {
-    onPick(product);
-    setQuery('');
-    setOpen(false);
-  };
+  }, [open, term]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'ArrowDown') {
@@ -633,7 +747,12 @@ function ProductPicker({ label, isPurchase, autoFocus, onPick }: {
       setActive(index => Math.max(0, index - 1));
     } else if (event.key === 'Enter') {
       event.preventDefault();
-      if (results[active]) pick(results[active]);
+      if (searching) {
+        enterPressed.current = true;
+        return;
+      }
+      const chosen = results.find(product => product.barcode === term) ?? results[active];
+      if (chosen) pick(chosen);
     } else if (event.key === 'Escape') {
       setOpen(false);
     }
@@ -667,11 +786,11 @@ function ProductPicker({ label, isPurchase, autoFocus, onPick }: {
         placeholder="Search a product: name or barcode"
         className="h-9 pl-9"
         role="combobox"
-        aria-expanded={open && query.trim().length >= 2}
+        aria-expanded={open && term.length >= 2}
         aria-label="Product"
       />
-      {open && query.trim().length >= 2 && (
-        <div className="absolute z-50 mt-1 max-h-72 w-full min-w-72 overflow-y-auto rounded-lg border bg-popover p-1 shadow-[0_8px_24px_-6px_rgba(0,0,0,0.18)]" role="listbox">
+      {open && term.length >= 2 && (
+        <div className="absolute z-50 mt-1 max-h-72 w-full overflow-y-auto sm:min-w-72 rounded-lg border bg-popover p-1 shadow-[0_8px_24px_-6px_rgba(0,0,0,0.18)]" role="listbox">
           {searching && <p className="px-3 py-2.5 text-sm text-muted-foreground">Searching…</p>}
           {!searching && results.length === 0 && <p className="px-3 py-2.5 text-sm text-muted-foreground">No product found.</p>}
           {!searching && results.map((product, index) => (

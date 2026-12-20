@@ -6,7 +6,7 @@
  * JPEG and keeps PDFs as they are.
  */
 import { useEffect, useRef, useState, type DragEvent } from 'react';
-import { Download, FileImage, FileText, Loader2, Paperclip, Trash2, Upload, X } from 'lucide-react';
+import { Camera, Download, FileImage, FileText, Loader2, Paperclip, Trash2, Upload, X } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   AlertDialog,
@@ -302,7 +302,7 @@ export function Attachments({ target, attachments, canEdit, onChange, compact = 
   }
 
   return (
-    <div className="grid gap-2">
+    <div className="grid grid-cols-1 gap-2">
       {attachments.length > 0 && (
         <ul className="divide-y rounded-lg border">
           {attachments.map(item => (
@@ -359,8 +359,12 @@ export function Attachments({ target, attachments, canEdit, onChange, compact = 
             dragging ? 'border-sky-500 bg-sky-500/5' : 'border-border',
           )}
         >
-          <Upload className="mb-1 size-5 text-muted-foreground" />
-          <p className="text-sm">
+          <Button type="button" variant="outline" className="gap-2 sm:hidden" onClick={() => inputRef.current?.click()}>
+            <Camera className="size-4" />
+            Take a photo or choose a file
+          </Button>
+          <Upload className="mb-1 hidden size-5 text-muted-foreground sm:block" />
+          <p className="hidden text-sm sm:block">
             Drop a photo or a PDF here, or{' '}
             <button
               type="button"
@@ -397,7 +401,7 @@ export function QueuedFiles({ files, onChange, label }: { files: File[]; onChang
   };
 
   return (
-    <div className="grid gap-2">
+    <div className="grid grid-cols-1 gap-2">
       {files.map((file, index) => (
         <div key={`${file.name}-${index}`} className="flex items-center gap-3 rounded-lg border px-3 py-2">
           <FileGlyph type={isPdf(file) ? 'application/pdf' : file.type} className="size-4 shrink-0 text-muted-foreground" />
@@ -407,7 +411,7 @@ export function QueuedFiles({ files, onChange, label }: { files: File[]; onChang
             type="button"
             size="icon"
             variant="ghost"
-            className="size-7"
+            className="size-8 shrink-0"
             aria-label={`Remove ${file.name}`}
             onClick={() => onChange(files.filter((_, i) => i !== index))}
           >
@@ -416,7 +420,7 @@ export function QueuedFiles({ files, onChange, label }: { files: File[]; onChang
         </div>
       ))}
       {files.length < MAX_ATTACHMENTS && (
-        <Button type="button" variant="outline" className="justify-start gap-2 border-dashed" onClick={() => inputRef.current?.click()}>
+        <Button type="button" variant="outline" className="h-auto min-h-10 justify-start gap-2 whitespace-normal border-dashed py-2 text-left font-normal" onClick={() => inputRef.current?.click()}>
           <Paperclip className="size-4" />
           {label}
         </Button>

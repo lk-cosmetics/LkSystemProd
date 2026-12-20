@@ -288,6 +288,11 @@ export const partnerService = {
     return data;
   },
 
+  async get(id: number) {
+    const { data } = await apiClient.get<Partner>(`${PARTNERS}${id}/`);
+    return data;
+  },
+
   async create(payload: PartnerInput) {
     const { data } = await apiClient.post<Partner>(PARTNERS, payload);
     return data;
@@ -428,9 +433,9 @@ export function partnerApiError(error: unknown, fallback: string): string {
   return fallback;
 }
 
-/** "1 234,500 DT" — French grouping, always 3 decimals. */
+/** "1 234,500 DT" — French grouping, always 3 decimals, never split over two lines. */
 export function formatDt(value: string | number | null | undefined): string {
   const number = typeof value === 'string' ? Number(value) : (value ?? 0);
   const safe = Number.isFinite(number) ? number : 0;
-  return `${safe.toLocaleString('fr-FR', { minimumFractionDigits: 3, maximumFractionDigits: 3 })} DT`;
+  return `${safe.toLocaleString('fr-FR', { minimumFractionDigits: 3, maximumFractionDigits: 3 })}\u00a0DT`;
 }
