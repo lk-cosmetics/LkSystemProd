@@ -134,6 +134,18 @@ class User(AbstractUser):
                   'sales channel for all data they can see.'
     )
 
+    # Interface language, chosen per account. The SPA sends it back as
+    # ``Accept-Language`` on every request, so server messages follow it too.
+    class Language(models.TextChoices):
+        FRENCH = 'fr', 'Français'
+        ENGLISH = 'en', 'English'
+
+    language = models.CharField(
+        max_length=5,
+        choices=Language.choices,
+        default=Language.FRENCH,
+    )
+
     # Additional fields
     first_name = models.CharField(max_length=150, blank=True)
     last_name = models.CharField(max_length=150, blank=True)

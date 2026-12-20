@@ -34,7 +34,7 @@ export const AUTH_CONFIG = {
     USER_DISPLAY: 'user_display', // Name, avatar for navbar
     ACTIVE_BRAND: 'active_brand', // Selected brand ID
     THEME: 'theme_preference', // Dark/light mode
-    LANGUAGE: 'language', // en, fr, ar
+    LANGUAGE: 'language', // fr | en — see src/i18n
     SIDEBAR_STATE: 'sidebar_state', // Collapsed/expanded
   },
   TOKEN_HEADER: 'Authorization',

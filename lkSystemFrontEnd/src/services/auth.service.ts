@@ -93,6 +93,7 @@ class AuthService {
           company_name: user.company_name ?? null,
           current_brand_id: user.current_brand_id ?? null,
           allowed_brand_ids: user.allowed_brand_ids,
+          language: user.language,
         };
         localStorage.setItem(
           AUTH_CONFIG.STORAGE_KEY.USER_DISPLAY,
@@ -208,6 +209,7 @@ class AuthService {
         company_name: user.company_name ?? null,
         current_brand_id: user.current_brand_id ?? null,
         allowed_brand_ids: user.allowed_brand_ids,
+        language: user.language,
       }),
     );
     return transformedUser;
@@ -220,6 +222,12 @@ class AuthService {
    */
   async refreshIdentity(): Promise<User> {
     const { data } = await apiClient.get<{ user: User }>('/api/v1/auth/me/');
+    return this.mapAndStoreUser(data.user);
+  }
+
+  /** Save the interface language on the account (only the caller's own). */
+  async updateMyLanguage(language: 'fr' | 'en'): Promise<User> {
+    const { data } = await apiClient.patch<{ user: User }>('/api/v1/auth/me/', { language });
     return this.mapAndStoreUser(data.user);
   }
 

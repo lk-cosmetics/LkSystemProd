@@ -46,6 +46,7 @@ import { Badge } from '@/components/ui/badge';
 import { Separator } from '@/components/ui/separator';
 import { Progress } from '@/components/ui/progress';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { LanguageCard } from '@/components/LanguageMenu';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import {
   Select,
@@ -768,6 +769,8 @@ export default function SettingsPage() {
 
           {/* Profile Tab */}
           <TabsContent value="profile" className="space-y-6 mt-6">
+            <LanguageCard />
+
             {/* Account Info Card */}
             <Card className="border-0 shadow-lg">
               <CardHeader className="pb-4">

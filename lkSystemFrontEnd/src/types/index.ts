@@ -117,6 +117,8 @@ export interface User {
   hidden_pages?: string[];
   /** True only for the Django superuser (platform owner). Single root bypass. */
   is_superuser?: boolean;
+  /** Interface language chosen for this account. */
+  language?: 'fr' | 'en';
   // Computed properties for backwards compatibility
   firstName?: string;
   lastName?: string;

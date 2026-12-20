@@ -1,3 +1,4 @@
+import './i18n'; // first: every module below may translate at render time
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
@@ -5,6 +6,7 @@ import './styles/globals.css';
 import App from './app';
 import { fetchCsrfToken } from './utils/csrf';
 import { reloadForStaleChunkOnce } from './utils/lazyWithRetry';
+import { startUserLanguageSync } from './i18n/userLanguage';
 
 const DJANGO_ADMIN_PATH_PREFIX = '/secure-access-lk';
 
@@ -70,6 +72,8 @@ if (isDjangoAdminPath()) {
   // always a stale build still referenced by an open tab after a deploy. Reload
   // once (guarded against loops) to fetch the fresh app shell instead of letting
   // it bubble up as an uncaught crash.
+  startUserLanguageSync();
+
   window.addEventListener('vite:preloadError', event => {
     event.preventDefault();
     reloadForStaleChunkOnce();

@@ -17,6 +17,7 @@ import { Input } from '@/components/ui/input';
 import { useState, FormEvent } from 'react';
 import { useAuthStore } from '@/store/authStore';
 import { useNavigate, Link } from 'react-router-dom';
+import { LanguageToggle } from '@/components/LanguageMenu';
 
 export function LoginForm({
   className,
@@ -50,6 +51,7 @@ export function LoginForm({
 
   return (
     <div className={cn('login-form flex flex-col gap-6', className)} {...props}>
+      <LanguageToggle className="self-end" />
       <Card className="login-card">
         <CardHeader className="login-card-header">
           <CardTitle className="login-card-title">Login to your account</CardTitle>

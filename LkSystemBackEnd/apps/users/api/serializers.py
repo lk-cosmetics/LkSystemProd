@@ -125,6 +125,7 @@ class LkSystemTokenObtainPairSerializer(TokenObtainPairSerializer):
             'current_brand_id': user.current_brand_id,
             'allowed_brand_ids': user.get_allowed_brand_ids(),
             'hidden_pages': PermissionService.hidden_page_keys(user),
+            'language': user.language,
         }
 
         return data
@@ -292,6 +293,7 @@ class UserDetailSerializer(serializers.ModelSerializer):
             'last_login',
             'profile',
             'avatar',
+            'language',
         ]
         read_only_fields = ['id', 'matricule', 'date_joined', 'last_login']
 
@@ -376,6 +378,7 @@ class CreateEmployeeSerializer(serializers.ModelSerializer):
             'last_name',
             'current_company',
             'allowed_brands',
+            'language',
             # Profile fields
             'cin_number',
             'phone',
@@ -622,6 +625,7 @@ class UpdateUserSerializer(serializers.ModelSerializer):
             'allowed_brands',
             'assigned_sales_channel',
             'is_active',
+            'language',
         ]
 
     def _is_platform_admin(self):

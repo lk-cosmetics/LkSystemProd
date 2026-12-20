@@ -10,6 +10,7 @@ import axios, {
   InternalAxiosRequestConfig,
 } from 'axios';
 import { API_CONFIG, AUTH_CONFIG } from '@/utils/constants';
+import { currentLanguage } from '@/i18n';
 
 // Import auth service (will be set after initialization to avoid circular dependency)
 let getAccessToken: (() => string | null) | null = null;
@@ -80,6 +81,9 @@ apiClient.interceptors.request.use(
     if (config.data instanceof FormData && config.headers) {
       delete config.headers['Content-Type'];
     }
+
+    // Server messages (errors, notifications) follow the interface language.
+    if (config.headers) config.headers['Accept-Language'] = currentLanguage();
 
     // Get access token from auth service
     const accessToken = getAccessToken ? getAccessToken() : null;

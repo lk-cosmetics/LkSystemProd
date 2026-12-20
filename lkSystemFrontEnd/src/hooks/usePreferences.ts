@@ -27,16 +27,6 @@ export function useThemePreference() {
 }
 
 /**
- * Hook for managing language preference
- */
-export function useLanguagePreference() {
-  return useLocalStorage<'en' | 'fr' | 'ar'>(
-    AUTH_CONFIG.STORAGE_KEY.LANGUAGE,
-    'en'
-  );
-}
-
-/**
  * Hook for managing sidebar state
  */
 export function useSidebarState() {
@@ -52,14 +42,12 @@ export function useSidebarState() {
  * function MyComponent() {
  *   const [brand, setBrand] = useActiveBrand();
  *   const [theme, setTheme] = useThemePreference();
- *   const [language, setLanguage] = useLanguagePreference();
  *   const [isCollapsed, setCollapsed] = useSidebarState();
  *
  *   return (
  *     <div>
  *       <button onClick={() => setBrand(1)}>Select Brand 1</button>
  *       <button onClick={() => setTheme('dark')}>Dark Mode</button>
- *       <button onClick={() => setLanguage('fr')}>Français</button>
  *       <button onClick={() => setCollapsed(!isCollapsed)}>Toggle Sidebar</button>
  *     </div>
  *   );
