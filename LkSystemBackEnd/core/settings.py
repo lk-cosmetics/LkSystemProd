@@ -197,7 +197,7 @@ LANGUAGES = [
     ('fr', 'Français'),
     ('en', 'English'),
 ]
-LOCALE_PATHS = [BASE_DIR / 'locale']
+LOCALE_PATHS = [BASE_DIR / 'core' / 'locale']  # messages of core/ (apps have their own)
 TIME_ZONE = 'UTC'
 USE_I18N = True
 USE_TZ = True
