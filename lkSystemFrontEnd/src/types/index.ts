@@ -1,5 +1,7 @@
 // Common TypeScript type definitions
 
+import i18n from '@/i18n';
+
 // API Response Types
 export interface ApiResponse<T = unknown> {
   data: T;
@@ -170,6 +172,8 @@ export interface UserDetails {
   profile: UserProfile | null;
   date_joined: string;
   last_login?: string | null;
+  /** Interface language of this account. */
+  language?: 'fr' | 'en';
 }
 
 export interface UpdateUserRequest {
@@ -448,15 +452,16 @@ export type EducationLevel =
   | 'DOCTORATE'
   | 'OTHER';
 
+// `label` is read in the current interface language each time it is accessed.
 export const EDUCATION_LEVELS: { value: EducationLevel; label: string }[] = [
-  { value: 'NONE', label: 'No Formal Education' },
-  { value: 'PRIMARY', label: 'Primary School' },
-  { value: 'SECONDARY', label: 'Secondary School' },
-  { value: 'BAC', label: 'Baccalaureate' },
-  { value: 'LICENSE', label: 'License (Bachelor)' },
-  { value: 'MASTER', label: "Master's Degree" },
-  { value: 'DOCTORATE', label: 'Doctorate (PhD)' },
-  { value: 'OTHER', label: 'Other' },
+  { value: 'NONE', get label() { return i18n.t('users:educationLevels.none'); } },
+  { value: 'PRIMARY', get label() { return i18n.t('users:educationLevels.primary'); } },
+  { value: 'SECONDARY', get label() { return i18n.t('users:educationLevels.secondary'); } },
+  { value: 'BAC', get label() { return i18n.t('users:educationLevels.bac'); } },
+  { value: 'LICENSE', get label() { return i18n.t('users:educationLevels.license'); } },
+  { value: 'MASTER', get label() { return i18n.t('users:educationLevels.master'); } },
+  { value: 'DOCTORATE', get label() { return i18n.t('users:educationLevels.doctorate'); } },
+  { value: 'OTHER', get label() { return i18n.t('users:educationLevels.other'); } },
 ];
 
 export interface UpdateProfileRequest {
@@ -512,6 +517,8 @@ export interface CreateUserRequest {
   address?: string;
   education_level?: EducationLevel;
   diploma_title?: string;
+  /** Interface language of the new account (server default: 'fr'). */
+  language?: 'fr' | 'en';
 }
 
 export interface UpdateUserFullRequest {
@@ -524,6 +531,8 @@ export interface UpdateUserFullRequest {
   assigned_sales_channel?: number | null;
   can_switch_brands?: boolean;
   is_active?: boolean;
+  /** Interface language of the account. */
+  language?: 'fr' | 'en';
 }
 
 export interface AdminChangePasswordRequest {
@@ -1331,7 +1340,8 @@ export const ORDER_SOCIAL_SOURCES: ReadonlyArray<{ value: OrderSocialSource; lab
   { value: 'whatsapp', label: 'WhatsApp' },
   { value: 'facebook', label: 'Facebook' },
   { value: 'tiktok', label: 'TikTok' },
-  { value: 'other', label: 'Other' },
+  // Brand names above stay as they are; "Other" follows the interface language.
+  { value: 'other', get label() { return i18n.t('users:socialSources.other'); } },
 ];
 
 export type PaymentStatus = 'UNPAID' | 'PAID' | 'PARTIAL' | 'REFUNDED';

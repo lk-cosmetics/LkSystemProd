@@ -6,6 +6,7 @@
  * rounded by a JavaScript float on its way to or from the API.
  */
 
+import i18n from '@/i18n';
 import { apiClient } from './axios';
 import type { PaginatedResponse } from '@/types';
 
@@ -15,13 +16,14 @@ export type PartnerDocStatus = 'DRAFT' | 'VALIDATED' | 'CANCELLED';
 export type PartnerPaymentStatus = 'NONE' | 'UNPAID' | 'PARTIAL' | 'PAID';
 export type PaymentMethod = 'CASH' | 'CHEQUE' | 'TRANSFER' | 'TRAITE' | 'CARD' | 'OTHER';
 
+/** The labels are getters: read in the current interface language at each render. */
 export const PAYMENT_METHODS: { value: PaymentMethod; label: string }[] = [
-  { value: 'CASH', label: 'Espèces' },
-  { value: 'CHEQUE', label: 'Chèque' },
-  { value: 'TRANSFER', label: 'Virement' },
-  { value: 'TRAITE', label: 'Traite' },
-  { value: 'CARD', label: 'Carte' },
-  { value: 'OTHER', label: 'Autre' },
+  { value: 'CASH', get label() { return i18n.t('partners:paymentMethods.cash'); } },
+  { value: 'CHEQUE', get label() { return i18n.t('partners:paymentMethods.cheque'); } },
+  { value: 'TRANSFER', get label() { return i18n.t('partners:paymentMethods.transfer'); } },
+  { value: 'TRAITE', get label() { return i18n.t('partners:paymentMethods.traite'); } },
+  { value: 'CARD', get label() { return i18n.t('partners:paymentMethods.card'); } },
+  { value: 'OTHER', get label() { return i18n.t('partners:paymentMethods.other'); } },
 ];
 
 export interface Partner {

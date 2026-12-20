@@ -22,6 +22,7 @@ from datetime import timedelta
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
+from django.utils.translation import gettext as _
 
 from apps.orders.lifecycle_service import LifecycleError, OrderLifecycleService
 from apps.orders.logging_service import OrderLoggingService
@@ -76,7 +77,7 @@ class AutoCancelService:
                         order,
                         actor=None,
                         reason=reason_code,
-                        note='System auto-cancel after not_answered timeout.',
+                        note=_('System auto-cancel after not_answered timeout.'),
                     )
                     # Stamp the audit metadata + dedicated AUTO_CANCELLED log.
                     order.auto_cancelled_at = timezone.now()

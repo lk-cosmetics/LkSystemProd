@@ -1,0 +1,64 @@
+# SOME DESCRIPTIVE TITLE.
+# Copyright (C) YEAR THE PACKAGE'S COPYRIGHT HOLDER
+# This file is distributed under the same license as the PACKAGE package.
+# FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: PACKAGE VERSION\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-20 20:44+0000\n"
+"PO-Revision-Date: 2026-12-20 21:00+0100\n"
+"Last-Translator: LK System\n"
+"Language-Team: French\n"
+"Language: fr\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+#: views.py
+msgid "sales_channel_id query parameter is required."
+msgstr "Le paramètre « sales_channel_id » est obligatoire."
+
+#: views.py
+msgid "sales_channel is required."
+msgstr "Le canal de vente est obligatoire."
+
+#: views.py
+msgid "Sales channel not found."
+msgstr "Canal de vente introuvable."
+
+#: views.py
+msgid "You do not have access to this sales channel."
+msgstr "Vous n'avez pas accès à ce canal de vente."
+
+#: views.py
+msgid "You do not have access to any sales channels."
+msgstr "Vous n'avez accès à aucun canal de vente."
+
+#: views.py
+msgid "This sales channel is not a WooCommerce channel."
+msgstr "Ce canal de vente n'est pas un canal WooCommerce."
+
+#: views.py
+msgid "Categories synced successfully."
+msgstr "Catégories synchronisées avec succès."
+
+#: views.py
+#, python-format
+msgid "Sync failed: %(error)s"
+msgstr "Échec de la synchronisation : %(error)s"
+
+#: views.py
+#, python-format
+msgid "Failed to fetch categories from WooCommerce: %(error)s"
+msgstr "Impossible de récupérer les catégories depuis WooCommerce : %(error)s"
+
+#: views.py
+msgid "wc_category_ids must be a non-empty list."
+msgstr "La liste wc_category_ids ne doit pas être vide."
+
+#: views.py
+msgid "Selected categories synced."
+msgstr "Catégories sélectionnées synchronisées."

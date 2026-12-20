@@ -10,7 +10,7 @@ import axios, {
   InternalAxiosRequestConfig,
 } from 'axios';
 import { API_CONFIG, AUTH_CONFIG } from '@/utils/constants';
-import { currentLanguage } from '@/i18n';
+import i18n, { currentLanguage } from '@/i18n';
 
 // Import auth service (will be set after initialization to avoid circular dependency)
 let getAccessToken: (() => string | null) | null = null;
@@ -183,7 +183,8 @@ apiClient.interceptors.response.use(
         localStorage.getItem('refresh_token');
 
       if (!refreshToken) {
-        throw new Error('No refresh token available');
+        // No session to refresh: shown as "session expired" if it surfaces.
+        throw new Error(i18n.t('auth:errors.sessionExpired'));
       }
 
       // Attempt to refresh the token - send refresh token in body

@@ -12,6 +12,8 @@
 import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
+import { useTranslation } from 'react-i18next';
+import { Trans } from '@/i18n/Trans';
 import {
   Eye, EyeOff, ExternalLink, Pencil, Trash2, Search, Filter, MoreVertical,
   Building2, Tag, Calendar, Store, Plus, Globe, Key,
@@ -50,6 +52,8 @@ import { useBrands } from '@/hooks/queries/useBrands';
 import { useWebSocket } from '@/hooks/useWebSocket';
 import { TUNISIA_GOVERNORATE_OPTIONS } from '@/constants/tunisia';
 import type { SalesChannel, ChannelType, CreateSalesChannelRequest } from '@/types';
+import i18n from '@/i18n';
+import { formatDate, formatDateTime } from '@/i18n/format';
 
 // SearchSelect (shared, dependency-free combobox) now lives in
 // @/components/ui/search-select and is imported above.
@@ -94,7 +98,7 @@ const resolveWebhookUrl = (ch?: { webhook_url?: string } | null): string =>
   || (typeof window !== 'undefined' ? `${window.location.origin}${WC_WEBHOOK_PATH}` : WC_WEBHOOK_PATH);
 
 const fmtDateTime = (iso: string): string =>
-  new Date(iso).toLocaleString('en-GB', {
+  formatDateTime(iso, {
     day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
   });
 
@@ -112,6 +116,7 @@ function ConfigRow({
   secret?: boolean;
   href?: string;
 }) {
+  const { t } = useTranslation(['salesChannels', 'common']);
   const [revealed, setRevealed] = useState(false);
   const shown = !secret || revealed;
   const masked = value.length > 6 ? `${'•'.repeat(Math.min(value.length - 4, 20))}${value.slice(-4)}` : '••••••';
@@ -128,14 +133,14 @@ function ConfigRow({
         {secret && (
           <Button
             type="button" variant="ghost" size="icon" className="size-7 shrink-0 text-muted-foreground"
-            onClick={() => setRevealed(r => !r)} title={revealed ? 'Hide' : 'Reveal'}
+            onClick={() => setRevealed(r => !r)} title={revealed ? t('config.hide') : t('config.reveal')}
           >
             {revealed ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
           </Button>
         )}
         {href && (
           <a
-            href={href} target="_blank" rel="noopener noreferrer" title="Open"
+            href={href} target="_blank" rel="noopener noreferrer" title={t('config.open')}
             className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
           >
             <ExternalLink className="size-3.5" />
@@ -143,7 +148,7 @@ function ConfigRow({
         )}
         <Button
           type="button" variant="ghost" size="icon" className="size-7 shrink-0"
-          onClick={() => onCopy(value, fieldKey)} title="Copy"
+          onClick={() => onCopy(value, fieldKey)} title={t('common:actions.copy')}
         >
           {copiedField === fieldKey ? <Check className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5 text-muted-foreground" />}
         </Button>
@@ -164,14 +169,15 @@ interface WooFieldsProps {
 }
 
 function WooFields({ form, onChange, webhookToken, webhookUrl, renderCopy, onRegenerateWebhook, regenerating }: WooFieldsProps) {
+  const { t } = useTranslation(['salesChannels', 'common']);
   return (
     <div className="space-y-4 rounded-lg border border-purple-200 bg-purple-50/40 dark:bg-purple-950/20 dark:border-purple-800/40 p-4">
       <p className="text-xs font-semibold text-purple-700 dark:text-purple-400 uppercase tracking-wide flex items-center gap-1.5">
-        <Globe className="size-3.5" /> WooCommerce Configuration
+        <Globe className="size-3.5" /> {t('woo.title')}
       </p>
 
       <div className="space-y-2">
-        <Label htmlFor="woo-store-url">Store URL *</Label>
+        <Label htmlFor="woo-store-url">{t('woo.storeUrl')} *</Label>
         <div className="relative">
           <Link2 className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
           <Input
@@ -186,7 +192,7 @@ function WooFields({ form, onChange, webhookToken, webhookUrl, renderCopy, onReg
 
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-2 min-w-0">
-          <Label htmlFor="woo-ck">Consumer Key *</Label>
+          <Label htmlFor="woo-ck">{t('woo.consumerKey')} *</Label>
           <div className="relative">
             <Key className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
             <Input
@@ -200,7 +206,7 @@ function WooFields({ form, onChange, webhookToken, webhookUrl, renderCopy, onReg
         </div>
 
         <div className="space-y-2 min-w-0">
-          <Label htmlFor="woo-cs">Consumer Secret *</Label>
+          <Label htmlFor="woo-cs">{t('woo.consumerSecret')} *</Label>
           <div className="relative">
             <Key className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
             <Input
@@ -216,7 +222,7 @@ function WooFields({ form, onChange, webhookToken, webhookUrl, renderCopy, onReg
       </div>
 
       <div className="space-y-2">
-        <Label htmlFor="woo-delivery-key">Delivery API Key</Label>
+        <Label htmlFor="woo-delivery-key">{t('woo.deliveryApiKey')}</Label>
         <div className="relative">
           <Key className="absolute left-3 top-3 size-4 text-muted-foreground" />
           <Textarea
@@ -224,11 +230,11 @@ function WooFields({ form, onChange, webhookToken, webhookUrl, renderCopy, onReg
             value={form.delivery_api_key}
             onChange={e => onChange('delivery_api_key', e.target.value)}
             className="min-h-24 pl-10 font-mono text-xs resize-none break-all"
-            placeholder="Paste the full JAX JWT token here"
+            placeholder={t('woo.deliveryApiKeyPlaceholder')}
           />
         </div>
         <p className="text-xs text-muted-foreground">
-          Long JAX JWT tokens are supported and saved from this WooCommerce channel.
+          {t('woo.deliveryApiKeyHint')}
         </p>
       </div>
 
@@ -236,12 +242,14 @@ function WooFields({ form, onChange, webhookToken, webhookUrl, renderCopy, onReg
       <div className="flex items-start justify-between gap-3 rounded-md border border-purple-200/60 dark:border-purple-800/40 bg-background/60 p-3">
         <div className="space-y-0.5">
           <Label htmlFor="woo-push-status" className="text-sm">
-            Push order status to WooCommerce
+            {t('woo.pushStatus')}
           </Label>
           <p className="text-xs text-muted-foreground">
-            When on, completing an order here (e.g. after packaging) marks the
-            matching order <span className="font-medium">completed</span> on this
-            store. A failed push never changes the local status.
+            <Trans
+              t={t}
+              i18nKey="woo.pushStatusHint"
+              components={{ b: <span className="font-medium" /> }}
+            />
           </p>
         </div>
         <Switch
@@ -255,12 +263,12 @@ function WooFields({ form, onChange, webhookToken, webhookUrl, renderCopy, onReg
       {onRegenerateWebhook !== undefined && (
         <div className="space-y-3 rounded-md border border-purple-200/60 dark:border-purple-800/40 bg-background/60 p-3">
           <p className="text-xs font-semibold uppercase tracking-wide text-purple-700 dark:text-purple-400">
-            Webhook setup
+            {t('woo.webhookSetup')}
           </p>
 
           {/* Delivery URL */}
           <div className="space-y-1">
-            <Label className="text-xs">Delivery URL</Label>
+            <Label className="text-xs">{t('woo.deliveryUrl')}</Label>
             <div className="flex items-center gap-2">
               <Input readOnly value={webhookUrl ?? ''} className="flex-1 min-w-0 bg-muted font-mono text-xs" />
               {renderCopy?.(webhookUrl ?? '', 'wh-url-edit')}
@@ -269,11 +277,11 @@ function WooFields({ form, onChange, webhookToken, webhookUrl, renderCopy, onReg
 
           {/* Secret / token */}
           <div className="space-y-1">
-            <Label className="text-xs">Secret (webhook token)</Label>
+            <Label className="text-xs">{t('woo.secretToken')}</Label>
             <div className="flex items-center gap-2">
               <Input
                 readOnly
-                value={webhookToken ?? 'No token generated'}
+                value={webhookToken ?? t('woo.noToken')}
                 className="flex-1 min-w-0 bg-muted font-mono text-xs"
               />
               {webhookToken ? renderCopy?.(webhookToken, 'wh-token-edit') : null}
@@ -286,21 +294,24 @@ function WooFields({ form, onChange, webhookToken, webhookUrl, renderCopy, onReg
                 className="gap-1 shrink-0"
               >
                 <RefreshCw className={`size-4 ${regenerating ? 'animate-spin' : ''}`} />
-                Regenerate
+                {t('woo.regenerate')}
               </Button>
             </div>
           </div>
 
           <p className="text-xs text-muted-foreground">
-            In WooCommerce → Settings → Advanced → Webhooks, paste the <span className="font-medium">Delivery URL</span> and{' '}
-            <span className="font-medium">Secret</span> (Topic: <span className="font-medium">Order updated</span>). They must match exactly.
+            <Trans
+              t={t}
+              i18nKey="woo.webhookHelp"
+              components={{ b: <span className="font-medium" /> }}
+            />
           </p>
         </div>
       )}
 
       {onRegenerateWebhook === undefined && (
         <p className="text-xs text-muted-foreground">
-          Get credentials from WooCommerce → Settings → Advanced → REST API
+          {t('woo.credentialsHelp')}
         </p>
       )}
     </div>
@@ -318,6 +329,7 @@ interface WebLocationFieldsProps {
 }
 
 function WebLocationFields({ form, onChange, governorateOptions }: WebLocationFieldsProps) {
+  const { t } = useTranslation(['salesChannels', 'common']);
   const handleGovernorateChange = (v: string) => {
     onChange('state', v);
     onChange('city', '');
@@ -326,17 +338,17 @@ function WebLocationFields({ form, onChange, governorateOptions }: WebLocationFi
   return (
     <div className="space-y-4 rounded-lg border border-teal-200 bg-teal-50/40 dark:bg-teal-950/20 dark:border-teal-800/40 p-4">
       <p className="text-xs font-semibold text-teal-700 dark:text-teal-400 uppercase tracking-wide flex items-center gap-1.5">
-        <MapPin className="size-3.5" /> POS Location
+        <MapPin className="size-3.5" /> {t('location.title')}
       </p>
 
       <div className="grid gap-3">
         <div className="space-y-2">
-          <Label>Governorate</Label>
+          <Label>{t('location.governorate')}</Label>
           <SearchSelect
             value={form.state}
             onChange={handleGovernorateChange}
             options={governorateOptions}
-            placeholder="Search governorate"
+            placeholder={t('location.searchGovernorate')}
           />
         </div>
       </div>
@@ -348,13 +360,18 @@ function WebLocationFields({ form, onChange, governorateOptions }: WebLocationFi
 // Small presentational helpers
 // ─────────────────────────────────────────────────────────────────────────────
 
+const CHANNEL_TYPE_STYLES: Record<ChannelType, string> = {
+  WOOCOMMERCE: 'bg-purple-100 text-purple-700 border-purple-200 dark:bg-purple-900/30 dark:text-purple-300',
+  POS:         'bg-blue-100 text-blue-700 border-blue-200 dark:bg-blue-900/30 dark:text-blue-300',
+  WEB:         'bg-teal-100 text-teal-700 border-teal-200 dark:bg-teal-900/30 dark:text-teal-300',
+};
+
 function ChannelTypeBadge({ type }: { type: ChannelType }) {
-  const map: Record<ChannelType, { label: string; cls: string }> = {
-    WOOCOMMERCE: { label: 'WooCommerce', cls: 'bg-purple-100 text-purple-700 border-purple-200 dark:bg-purple-900/30 dark:text-purple-300' },
-    POS:         { label: 'POS',         cls: 'bg-blue-100 text-blue-700 border-blue-200 dark:bg-blue-900/30 dark:text-blue-300' },
-    WEB:         { label: 'Web',         cls: 'bg-teal-100 text-teal-700 border-teal-200 dark:bg-teal-900/30 dark:text-teal-300' },
-  };
-  const { label, cls } = map[type] ?? { label: type, cls: '' };
+  const { t } = useTranslation(['salesChannels', 'common']);
+  // An unknown type from the API is shown as it is.
+  const known = Object.prototype.hasOwnProperty.call(CHANNEL_TYPE_STYLES, type);
+  const label = known ? t(`types.${type}`) : type;
+  const cls = known ? CHANNEL_TYPE_STYLES[type] : '';
   return <Badge variant="outline" className={cls}>{label}</Badge>;
 }
 
@@ -368,16 +385,46 @@ function ChannelIcon({ type, className = 'size-5' }: { type: ChannelType; classN
 // Error extraction utility
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** API field → key of its label, for validation errors. */
+const FIELD_LABEL_KEYS = {
+  name: 'salesChannels:form.name',
+  brand: 'salesChannels:form.brand',
+  channel_type: 'salesChannels:form.type',
+  is_active: 'salesChannels:form.status',
+  state: 'salesChannels:location.governorate',
+  city: 'common:fields.city',
+  wc_store_url: 'salesChannels:woo.storeUrl',
+  wc_consumer_key: 'salesChannels:woo.consumerKey',
+  wc_consumer_secret: 'salesChannels:woo.consumerSecret',
+  delivery_api_key: 'salesChannels:woo.deliveryApiKey',
+  wc_push_status_enabled: 'salesChannels:woo.pushStatus',
+} as const;
+
+/** Messages not tied to one field: shown without a label. */
+const UNLABELLED_FIELDS = new Set(['detail', 'message', 'non_field_errors']);
+
+function fieldLabel(field: string): string {
+  if (Object.prototype.hasOwnProperty.call(FIELD_LABEL_KEYS, field)) {
+    return i18n.t(FIELD_LABEL_KEYS[field as keyof typeof FIELD_LABEL_KEYS]);
+  }
+  return field.split('_').map(w => (w ? w[0].toUpperCase() + w.slice(1) : w)).join(' ');
+}
+
+// Called when an error happens, so texts are in the current language. Server
+// messages are shown as they come (the server translates them).
 function extractErrorMessage(error: unknown): string {
-  const fallback = 'An error occurred. Please try again.';
+  const fallback = i18n.t('salesChannels:toasts.genericError');
   if (!error || typeof error !== 'object') return fallback;
   const err = error as { response?: { data?: unknown }; message?: string };
   if (err.response?.data) {
     const data = err.response.data;
     if (typeof data === 'object' && data !== null && !Array.isArray(data)) {
       const msgs = Object.entries(data as Record<string, unknown>).flatMap(([f, v]) => {
-        const name = f.split('_').map(w => w[0].toUpperCase() + w.slice(1)).join(' ');
-        return Array.isArray(v) ? v.map(m => `${name}: ${m}`) : typeof v === 'string' ? [`${name}: ${v}`] : [];
+        const line = (m: unknown) =>
+          UNLABELLED_FIELDS.has(f)
+            ? String(m)
+            : i18n.t('salesChannels:toasts.fieldError', { field: fieldLabel(f), message: String(m) });
+        return Array.isArray(v) ? v.map(line) : typeof v === 'string' ? [line(v)] : [];
       });
       if (msgs.length) return msgs.join('\n');
       const d = data as { detail?: string; message?: string };
@@ -402,6 +449,7 @@ interface WsEvent {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export default function SalesChannelsPage() {
+  const { t } = useTranslation(['salesChannels', 'common']);
   const queryClient = useQueryClient();
   const { data: channels = [], isLoading, error: queryError } = useSalesChannels();
   const { data: brands = [] } = useBrands();
@@ -421,12 +469,12 @@ export default function SalesChannelsPage() {
       queryClient.invalidateQueries({ queryKey: salesChannelsKeys.lists() });
       if (localMutationRef.current) { localMutationRef.current = false; return; }
       const msgs: Record<WsEvent['event'], string> = {
-        created: 'A new sales channel was added',
-        updated: 'A sales channel was updated',
-        deleted: 'A sales channel was removed',
+        created: t('live.created'),
+        updated: t('live.updated'),
+        deleted: t('live.deleted'),
       };
       if (data.event && msgs[data.event]) {
-        toast.info(msgs[data.event], { description: 'Data refreshed automatically.', duration: 3000 });
+        toast.info(msgs[data.event], { description: t('live.refreshed'), duration: 3000 });
       }
     },
   });
@@ -494,12 +542,12 @@ export default function SalesChannelsPage() {
 
   // ── Validation & payload ───────────────────────────────────────────────────
   const validateForm = (f: ChannelFormData): string | null => {
-    if (!f.name.trim()) return 'Channel name is required.';
-    if (!f.brand)       return 'Please select a brand.';
+    if (!f.name.trim()) return t('validation.nameRequired');
+    if (!f.brand)       return t('validation.brandRequired');
     if (f.channel_type === 'WOOCOMMERCE') {
-      if (!f.wc_store_url.trim())    return 'Store URL is required for WooCommerce channels.';
-      if (!f.wc_consumer_key.trim()) return 'Consumer Key is required for WooCommerce channels.';
-      if (!f.wc_consumer_secret.trim()) return 'Consumer Secret is required for WooCommerce channels.';
+      if (!f.wc_store_url.trim())    return t('validation.storeUrlRequired');
+      if (!f.wc_consumer_key.trim()) return t('validation.consumerKeyRequired');
+      if (!f.wc_consumer_secret.trim()) return t('validation.consumerSecretRequired');
     }
     return null;
   };
@@ -554,7 +602,7 @@ export default function SalesChannelsPage() {
           setNewChannelCredentials(created);
           setCredentialsDialog(true);
         } else {
-          toast.success('Sales channel created successfully!');
+          toast.success(t('toasts.created'));
         }
       },
       onError: err => { localMutationRef.current = false; toast.error(extractErrorMessage(err)); },
@@ -570,7 +618,7 @@ export default function SalesChannelsPage() {
     updateMutation.mutate(
       { id: editForm.id, data: buildPayload(editForm) },
       {
-        onSuccess: () => { setEditDialog(false); toast.success('Sales channel updated successfully!'); },
+        onSuccess: () => { setEditDialog(false); toast.success(t('toasts.updated')); },
         onError: err => { localMutationRef.current = false; toast.error(extractErrorMessage(err)); },
       },
     );
@@ -582,7 +630,7 @@ export default function SalesChannelsPage() {
     if (!channelToDelete) return;
     localMutationRef.current = true;
     deleteMutation.mutate(channelToDelete.id, {
-      onSuccess: () => { setDeleteDialog(false); toast.success('Sales channel deleted successfully!'); },
+      onSuccess: () => { setDeleteDialog(false); toast.success(t('toasts.deleted')); },
       onError: err => { localMutationRef.current = false; toast.error(extractErrorMessage(err)); },
     });
   };
@@ -590,10 +638,10 @@ export default function SalesChannelsPage() {
   const handleRegenerateWebhook = useCallback((ch: SalesChannel) => {
     localMutationRef.current = true;
     regenerateMutation.mutate(ch.id, {
-      onSuccess: () => toast.success('Webhook token regenerated successfully!'),
+      onSuccess: () => toast.success(t('toasts.tokenRegenerated')),
       onError: err => toast.error(extractErrorMessage(err)),
     });
-  }, [regenerateMutation]);
+  }, [regenerateMutation, t]);
 
   const handleRegenerateFromEdit = () => {
     if (!editForm) return;
@@ -601,7 +649,7 @@ export default function SalesChannelsPage() {
     regenerateMutation.mutate(editForm.id, {
       onSuccess: () => {
         queryClient.invalidateQueries({ queryKey: salesChannelsKeys.lists() });
-        toast.success('Webhook token regenerated!');
+        toast.success(t('toasts.tokenRegeneratedShort'));
       },
       onError: err => toast.error(extractErrorMessage(err)),
     });
@@ -612,7 +660,7 @@ export default function SalesChannelsPage() {
     updateMutation.mutate(
       { id: ch.id, data: { is_active: !ch.is_active } },
       {
-        onSuccess: () => toast.success(`Channel ${ch.is_active ? 'deactivated' : 'activated'} successfully!`),
+        onSuccess: () => toast.success(ch.is_active ? t('toasts.deactivated') : t('toasts.activated')),
         onError: err => toast.error(extractErrorMessage(err)),
       },
     );
@@ -624,7 +672,7 @@ export default function SalesChannelsPage() {
       <div className="flex flex-1 items-center justify-center p-4">
         <div className="text-center">
           <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto mb-4" />
-          <p className="text-muted-foreground">Loading sales channels…</p>
+          <p className="text-muted-foreground">{t('page.loading')}</p>
         </div>
       </div>
     );
@@ -634,9 +682,9 @@ export default function SalesChannelsPage() {
     return (
       <div className="flex flex-1 items-center justify-center p-4">
         <Card className="p-8 max-w-md text-center">
-          <p className="text-red-500 mb-4">Failed to load sales channels. Please try again.</p>
+          <p className="text-red-500 mb-4">{t('page.loadFailed')}</p>
           <Button onClick={() => queryClient.invalidateQueries({ queryKey: salesChannelsKeys.lists() })}>
-            Retry
+            {t('page.retry')}
           </Button>
         </Card>
       </div>
@@ -659,11 +707,11 @@ export default function SalesChannelsPage() {
       <div className="flex flex-col gap-4">
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-3xl font-bold tracking-tight">Sales Channels</h1>
-            <p className="text-muted-foreground mt-1">Manage WooCommerce, POS and Web sales channels</p>
+            <h1 className="text-3xl font-bold tracking-tight">{t('page.title')}</h1>
+            <p className="text-muted-foreground mt-1">{t('page.subtitle')}</p>
           </div>
           <Button onClick={() => { setAddForm(EMPTY_FORM); setAddDialog(true); }} className="gap-2">
-            <Plus className="size-4" /> Add Channel
+            <Plus className="size-4" /> {t('page.add')}
           </Button>
         </div>
 
@@ -673,7 +721,7 @@ export default function SalesChannelsPage() {
             <div className="flex-1 relative">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
               <Input
-                placeholder="Search by name, brand, or governorate..."
+                placeholder={t('filters.searchPlaceholder')}
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
                 className="pl-10"
@@ -682,28 +730,28 @@ export default function SalesChannelsPage() {
             {brands.length > 0 && (
               <Select value={brandFilter} onValueChange={setBrandFilter}>
                 <SelectTrigger className="w-full md:w-[200px]">
-                  <Tag className="size-4 mr-2" /><SelectValue placeholder="Filter by brand" />
+                  <Tag className="size-4 mr-2" /><SelectValue placeholder={t('filters.byBrand')} />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">All Brands</SelectItem>
+                  <SelectItem value="all">{t('filters.allBrands')}</SelectItem>
                   {brands.map(b => <SelectItem key={b.id} value={String(b.id)}>{b.name}</SelectItem>)}
                 </SelectContent>
               </Select>
             )}
             <Select value={typeFilter} onValueChange={setTypeFilter}>
               <SelectTrigger className="w-full md:w-[180px]">
-                <Filter className="size-4 mr-2" /><SelectValue placeholder="Filter by type" />
+                <Filter className="size-4 mr-2" /><SelectValue placeholder={t('filters.byType')} />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Types</SelectItem>
-                <SelectItem value="WOOCOMMERCE">WooCommerce</SelectItem>
-                <SelectItem value="POS">POS</SelectItem>
-                <SelectItem value="WEB">Web</SelectItem>
+                <SelectItem value="all">{t('filters.allTypes')}</SelectItem>
+                <SelectItem value="WOOCOMMERCE">{t('types.WOOCOMMERCE')}</SelectItem>
+                <SelectItem value="POS">{t('types.POS')}</SelectItem>
+                <SelectItem value="WEB">{t('types.WEB')}</SelectItem>
               </SelectContent>
             </Select>
           </div>
           <p className="mt-3 text-sm text-muted-foreground">
-            Showing {filteredChannels.length} of {channels.length} channels
+            {t('filters.showing', { shown: filteredChannels.length, count: channels.length })}
           </p>
         </Card>
       </div>
@@ -713,20 +761,20 @@ export default function SalesChannelsPage() {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Channel</TableHead>
-              <TableHead>Brand</TableHead>
-              <TableHead>Type</TableHead>
-              <TableHead>Location</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead>Created</TableHead>
-              <TableHead className="text-right">Actions</TableHead>
+              <TableHead>{t('table.channel')}</TableHead>
+              <TableHead>{t('table.brand')}</TableHead>
+              <TableHead>{t('table.type')}</TableHead>
+              <TableHead>{t('table.location')}</TableHead>
+              <TableHead>{t('table.status')}</TableHead>
+              <TableHead>{t('table.created')}</TableHead>
+              <TableHead className="text-right">{t('table.actions')}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {filteredChannels.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
-                  No sales channels found
+                  {t('table.empty')}
                 </TableCell>
               </TableRow>
             ) : (
@@ -771,14 +819,14 @@ export default function SalesChannelsPage() {
 
                   <TableCell>
                     <Badge variant={ch.is_active ? 'default' : 'destructive'}>
-                      {ch.is_active ? 'Active' : 'Inactive'}
+                      {ch.is_active ? t('common:states.active') : t('common:states.inactive')}
                     </Badge>
                   </TableCell>
 
                   <TableCell>
                     <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
                       <Calendar className="size-3.5" />
-                      {new Date(ch.created_at).toLocaleDateString()}
+                      {formatDate(ch.created_at)}
                     </div>
                   </TableCell>
 
@@ -788,22 +836,22 @@ export default function SalesChannelsPage() {
                         <Button variant="ghost" size="icon"><MoreVertical className="size-4" /></Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
-                        <DropdownMenuLabel>Actions</DropdownMenuLabel>
+                        <DropdownMenuLabel>{t('actions.menu')}</DropdownMenuLabel>
                         <DropdownMenuSeparator />
-                        <DropdownMenuItem onClick={() => handleView(ch)}><Eye className="size-4 mr-2" />View Details</DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => handleEdit(ch)}><Pencil className="size-4 mr-2" />Edit Channel</DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => handleToggleStatus(ch)}><Power className="size-4 mr-2" />{ch.is_active ? 'Deactivate' : 'Activate'}</DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => handleView(ch)}><Eye className="size-4 mr-2" />{t('actions.viewDetails')}</DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => handleEdit(ch)}><Pencil className="size-4 mr-2" />{t('actions.edit')}</DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => handleToggleStatus(ch)}><Power className="size-4 mr-2" />{ch.is_active ? t('actions.deactivate') : t('actions.activate')}</DropdownMenuItem>
                         {ch.channel_type === 'WOOCOMMERCE' && (
                           <>
                             <DropdownMenuSeparator />
                             <DropdownMenuItem onClick={() => handleRegenerateWebhook(ch)} disabled={regenerateMutation.isPending}>
-                              <Key className="size-4 mr-2" />Regenerate Webhook Token
+                              <Key className="size-4 mr-2" />{t('actions.regenerateToken')}
                             </DropdownMenuItem>
                           </>
                         )}
                         <DropdownMenuSeparator />
                         <DropdownMenuItem onClick={() => handleDelete(ch)} className="text-red-600 dark:text-red-400">
-                          <Trash2 className="size-4 mr-2" />Delete Channel
+                          <Trash2 className="size-4 mr-2" />{t('actions.delete')}
                         </DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
@@ -829,10 +877,12 @@ export default function SalesChannelsPage() {
             </div>
             <div className="min-w-0 flex-1">
               <DialogTitle className="truncate text-lg font-semibold leading-tight">
-                {selectedChannel?.name ?? 'Channel details'}
+                {selectedChannel?.name ?? t('details.fallbackTitle')}
               </DialogTitle>
               <DialogDescription className="sr-only">
-                Connection details for {selectedChannel?.name ?? 'this sales channel'}.
+                {selectedChannel
+                  ? t('details.srDescription', { name: selectedChannel.name })
+                  : t('details.srDescriptionFallback')}
               </DialogDescription>
               {selectedChannel && (
                 <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -843,7 +893,7 @@ export default function SalesChannelsPage() {
                       : 'bg-red-100 text-red-700 dark:bg-red-500/15 dark:text-red-400'
                   }`}>
                     <span className={`size-1.5 rounded-full ${selectedChannel.is_active ? 'bg-emerald-500' : 'bg-red-500'}`} />
-                    {selectedChannel.is_active ? 'Active' : 'Inactive'}
+                    {selectedChannel.is_active ? t('common:states.active') : t('common:states.inactive')}
                   </span>
                 </div>
               )}
@@ -856,15 +906,20 @@ export default function SalesChannelsPage() {
               {/* Meta — 2 cols on tablet+, 1 col on mobile */}
               <div className="grid grid-cols-1 gap-x-8 gap-y-4 sm:grid-cols-2">
                 {[
-                  { icon: Tag,       label: 'Brand',   val: selectedChannel.brand_name },
-                  { icon: Building2, label: 'Company', val: selectedChannel.company_name },
-                  { icon: Calendar,  label: 'Created', val: fmtDateTime(selectedChannel.created_at) },
-                  { icon: Calendar,  label: 'Updated', val: fmtDateTime(selectedChannel.updated_at) },
+                  { id: 'brand',   icon: Tag,       label: t('details.brand'),   val: selectedChannel.brand_name },
+                  { id: 'company', icon: Building2, label: t('details.company'), val: selectedChannel.company_name },
+                  { id: 'created', icon: Calendar,  label: t('details.created'), val: fmtDateTime(selectedChannel.created_at) },
+                  { id: 'updated', icon: Calendar,  label: t('details.updated'), val: fmtDateTime(selectedChannel.updated_at) },
                   ...(selectedChannel.state
-                    ? [{ icon: MapPin, label: selectedChannel.channel_type === 'POS' ? 'POS location' : 'Governorate', val: selectedChannel.state }]
+                    ? [{
+                        id: 'location',
+                        icon: MapPin,
+                        label: selectedChannel.channel_type === 'POS' ? t('details.posLocation') : t('details.governorate'),
+                        val: selectedChannel.state,
+                      }]
                     : []),
-                ].map(({ icon: Icon, label, val }) => (
-                  <div key={label} className="min-w-0 space-y-1">
+                ].map(({ id, icon: Icon, label, val }) => (
+                  <div key={id} className="min-w-0 space-y-1">
                     <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
                     <p className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
                       <Icon className="size-3.5 shrink-0 text-muted-foreground" />
@@ -878,19 +933,19 @@ export default function SalesChannelsPage() {
               {selectedChannel.channel_type === 'WOOCOMMERCE' && (
                 <div className="space-y-5 border-t pt-5">
                   <div className="space-y-3">
-                    <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Store and API credentials</p>
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{t('details.credentials')}</p>
                     {selectedChannel.wc_store_url && (
-                      <ConfigRow label="Store URL" value={selectedChannel.wc_store_url} fieldKey="url"
+                      <ConfigRow label={t('woo.storeUrl')} value={selectedChannel.wc_store_url} fieldKey="url"
                         copiedField={copiedField} onCopy={copyToClipboard} href={selectedChannel.wc_store_url} />
                     )}
                     {/* Key + secret share a row on desktop, stack on mobile */}
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       {selectedChannel.wc_consumer_key && (
-                        <ConfigRow label="Consumer Key" value={selectedChannel.wc_consumer_key} fieldKey="ck"
+                        <ConfigRow label={t('woo.consumerKey')} value={selectedChannel.wc_consumer_key} fieldKey="ck"
                           copiedField={copiedField} onCopy={copyToClipboard} />
                       )}
                       {selectedChannel.wc_consumer_secret && (
-                        <ConfigRow label="Consumer Secret" value={selectedChannel.wc_consumer_secret} fieldKey="cs"
+                        <ConfigRow label={t('woo.consumerSecret')} value={selectedChannel.wc_consumer_secret} fieldKey="cs"
                           copiedField={copiedField} onCopy={copyToClipboard} secret />
                       )}
                     </div>
@@ -899,24 +954,27 @@ export default function SalesChannelsPage() {
                   {/* Order webhook — the values people open this dialog to copy */}
                   <div className="space-y-3 rounded-lg border border-purple-200 bg-purple-50/50 p-4 dark:border-purple-800/40 dark:bg-purple-950/20">
                     <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-purple-700 dark:text-purple-400">
-                      <Globe className="size-3.5" /> Order webhook
+                      <Globe className="size-3.5" /> {t('details.orderWebhook')}
                     </p>
-                    <ConfigRow label="Delivery URL" value={resolveWebhookUrl(selectedChannel)} fieldKey="wh-url"
+                    <ConfigRow label={t('woo.deliveryUrl')} value={resolveWebhookUrl(selectedChannel)} fieldKey="wh-url"
                       copiedField={copiedField} onCopy={copyToClipboard} />
                     {selectedChannel.wc_webhook_token && (
-                      <ConfigRow label="Secret" value={selectedChannel.wc_webhook_token} fieldKey="wh"
+                      <ConfigRow label={t('details.secret')} value={selectedChannel.wc_webhook_token} fieldKey="wh"
                         copiedField={copiedField} onCopy={copyToClipboard} secret />
                     )}
                     <p className="text-[11px] text-muted-foreground">
-                      In WooCommerce → Settings → Advanced → Webhooks (Topic:{' '}
-                      <span className="font-medium">Order updated</span>), paste both. They must match exactly.
+                      <Trans
+                        t={t}
+                        i18nKey="details.webhookHelp"
+                        components={{ b: <span className="font-medium" /> }}
+                      />
                     </p>
                   </div>
 
                   {selectedChannel.delivery_api_key && (
                     <div className="space-y-3">
-                      <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Delivery</p>
-                      <ConfigRow label="Delivery API Key" value={selectedChannel.delivery_api_key} fieldKey="del-key"
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{t('details.delivery')}</p>
+                      <ConfigRow label={t('woo.deliveryApiKey')} value={selectedChannel.delivery_api_key} fieldKey="del-key"
                         copiedField={copiedField} onCopy={copyToClipboard} secret />
                     </div>
                   )}
@@ -929,7 +987,7 @@ export default function SalesChannelsPage() {
           {selectedChannel && (
             <div className="flex shrink-0 flex-wrap gap-3 border-t px-6 py-4">
               <Button onClick={() => { setViewDialog(false); handleEdit(selectedChannel); }} className="flex-1 gap-2">
-                <Pencil className="size-4" /> Edit channel
+                <Pencil className="size-4" /> {t('details.editChannel')}
               </Button>
               {selectedChannel.channel_type === 'WOOCOMMERCE' && (
                 <Button
@@ -939,7 +997,7 @@ export default function SalesChannelsPage() {
                   disabled={regenerateMutation.isPending}
                 >
                   <RefreshCw className={`size-4 ${regenerateMutation.isPending ? 'animate-spin' : ''}`} />
-                  Regenerate secret
+                  {t('details.regenerateSecret')}
                 </Button>
               )}
             </div>
@@ -951,26 +1009,26 @@ export default function SalesChannelsPage() {
       <Dialog open={editDialog} onOpenChange={setEditDialog}>
         <DialogContent className="w-[calc(100%-1.5rem)] sm:max-w-2xl max-h-[90vh] overflow-y-auto overflow-x-hidden">
           <DialogHeader>
-            <DialogTitle>Edit Sales Channel</DialogTitle>
-            <DialogDescription>Update channel information</DialogDescription>
+            <DialogTitle>{t('edit.title')}</DialogTitle>
+            <DialogDescription>{t('edit.description')}</DialogDescription>
           </DialogHeader>
 
           {editForm && (
             <div className="space-y-4">
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="space-y-2 min-w-0">
-                  <Label>Channel Name *</Label>
+                  <Label>{t('form.name')} *</Label>
                   <div className="relative">
                     <Store className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
-                    <Input value={editForm.name} onChange={e => updateEdit('name', e.target.value)} className="pl-10" placeholder="Channel name" />
+                    <Input value={editForm.name} onChange={e => updateEdit('name', e.target.value)} className="pl-10" placeholder={t('form.nameEditPlaceholder')} />
                   </div>
                 </div>
 
                 {brands.length > 0 && (
                   <div className="space-y-2 min-w-0">
-                    <Label>Brand *</Label>
+                    <Label>{t('form.brand')} *</Label>
                     <Select value={editForm.brand} onValueChange={v => updateEdit('brand', v)}>
-                      <SelectTrigger><SelectValue placeholder="Select a brand" /></SelectTrigger>
+                      <SelectTrigger><SelectValue placeholder={t('form.brandPlaceholder')} /></SelectTrigger>
                       <SelectContent>{brands.map(b => <SelectItem key={b.id} value={String(b.id)}>{b.name}</SelectItem>)}</SelectContent>
                     </Select>
                   </div>
@@ -978,12 +1036,12 @@ export default function SalesChannelsPage() {
               </div>
 
               <div className="space-y-2">
-                <Label>Status</Label>
+                <Label>{t('form.status')}</Label>
                 <Select value={editForm.is_active ? 'active' : 'inactive'} onValueChange={v => updateEdit('is_active', v === 'active')}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="active">Active</SelectItem>
-                    <SelectItem value="inactive">Inactive</SelectItem>
+                    <SelectItem value="active">{t('common:states.active')}</SelectItem>
+                    <SelectItem value="inactive">{t('common:states.inactive')}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -1011,9 +1069,9 @@ export default function SalesChannelsPage() {
               <div className="flex flex-col sm:flex-row gap-3 pt-4 border-t">
                 <Button onClick={handleSaveEdit} disabled={updateMutation.isPending} className="flex-1 gap-2">
                   <Pencil className="size-4" />
-                  {updateMutation.isPending ? 'Saving…' : 'Save Changes'}
+                  {updateMutation.isPending ? t('common:states.saving') : t('common:actions.saveChanges')}
                 </Button>
-                <Button variant="outline" onClick={() => setEditDialog(false)} className="flex-1">Cancel</Button>
+                <Button variant="outline" onClick={() => setEditDialog(false)} className="flex-1">{t('common:actions.cancel')}</Button>
               </div>
             </div>
           )}
@@ -1024,25 +1082,25 @@ export default function SalesChannelsPage() {
       <Dialog open={addDialog} onOpenChange={open => { setAddDialog(open); if (!open) setAddForm(EMPTY_FORM); }}>
         <DialogContent className="w-[calc(100%-1.5rem)] sm:max-w-2xl max-h-[90vh] overflow-y-auto overflow-x-hidden">
           <DialogHeader>
-            <DialogTitle>Add New Sales Channel</DialogTitle>
-            <DialogDescription>Create a WooCommerce, POS, or Web channel</DialogDescription>
+            <DialogTitle>{t('add.title')}</DialogTitle>
+            <DialogDescription>{t('add.description')}</DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2 min-w-0">
-                <Label>Channel Name *</Label>
+                <Label>{t('form.name')} *</Label>
                 <div className="relative">
                   <Store className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
-                  <Input value={addForm.name} onChange={e => updateAdd('name', e.target.value)} className="pl-10" placeholder="Enter channel name" />
+                  <Input value={addForm.name} onChange={e => updateAdd('name', e.target.value)} className="pl-10" placeholder={t('form.namePlaceholder')} />
                 </div>
               </div>
 
               {brands.length > 0 && (
                 <div className="space-y-2 min-w-0">
-                  <Label>Brand *</Label>
+                  <Label>{t('form.brand')} *</Label>
                   <Select value={addForm.brand} onValueChange={v => updateAdd('brand', v)}>
-                    <SelectTrigger><SelectValue placeholder="Select a brand" /></SelectTrigger>
+                    <SelectTrigger><SelectValue placeholder={t('form.brandPlaceholder')} /></SelectTrigger>
                     <SelectContent>{brands.map(b => <SelectItem key={b.id} value={String(b.id)}>{b.name}</SelectItem>)}</SelectContent>
                   </Select>
                 </div>
@@ -1050,7 +1108,7 @@ export default function SalesChannelsPage() {
             </div>
 
             <div className="space-y-2">
-              <Label>Channel Type *</Label>
+              <Label>{t('form.type')} *</Label>
               <Select
                 value={addForm.channel_type}
                 onValueChange={v => setAddForm({ ...EMPTY_FORM, name: addForm.name, brand: addForm.brand, channel_type: v as ChannelType })}
@@ -1058,10 +1116,10 @@ export default function SalesChannelsPage() {
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="WOOCOMMERCE">
-                    <div className="flex items-center gap-2"><Globe className="size-4 text-purple-500" />WooCommerce</div>
+                    <div className="flex items-center gap-2"><Globe className="size-4 text-purple-500" />{t('types.WOOCOMMERCE')}</div>
                   </SelectItem>
                   <SelectItem value="POS">
-                    <div className="flex items-center gap-2"><Store className="size-4 text-blue-500" />POS</div>
+                    <div className="flex items-center gap-2"><Store className="size-4 text-blue-500" />{t('types.POS')}</div>
                   </SelectItem>
                 </SelectContent>
               </Select>
@@ -1082,9 +1140,9 @@ export default function SalesChannelsPage() {
             <div className="flex flex-col sm:flex-row gap-3 pt-4 border-t">
               <Button onClick={handleAddChannel} disabled={createMutation.isPending} className="flex-1 gap-2">
                 <Plus className="size-4" />
-                {createMutation.isPending ? 'Creating…' : 'Create Channel'}
+                {createMutation.isPending ? t('form.creating') : t('form.create')}
               </Button>
-              <Button variant="outline" onClick={() => { setAddDialog(false); setAddForm(EMPTY_FORM); }} className="flex-1">Cancel</Button>
+              <Button variant="outline" onClick={() => { setAddDialog(false); setAddForm(EMPTY_FORM); }} className="flex-1">{t('common:actions.cancel')}</Button>
             </div>
           </div>
         </DialogContent>
@@ -1095,22 +1153,23 @@ export default function SalesChannelsPage() {
         <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-green-600">
-              <Key className="size-5" /> Channel Created Successfully
+              <Key className="size-5" /> {t('credentials.title')}
             </DialogTitle>
-            <DialogDescription>Save the webhook token below — it will not be shown again after you close this dialog.</DialogDescription>
+            <DialogDescription>{t('credentials.description')}</DialogDescription>
           </DialogHeader>
 
           {newChannelCredentials?.wc_webhook_token && (
             <div className="space-y-3">
               <div className="rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-800 dark:border-green-800 dark:bg-green-900/20 dark:text-green-200">
-                In WooCommerce → <span className="font-medium">Settings → Advanced → Webhooks</span>, add a webhook
-                (Status <span className="font-medium">Active</span>, Topic <span className="font-medium">Order updated</span>),
-                then paste the <span className="font-medium">Delivery URL</span> and <span className="font-medium">Secret</span> below.
-                They must match <span className="font-medium">exactly</span>.
+                <Trans
+                  t={t}
+                  i18nKey="credentials.help"
+                  components={{ b: <span className="font-medium" /> }}
+                />
               </div>
 
               <div className="space-y-1">
-                <p className="text-xs font-medium text-muted-foreground">Delivery URL</p>
+                <p className="text-xs font-medium text-muted-foreground">{t('woo.deliveryUrl')}</p>
                 <div className="flex items-center gap-2 rounded-lg border bg-muted/40 p-3">
                   <span className="flex-1 break-all font-mono text-sm">{resolveWebhookUrl(newChannelCredentials)}</span>
                   <CopyButton text={resolveWebhookUrl(newChannelCredentials)} field="wh-url-new" />
@@ -1118,7 +1177,7 @@ export default function SalesChannelsPage() {
               </div>
 
               <div className="space-y-1">
-                <p className="text-xs font-medium text-muted-foreground">Secret (webhook token)</p>
+                <p className="text-xs font-medium text-muted-foreground">{t('woo.secretToken')}</p>
                 <div className="flex items-center gap-2 rounded-lg border bg-muted/40 p-3">
                   <span className="flex-1 break-all font-mono text-sm">{newChannelCredentials.wc_webhook_token}</span>
                   <CopyButton text={newChannelCredentials.wc_webhook_token} field="wh-new" />
@@ -1126,13 +1185,13 @@ export default function SalesChannelsPage() {
               </div>
 
               <p className="text-xs text-muted-foreground">
-                Save the secret now — it won&apos;t be shown again after you close this dialog.
+                {t('credentials.saveNow')}
               </p>
             </div>
           )}
 
           <Button onClick={() => { setCredentialsDialog(false); setNewChannelCredentials(null); }} className="w-full mt-2">
-            Done
+            {t('common:actions.done')}
           </Button>
         </DialogContent>
       </Dialog>
@@ -1141,19 +1200,24 @@ export default function SalesChannelsPage() {
       <AlertDialog open={deleteDialog} onOpenChange={setDeleteDialog}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete Sales Channel?</AlertDialogTitle>
+            <AlertDialogTitle>{t('delete.title')}</AlertDialogTitle>
             <AlertDialogDescription>
-              This will permanently delete <strong>{channelToDelete?.name}</strong>. This action cannot be undone.
+              <Trans
+                t={t}
+                i18nKey="delete.message"
+                values={{ name: channelToDelete?.name ?? '' }}
+                components={{ b: <strong /> }}
+              />
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{t('common:actions.cancel')}</AlertDialogCancel>
             <AlertDialogAction
               onClick={confirmDelete}
               className="bg-red-600 hover:bg-red-700"
               disabled={deleteMutation.isPending}
             >
-              {deleteMutation.isPending ? 'Deleting…' : 'Delete'}
+              {deleteMutation.isPending ? t('common:states.deleting') : t('common:actions.delete')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

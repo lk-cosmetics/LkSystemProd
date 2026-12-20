@@ -6,6 +6,7 @@ DRF Serializers for Promotion and PromotionChannelRule.
 from rest_framework import serializers
 from django.db import transaction
 from django.utils import timezone
+from django.utils.translation import gettext as _
 from decimal import Decimal
 
 from .models import Promotion, PromotionChannelRule, DiscountType, PromotionStatus
@@ -67,7 +68,7 @@ class PromotionChannelRuleInputSerializer(serializers.Serializer):
             SalesChannel.ChannelType.POS, SalesChannel.ChannelType.WOOCOMMERCE,
         ):
             raise serializers.ValidationError(
-                'Promotions can only be applied to POS or WooCommerce sales channels.'
+                _('Promotions can only be applied to POS or WooCommerce sales channels.')
             )
         return value
 
@@ -276,21 +277,21 @@ class PromotionCreateSerializer(serializers.ModelSerializer):
         if attrs.get('start_date') and attrs.get('end_date'):
             if attrs['start_date'] >= attrs['end_date']:
                 raise serializers.ValidationError({
-                    'end_date': 'End date must be after start date.'
+                    'end_date': _('End date must be after start date.')
                 })
         
         # Validate channel_rules
         channel_rules = attrs.get('channel_rules', [])
         if not channel_rules:
             raise serializers.ValidationError({
-                'channel_rules': 'At least one sales channel rule is required.'
+                'channel_rules': _('At least one sales channel rule is required.')
             })
         
         # Check for duplicate channels
         channel_ids = [rule['sales_channel'].id for rule in channel_rules]
         if len(channel_ids) != len(set(channel_ids)):
             raise serializers.ValidationError({
-                'channel_rules': 'Duplicate sales channels are not allowed.'
+                'channel_rules': _('Duplicate sales channels are not allowed.')
             })
         
         return attrs
@@ -355,7 +356,7 @@ class PromotionUpdateSerializer(serializers.ModelSerializer):
         if attrs.get('start_date') and attrs.get('end_date'):
             if attrs['start_date'] >= attrs['end_date']:
                 raise serializers.ValidationError({
-                    'end_date': 'End date must be after start date.'
+                    'end_date': _('End date must be after start date.')
                 })
         return attrs
     
@@ -448,14 +449,14 @@ class BulkCreatePromotionsSerializer(serializers.Serializer):
         end = attrs.get('end_date')
         if start and end and start >= end:
             raise serializers.ValidationError({
-                'end_date': 'End date must be after start date.',
+                'end_date': _('End date must be after start date.'),
             })
 
         # No duplicate products
         product_ids = [item['product'].id for item in attrs['items']]
         if len(product_ids) != len(set(product_ids)):
             raise serializers.ValidationError({
-                'items': 'Duplicate products are not allowed.',
+                'items': _('Duplicate products are not allowed.'),
             })
 
         # All channels must exist and be a promotable type (POS or WooCommerce).
@@ -463,14 +464,15 @@ class BulkCreatePromotionsSerializer(serializers.Serializer):
         channels = list(SalesChannel.objects.filter(pk__in=channel_ids))
         if len(channels) != len(channel_ids):
             raise serializers.ValidationError({
-                'sales_channels': 'One or more sales channels do not exist.',
+                'sales_channels': _('One or more sales channels do not exist.'),
             })
         allowed = (SalesChannel.ChannelType.POS, SalesChannel.ChannelType.WOOCOMMERCE)
         invalid = [c.name for c in channels if c.channel_type not in allowed]
         if invalid:
             raise serializers.ValidationError({
-                'sales_channels':
-                    f'Promotions only apply to POS or WooCommerce channels. Invalid: {", ".join(invalid)}',
+                'sales_channels': _(
+                    'Promotions only apply to POS or WooCommerce channels. Invalid: %(channels)s'
+                ) % {'channels': ', '.join(invalid)},
             })
 
         attrs['_channels'] = channels
@@ -688,27 +690,28 @@ class UpdatePromotionGroupSerializer(serializers.Serializer):
         end = attrs.get('end_date')
         if start and end and start >= end:
             raise serializers.ValidationError({
-                'end_date': 'End date must be after start date.',
+                'end_date': _('End date must be after start date.'),
             })
 
         product_ids = [item['product'].id for item in attrs['items']]
         if len(product_ids) != len(set(product_ids)):
             raise serializers.ValidationError({
-                'items': 'Duplicate products are not allowed in the same group.',
+                'items': _('Duplicate products are not allowed in the same group.'),
             })
 
         channel_ids = list(dict.fromkeys(attrs['sales_channels']))
         channels = list(SalesChannel.objects.filter(pk__in=channel_ids))
         if len(channels) != len(channel_ids):
             raise serializers.ValidationError({
-                'sales_channels': 'One or more sales channels do not exist.',
+                'sales_channels': _('One or more sales channels do not exist.'),
             })
         allowed = (SalesChannel.ChannelType.POS, SalesChannel.ChannelType.WOOCOMMERCE)
         invalid = [c.name for c in channels if c.channel_type not in allowed]
         if invalid:
             raise serializers.ValidationError({
-                'sales_channels':
-                    f'Promotions only apply to POS or WooCommerce channels. Invalid: {", ".join(invalid)}',
+                'sales_channels': _(
+                    'Promotions only apply to POS or WooCommerce channels. Invalid: %(channels)s'
+                ) % {'channels': ', '.join(invalid)},
             })
         attrs['_channels'] = channels
         return attrs

@@ -23,6 +23,8 @@ import {
   forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState,
 } from 'react';
 import { AlertTriangle } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { Trans } from '@/i18n/Trans';
 import { toast } from 'sonner';
 
 import { orderService } from '@/services/order.service';
@@ -101,6 +103,7 @@ function OrderDetailControllerInner(
   { channels, onChanged, onClose, onCustomerIdentityChanged, onBusyChange }: OrderDetailControllerProps,
   ref: React.Ref<OrderDetailControllerHandle>,
 ) {
+  const { t } = useTranslation(['orders', 'common']);
   const user = useAuthStore(s => s.user);
 
   /* ── detail / edit state ─── */
@@ -253,15 +256,15 @@ function OrderDetailControllerInner(
         setLockedByOther(null);
       } else {
         setEditLockToken('');
-        setLockedByOther({ user_name: heldBy?.user_name || 'another user', user_id: heldBy?.user_id ?? null });
+        setLockedByOther({ user_name: heldBy?.user_name || '', user_id: heldBy?.user_id ?? null });
       }
     } catch (err) {
       console.error('Failed to load order detail', err);
-      fail(err, 'Failed to load order detail.');
+      fail(err, t('detail.loadFailed'));
     } finally {
       setDetailLoading(false);
     }
-  }, [fail, canUpdateConfirmedOrders, canUpdateUnconfirmedOrders]);
+  }, [fail, t, canUpdateConfirmedOrders, canUpdateUnconfirmedOrders]);
 
   const closeDetail = useCallback(() => {
     if (viewOrder && editLockToken) {
@@ -286,12 +289,12 @@ function OrderDetailControllerInner(
       if (requestId === logsRequestRef.current) setOrderLogs(logs);
     } catch (err) {
       if (requestId !== logsRequestRef.current) return;
-      fail(err, 'Failed to load logs.');
+      fail(err, t('detail.logsFailed'));
       setLogsDialog(false);
     } finally {
       if (requestId === logsRequestRef.current) setLoadingLogs(false);
     }
-  }, [fail]);
+  }, [fail, t]);
 
   // Latest row-shortcut implementations (declared further down) for the handle.
   const shortcutsRef = useRef<Omit<OrderDetailControllerHandle, 'open' | 'openLogs'> | null>(null);
@@ -316,7 +319,7 @@ function OrderDetailControllerInner(
       setEditLockToken(lockResult.lock.token);
       setLockedByOther(null);
     } catch (err) {
-      fail(err, 'Failed to take over this order.');
+      fail(err, t('detail.takeOverFailed'));
     }
   };
 
@@ -342,12 +345,12 @@ function OrderDetailControllerInner(
         if (!takenOverByOther) return;
         setEditLockToken('');
         setEditMode(false);
-        setLockedByOther({ user_name: lock?.user_name || 'another user', user_id: lock?.user_id ?? null });
-        toast.warning(`This order was taken over by ${lock?.user_name || 'another user'}. You're now in read-only mode.`, { duration: 8000 });
+        setLockedByOther({ user_name: lock?.user_name || '', user_id: lock?.user_id ?? null });
+        toast.warning(t('detail.takenOver', { name: lock?.user_name || t('lock.anotherUser') }), { duration: 8000 });
       }
     }, 20_000);
     return () => window.clearInterval(timer);
-  }, [editLockToken, viewOrder?.id, user?.id]);
+  }, [editLockToken, viewOrder?.id, user?.id, t]);
 
   useEffect(() => {
     lockRef.current = viewOrder && editLockToken ? { orderId: viewOrder.id, token: editLockToken } : null;
@@ -431,7 +434,7 @@ function OrderDetailControllerInner(
   const handleSaveEdit = async () => {
     if (!viewOrder || !editForm || savingEdit) return;
     if (editForm.lines.some(l => !l.product && !(l.product_name ?? '').trim())) {
-      fail(null, 'Each line must have either a product or a name.');
+      fail(null, t('detail.lineNeedsProduct'));
       return;
     }
     setSavingEdit(true);
@@ -460,9 +463,9 @@ function OrderDetailControllerInner(
         onCustomerIdentityChanged?.();
       }
       refreshHost();
-      notify('Order updated.');
+      notify(t('detail.updated'));
     } catch (err) {
-      fail(err, 'Failed to update order.');
+      fail(err, t('detail.updateFailed'));
     } finally {
       setSavingEdit(false);
     }
@@ -472,12 +475,12 @@ function OrderDetailControllerInner(
     if (!viewOrder) return false;
     try {
       await orderService.softDelete(viewOrder.id, reason || 'Deleted from order detail');
-      notify(`Order ${viewOrder.order_number} deleted.`);
+      notify(t('detail.deleted', { number: viewOrder.order_number }));
       closeDetail(); // releases our lock
       refreshHost();
       return true;
     } catch (err) {
-      fail(err, 'Failed to delete.');
+      fail(err, t('detail.deleteFailed'));
       return false;
     }
   });
@@ -488,10 +491,10 @@ function OrderDetailControllerInner(
       const restored = await orderService.restore(viewOrder.id);
       setViewOrder(restored);
       refreshHost();
-      notify('Order restored.');
+      notify(t('detail.restored'));
       return true;
     } catch (err) {
-      fail(err, 'Failed to restore.');
+      fail(err, t('detail.restoreFailed'));
       return false;
     }
   });
@@ -504,7 +507,7 @@ function OrderDetailControllerInner(
       setViewOrder(updated);
       refreshHost();
     } catch (err) {
-      fail(err, 'Failed to create invoice.');
+      fail(err, t('detail.invoiceFailed'));
       throw err; // keeps the invoice preview closed; the dialog swallows it
     } finally {
       setMutatingOrder(false);
@@ -530,11 +533,11 @@ function OrderDetailControllerInner(
       setViewOrder(updated);
       resetActionFailure(id);
       refreshHost();
-      notify('Order confirmed.');
+      notify(t('detail.confirmed'));
       return true;
     } catch (err) {
       bumpActionFailure(id);
-      fail(err, 'Failed to confirm order.');
+      fail(err, t('detail.confirmFailed'));
       return false;
     }
   });
@@ -546,11 +549,11 @@ function OrderDetailControllerInner(
       refreshHost();
       const attempts = updated.not_answered_attempts ?? 0;
       notify(attempts >= 3
-        ? `No answer recorded (${attempts} attempts). Delay the order for a later call, or cancel it.`
-        : `No answer recorded (${attempts} attempt${attempts === 1 ? '' : 's'}).`);
+        ? t('detail.noAnswerLimit', { count: attempts })
+        : t('detail.noAnswerRecorded', { count: attempts }));
       return true;
     } catch (err) {
-      fail(err, 'Failed to record no-answer attempt.');
+      fail(err, t('detail.noAnswerFailed'));
       return false;
     }
   });
@@ -562,11 +565,11 @@ function OrderDetailControllerInner(
         setViewOrder(updated);
         resetActionFailure(id);
         refreshHost();
-        notify('Order delayed.');
+        notify(t('detail.delayed'));
         return true;
       } catch (err) {
         bumpActionFailure(id);
-        fail(err, 'Failed to delay order.');
+        fail(err, t('detail.delayFailed'));
         return false;
       }
     });
@@ -576,10 +579,10 @@ function OrderDetailControllerInner(
       const updated = await orderService.restoreDelayed(id);
       setViewOrder(updated);
       refreshHost();
-      notify('Order moved back to "To confirm".');
+      notify(t('detail.restoredDelayed'));
       return true;
     } catch (err) {
-      fail(err, 'Failed to restore delayed order.');
+      fail(err, t('detail.restoreDelayedFailed'));
       return false;
     }
   });
@@ -590,10 +593,10 @@ function OrderDetailControllerInner(
         const updated = await orderService.cancelOrder(id, data);
         setViewOrder(updated);
         refreshHost();
-        notify('Order cancelled.');
+        notify(t('detail.cancelled'));
         return true;
       } catch (err) {
-        fail(err, 'Failed to cancel order.');
+        fail(err, t('detail.cancelFailed'));
         return false;
       }
     });
@@ -601,7 +604,7 @@ function OrderDetailControllerInner(
   const runLifecycleAction = (
     action: () => Promise<unknown>,
     success: string,
-    fallbackError = 'Order action failed.',
+    fallbackError?: string,
   ) => withBusy(async () => {
     try {
       const result = await action();
@@ -613,7 +616,7 @@ function OrderDetailControllerInner(
       notify(success);
       return true;
     } catch (err) {
-      fail(err, fallbackError);
+      fail(err, fallbackError ?? t('detail.actionFailed'));
       return false;
     }
   });
@@ -621,8 +624,8 @@ function OrderDetailControllerInner(
   const handleValidatePos = (id: number) =>
     runLifecycleAction(
       () => orderService.validatePOS(id),
-      'POS checkout validated: the order is done.',
-      'Failed to validate the POS checkout.',
+      t('detail.posValidated'),
+      t('detail.posValidateFailed'),
     );
 
   /* ── manager override: move back / reopen ─── */
@@ -632,10 +635,10 @@ function OrderDetailControllerInner(
         const updated = await orderService.manualTransition(order.id, target, reason);
         setViewOrder(current => (current && current.id === updated.id ? updated : current));
         refreshHost();
-        notify(`Order ${order.order_number} moved to ${orderStatusLabel(updated.status)}.`);
+        notify(t('detail.movedTo', { number: order.order_number, status: orderStatusLabel(updated.status) }));
         return true;
       } catch (err) {
-        fail(err, 'Failed to move the order back.');
+        fail(err, t('detail.moveBackFailed'));
         return false;
       }
     });
@@ -653,7 +656,7 @@ function OrderDetailControllerInner(
       setPosDestinations(dests);
     } catch (err) {
       setSendPOSDialog(false);
-      fail(err, 'Failed to load the POS locations.');
+      fail(err, t('detail.posLocationsFailed'));
     }
   };
 
@@ -668,9 +671,11 @@ function OrderDetailControllerInner(
       setSelectedPOSChannel('');
       if (viewOrder?.id === updated.id) setViewOrder(updated);
       refreshHost();
-      notify(`Order sent to ${destination ?? 'the POS'}. It is now in Packaging, waiting for the POS checkout.`);
+      notify(destination
+        ? t('detail.sentToPos', { destination })
+        : t('detail.sentToPosDefault'));
     } catch (err) {
-      fail(err, 'Failed to send order to POS.');
+      fail(err, t('detail.sendToPosFailed'));
     } finally {
       setSendingPOS(false);
     }
@@ -694,13 +699,13 @@ function OrderDetailControllerInner(
         setPackagingDialogWarnings([]);
         setPackagingDialogOrder(detail);
         setPackagingDialogOpen(true);
-        notify('Order sent to delivery. Pack it now.');
+        notify(t('detail.sentToDeliveryPackNow'));
       } else {
-        notify('Order sent to delivery.');
+        notify(t('detail.sentToDelivery'));
       }
       return true;
     } catch (err) {
-      fail(err, 'Failed to send the order to delivery.');
+      fail(err, t('detail.sendToDeliveryFailed'));
       return false;
     }
   });
@@ -716,7 +721,7 @@ function OrderDetailControllerInner(
   const submitDeliveryWithStockGuard = (id: number) =>
     guardStock(
       viewOrder?.id === id ? viewOrder : null,
-      'Send to delivery with missing products?',
+      t('detail.stockWarn.title'),
       forced => { void handleSubmitDelivery(id, forced); },
     );
 
@@ -734,17 +739,17 @@ function OrderDetailControllerInner(
       setPackagingDialogOpen(false);
       setPackagingDialogOrder(null);
       setPackagingDialogWarnings([]);
-      notify('Packaging saved and order marked done.');
+      notify(t('detail.packagingSaved'));
       return true;
     } catch (err) {
-      fail(err, 'Could not save packaging.');
+      fail(err, t('detail.packagingFailed'));
       return false;
     }
   });
 
   const handleUnpackageFromDialog = () => {
     if (!packagingDialogOrder) return;
-    if (!window.confirm('Reverse packaging stock movements for this order?')) return;
+    if (!window.confirm(t('detail.confirmUnpackage'))) return;
     const targetId = packagingDialogOrder.id;
     void withBusy(async () => {
       try {
@@ -752,10 +757,10 @@ function OrderDetailControllerInner(
         if (viewOrder?.id === targetId) setViewOrder(updated);
         setPackagingDialogOrder(updated);
         refreshHost();
-        notify('Packaging reversed and packaging stock restored.');
+        notify(t('detail.packagingReversed'));
         return true;
       } catch (err) {
-        fail(err, 'Could not reverse packaging.');
+        fail(err, t('detail.unpackageFailed'));
         return false;
       }
     });
@@ -771,7 +776,7 @@ function OrderDetailControllerInner(
       try {
         detail = await orderService.getById(id);
       } catch (err) {
-        fail(err, 'Could not load the order to process its return.');
+        fail(err, t('detail.returnLoadFailed'));
         return;
       }
     }
@@ -796,10 +801,10 @@ function OrderDetailControllerInner(
         setReturnDialogOpen(false);
         setReturnOrder(null);
         setReturnError(null);
-        notify('Return saved: good items restocked, damaged items written off.');
+        notify(t('detail.returnSaved'));
         return true;
       } catch (err) {
-        setReturnError(extractErrorMessage(err, 'The return could not be saved.'));
+        setReturnError(extractErrorMessage(err, t('detail.returnFailed')));
         return false;
       }
     });
@@ -811,14 +816,14 @@ function OrderDetailControllerInner(
     allowUpdate: boolean,
   ) => runLifecycleAction(
     () => orderService.packageOrder(id, { packaging_items: items, allow_update: allowUpdate }),
-    'Packaging saved and order marked done.',
+    t('detail.packagingSaved'),
   );
 
   const handleUnpackageOrder = (id: number) => {
-    if (!window.confirm('Reverse packaging stock movements for this order?')) return;
+    if (!window.confirm(t('detail.confirmUnpackage'))) return;
     void runLifecycleAction(
       () => orderService.unpackageOrder(id),
-      'Packaging reversed and packaging stock restored.',
+      t('detail.packagingReversed'),
     );
   };
 
@@ -835,17 +840,17 @@ function OrderDetailControllerInner(
   };
   shortcutsRef.current = {
     openSendPOS: (id) => {
-      void loadForShortcut(id, 'Could not load the order to send it to a POS.')
+      void loadForShortcut(id, t('detail.posShortcutLoadFailed'))
         .then(detail => { if (detail) void openSendPOSDialog(detail); });
     },
     sendToDelivery: (id) => {
       if (busyRef.current) return;
-      void loadForShortcut(id, 'Could not load the order to send it to delivery.').then(detail => {
+      void loadForShortcut(id, t('detail.deliveryShortcutLoadFailed')).then(detail => {
         if (!detail) return;
         const missing = getMissingStock(detail);
         const run = (forced: boolean) => { void handleSubmitDelivery(id, forced); };
         if (missing.length > 0) {
-          setStockWarn({ title: 'Send to delivery with missing products?', items: missing, onProceed: () => run(true) });
+          setStockWarn({ title: t('detail.stockWarn.title'), items: missing, onProceed: () => run(true) });
         } else {
           run(false);
         }
@@ -883,8 +888,8 @@ function OrderDetailControllerInner(
         mutatingOrder={mutatingOrder}
         failedActionAttempts={viewOrder ? (actionFailures[viewOrder.id] ?? 0) : 0}
         isLockOwner={!!editLockToken}
-        lockedByName={lockedByOther?.user_name ?? null}
-        onTakeOver={() => { if (viewOrder) setTakeoverInfo({ orderId: viewOrder.id, userName: lockedByOther?.user_name || 'another user' }); }}
+        lockedByName={lockedByOther ? (lockedByOther.user_name || t('lock.anotherUser')) : null}
+        onTakeOver={() => { if (viewOrder) setTakeoverInfo({ orderId: viewOrder.id, userName: lockedByOther?.user_name || '' }); }}
         onConfirmOrder={handleConfirmOrder}
         onNotAnswered={handleNotAnswered}
         onDelayOrder={handleDelayOrder}
@@ -995,15 +1000,18 @@ function OrderDetailControllerInner(
       <Dialog open={!!takeoverInfo} onOpenChange={(open) => { if (!open) setTakeoverInfo(null); }}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Take over this order?</DialogTitle>
+            <DialogTitle>{t('detail.takeover.title')}</DialogTitle>
             <DialogDescription>
-              This order is currently being handled by{' '}
-              <span className="font-semibold text-foreground">{takeoverInfo?.userName}</span>.
-              {' '}Taking over ends their session and makes you the sole handler. This is logged.
+              <Trans
+                t={t}
+                i18nKey="orders:detail.takeover.description"
+                values={{ name: takeoverInfo?.userName || t('lock.anotherUser') }}
+                components={{ b: <span className="font-semibold text-foreground" /> }}
+              />
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="gap-2 sm:gap-2">
-            <Button variant="outline" onClick={() => setTakeoverInfo(null)}>Cancel</Button>
+            <Button variant="outline" onClick={() => setTakeoverInfo(null)}>{t('common:actions.cancel')}</Button>
             <Button
               onClick={() => {
                 const id = takeoverInfo?.orderId;
@@ -1011,7 +1019,7 @@ function OrderDetailControllerInner(
                 if (id != null) void takeOverLock(id);
               }}
             >
-              Yes, take over
+              {t('detail.takeover.confirm')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1025,7 +1033,7 @@ function OrderDetailControllerInner(
               <AlertTriangle className="size-5" /> {stockWarn?.title}
             </DialogTitle>
             <DialogDescription>
-              This order has products that aren&apos;t fully in stock on its fulfilment channel:
+              {t('detail.stockWarn.description')}
             </DialogDescription>
           </DialogHeader>
           <ul className="max-h-60 space-y-1.5 overflow-y-auto rounded-lg border bg-muted/30 p-3 text-sm">
@@ -1033,20 +1041,27 @@ function OrderDetailControllerInner(
               <li key={it.name} className="flex items-center justify-between gap-3">
                 <span className="min-w-0 truncate font-medium">{it.name}</span>
                 <span className="shrink-0 tabular-nums text-muted-foreground">
-                  required <span className="font-semibold text-foreground">{it.required}</span>,
-                  available <span className={`font-semibold ${it.available <= 0 ? 'text-rose-600' : 'text-amber-600'}`}>{it.available}</span>
+                  <Trans
+                    t={t}
+                    i18nKey="orders:detail.stockWarn.line"
+                    values={{ required: it.required, available: it.available }}
+                    components={{
+                      req: <span className="font-semibold text-foreground" />,
+                      avail: <span className={`font-semibold ${it.available <= 0 ? 'text-rose-600' : 'text-amber-600'}`} />,
+                    }}
+                  />
                 </span>
               </li>
             ))}
           </ul>
-          <p className="text-xs text-muted-foreground">Are you sure you want to continue anyway?</p>
+          <p className="text-xs text-muted-foreground">{t('detail.stockWarn.question')}</p>
           <DialogFooter className="gap-2 sm:gap-2">
-            <Button variant="outline" onClick={() => setStockWarn(null)}>Cancel</Button>
+            <Button variant="outline" onClick={() => setStockWarn(null)}>{t('common:actions.cancel')}</Button>
             <Button
               className="bg-amber-600 hover:bg-amber-700"
               onClick={() => { const proceed = stockWarn?.onProceed; setStockWarn(null); proceed?.(); }}
             >
-              Continue anyway
+              {t('detail.stockWarn.proceed')}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -14,6 +14,7 @@
  * sends its id + a billing block to the order endpoint.
  */
 import { useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { isAxiosError } from 'axios';
 import {
   AlertTriangle,
@@ -43,6 +44,7 @@ import { SearchSelect } from '@/components/ui/search-select';
 import { useClients, useCreateClient } from '@/hooks/queries/useClients';
 import { useDebounce } from '@/hooks/useDebounce';
 import { TUNISIA_GOVERNORATE_OPTIONS } from '@/constants/tunisia';
+import i18n from '@/i18n';
 import type { Client, CreateClientRequest, PaginatedResponse } from '@/types';
 
 interface OrderClientSelectorProps {
@@ -61,7 +63,7 @@ interface OrderClientSelectorProps {
 /** Pull a human-readable message out of an unknown (often Axios) error. */
 function readApiError(err: unknown, fallback: string): string {
   if (isAxiosError(err)) {
-    const data = err.response?.data;
+    const data: unknown = err.response?.data;
     if (typeof data === 'string') return data;
     if (data && typeof data === 'object') {
       const record = data as Record<string, unknown>;
@@ -72,10 +74,10 @@ function readApiError(err: unknown, fallback: string): string {
         const msg = Array.isArray(val) ? String(val[0]) : String(val);
         // Friendly rewrite of the most common uniqueness clashes.
         if (/phone/i.test(firstKey) || /phone/i.test(msg)) {
-          return 'This phone number is already registered.';
+          return i18n.t('orderDialogs:clientSelector.phoneTaken');
         }
         if (/email/i.test(firstKey) && /exist|registered|unique/i.test(msg)) {
-          return 'This email is already registered.';
+          return i18n.t('orderDialogs:clientSelector.emailTaken');
         }
         return firstKey === 'detail' ? msg : `${firstKey}: ${msg}`;
       }
@@ -94,7 +96,7 @@ function normalizeClients(
 
 function clientLabel(client: Client): string {
   const name = client.full_name?.trim() || `${client.first_name} ${client.last_name}`.trim();
-  return name || client.email || client.phone || `Client #${client.id}`;
+  return name || client.email || client.phone || i18n.t('orderDialogs:clientSelector.clientNumber', { id: client.id });
 }
 
 const EMPTY_CREATE_FORM = {
@@ -118,6 +120,7 @@ export function OrderClientSelector({
   brandId,
   disabled = false,
 }: OrderClientSelectorProps) {
+  const { t } = useTranslation('orderDialogs');
   const [mode, setMode] = useState<'search' | 'create'>('search');
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebounce(search.trim(), 300);
@@ -160,15 +163,15 @@ export function OrderClientSelector({
     const phone = createForm.phone.trim();
     // Both phone and email are mandatory when creating a client from an order.
     if (!email) {
-      setCreateError('Email is required.');
+      setCreateError(t('clientSelector.emailRequired'));
       return;
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      setCreateError('Please enter a valid email address.');
+      setCreateError(t('clientSelector.emailInvalid'));
       return;
     }
     if (!phone) {
-      setCreateError('Phone number is required.');
+      setCreateError(t('clientSelector.phoneRequired'));
       return;
     }
     setCreateError('');
@@ -196,7 +199,7 @@ export function OrderClientSelector({
       setMode('search');
       setSearch('');
     } catch (err) {
-      setCreateError(readApiError(err, 'Failed to create client.'));
+      setCreateError(readApiError(err, t('clientSelector.createFailed')));
     }
   };
 
@@ -222,7 +225,7 @@ export function OrderClientSelector({
                 <span className="truncate text-sm font-medium">{clientLabel(value)}</span>
                 {value.is_blocked && (
                   <span className="rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-semibold text-red-700">
-                    Blocked
+                    {t('customer.blocked')}
                   </span>
                 )}
               </div>
@@ -257,15 +260,14 @@ export function OrderClientSelector({
             disabled={disabled}
           >
             <X className="size-3.5" />
-            Change
+            {t('clientSelector.change')}
           </Button>
         </div>
         {!addressLine && (
           <div className="mt-2 flex gap-1.5 text-xs text-amber-700">
             <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
             <span>
-              No delivery address on this client — the delivery label will need one.
-              You can add it from the Clients page.
+              {t('clientSelector.noAddress')}
             </span>
           </div>
         )}
@@ -273,9 +275,9 @@ export function OrderClientSelector({
           <div className="mt-2 flex items-start gap-2 rounded-md border border-red-300 bg-red-50 px-2.5 py-2 text-xs dark:border-red-500/40 dark:bg-red-500/10">
             <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-red-600 dark:text-red-400" />
             <div className="min-w-0">
-              <p className="font-semibold text-red-800 dark:text-red-300">This client is blocked</p>
+              <p className="font-semibold text-red-800 dark:text-red-300">{t('customer.blockedTitle')}</p>
               <p className="mt-0.5 break-words text-red-700/90 dark:text-red-300/80">
-                {value.blocked_reason || 'No reason provided.'} Review before completing the order.
+                {value.blocked_reason || t('customer.noReason')} {t('clientSelector.reviewBeforeCompleting')}
               </p>
             </div>
           </div>
@@ -291,7 +293,7 @@ export function OrderClientSelector({
         <div className="flex items-center justify-between">
           <span className="flex items-center gap-1.5 text-sm font-medium">
             <UserPlus className="size-4" />
-            New client
+            {t('clientSelector.newClient')}
           </span>
           <Button
             type="button"
@@ -301,13 +303,13 @@ export function OrderClientSelector({
             onClick={cancelCreate}
             disabled={createMutation.isPending}
           >
-            Back to search
+            {t('clientSelector.backToSearch')}
           </Button>
         </div>
 
         <div className="grid grid-cols-2 gap-3">
           <div className="col-span-2">
-            <Label className="text-xs">Client Type</Label>
+            <Label className="text-xs">{t('clientSelector.clientType')}</Label>
             <Select
               value={createForm.client_type}
               onValueChange={val => setField('client_type', val as 'PERSON' | 'COMPANY')}
@@ -316,13 +318,13 @@ export function OrderClientSelector({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="PERSON">Normal (Person)</SelectItem>
-                <SelectItem value="COMPANY">Company</SelectItem>
+                <SelectItem value="PERSON">{t('clientSelector.typePerson')}</SelectItem>
+                <SelectItem value="COMPANY">{t('clientSelector.typeCompany')}</SelectItem>
               </SelectContent>
             </Select>
           </div>
           <div className="col-span-2">
-            <Label className="text-xs">Email *</Label>
+            <Label className="text-xs">{t('clientSelector.emailLabel')}</Label>
             <Input
               type="email"
               inputMode="email"
@@ -335,39 +337,39 @@ export function OrderClientSelector({
           </div>
           <div>
             <Label className="text-xs">
-              {createForm.client_type === 'COMPANY' ? 'Contact First Name' : 'First Name'}
+              {createForm.client_type === 'COMPANY' ? t('clientSelector.contactFirstName') : t('fields.firstName')}
             </Label>
             <Input
               value={createForm.first_name}
               onChange={e => setField('first_name', e.target.value)}
-              placeholder="First name"
+              placeholder={t('fields.firstName')}
               className="mt-1 h-10"
             />
           </div>
           <div>
             <Label className="text-xs">
-              {createForm.client_type === 'COMPANY' ? 'Company Name' : 'Last Name'}
+              {createForm.client_type === 'COMPANY' ? t('clientSelector.companyName') : t('fields.lastName')}
             </Label>
             <Input
               value={createForm.last_name}
               onChange={e => setField('last_name', e.target.value)}
-              placeholder={createForm.client_type === 'COMPANY' ? 'Company' : 'Last name'}
+              placeholder={createForm.client_type === 'COMPANY' ? t('clientSelector.typeCompany') : t('fields.lastName')}
               className="mt-1 h-10"
             />
           </div>
           {createForm.client_type === 'COMPANY' && (
             <div className="col-span-2">
-              <Label className="text-xs">Matricule Fiscale</Label>
+              <Label className="text-xs">{t('clientSelector.matricule')}</Label>
               <Input
                 value={createForm.matricule_fiscale}
                 onChange={e => setField('matricule_fiscale', e.target.value)}
-                placeholder="Tax ID — appears on the client's invoices"
+                placeholder={t('clientSelector.matriculePlaceholder')}
                 className="mt-1 h-10"
               />
             </div>
           )}
           <div className="col-span-2">
-            <Label className="text-xs">Phone *</Label>
+            <Label className="text-xs">{t('clientSelector.phoneLabel')}</Label>
             <Input
               type="tel"
               inputMode="tel"
@@ -381,45 +383,45 @@ export function OrderClientSelector({
 
           <div className="col-span-2 mt-1 flex items-center gap-1.5 border-t pt-3 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
             <Truck className="size-3.5" />
-            Delivery details
+            {t('clientSelector.deliveryDetails')}
           </div>
           <div>
-            <Label className="text-xs">Gouvernorat</Label>
+            <Label className="text-xs">{t('fields.governorate')}</Label>
             <div className="mt-1">
               <SearchSelect
                 value={createForm.state}
                 onChange={val => setField('state', val)}
                 options={TUNISIA_GOVERNORATE_OPTIONS}
-                placeholder="Search governorate…"
+                placeholder={t('fields.searchGovernorate')}
                 className="h-10"
               />
             </div>
           </div>
           <div>
-            <Label className="text-xs">Délégation / City</Label>
+            <Label className="text-xs">{t('clientSelector.delegationCity')}</Label>
             <Input
               value={createForm.city}
               onChange={e => setField('city', e.target.value)}
-              placeholder="e.g. La Marsa"
+              placeholder={t('clientSelector.cityPlaceholder')}
               className="mt-1 h-10"
             />
           </div>
           <div className="col-span-2">
-            <Label className="text-xs">Adresse de livraison</Label>
+            <Label className="text-xs">{t('fields.deliveryAddress')}</Label>
             <Input
               value={createForm.address}
               onChange={e => setField('address', e.target.value)}
-              placeholder="Street, building, apartment…"
+              placeholder={t('clientSelector.addressPlaceholder')}
               className="mt-1 h-10"
             />
           </div>
           <p className="col-span-2 -mt-1 text-[11px] text-muted-foreground">
-            Governorate and address are used to generate the delivery label — fill them in for orders that ship.
+            {t('clientSelector.labelHint')}
           </p>
         </div>
 
         <p className="text-[11px] text-muted-foreground">
-          Phones are matched safely — +21624512995 and 24512995 point to the same client.
+          {t('clientSelector.phoneMatchHint')}
         </p>
 
         {createError && (
@@ -438,12 +440,12 @@ export function OrderClientSelector({
           {createMutation.isPending ? (
             <>
               <Loader2 className="size-4 animate-spin" />
-              Creating…
+              {t('clientSelector.creating')}
             </>
           ) : (
             <>
               <UserPlus className="size-4" />
-              Create client
+              {t('clientSelector.create')}
             </>
           )}
         </Button>
@@ -459,7 +461,7 @@ export function OrderClientSelector({
         <Input
           value={search}
           onChange={e => setSearch(e.target.value)}
-          placeholder="Search by phone or name…"
+          placeholder={t('clientSelector.searchPlaceholder')}
           className="h-9 pl-8"
           disabled={disabled}
         />
@@ -472,7 +474,7 @@ export function OrderClientSelector({
         <div className="max-h-52 overflow-y-auto rounded-md border">
           {results.length === 0 && !isFetching ? (
             <div className="p-3 text-center text-xs text-muted-foreground">
-              No clients match “{debouncedSearch}”.
+              {t('clientSelector.noMatch', { term: debouncedSearch })}
             </div>
           ) : (
             results.map(client => (
@@ -497,7 +499,7 @@ export function OrderClientSelector({
                     <span className="truncate text-sm font-medium">{clientLabel(client)}</span>
                     {client.is_blocked && (
                       <span className="rounded bg-red-100 px-1 text-[10px] font-semibold text-red-700">
-                        Blocked
+                        {t('customer.blocked')}
                       </span>
                     )}
                   </span>
@@ -513,7 +515,7 @@ export function OrderClientSelector({
       )}
 
       {!searchEnabled && search.trim().length > 0 && search.trim().length < 2 && (
-        <p className="text-xs text-muted-foreground">Type at least 2 characters to search.</p>
+        <p className="text-xs text-muted-foreground">{t('clientSelector.minChars')}</p>
       )}
 
       <Button
@@ -524,7 +526,7 @@ export function OrderClientSelector({
         disabled={disabled}
       >
         <UserPlus className="mr-2 size-4" />
-        Create new client
+        {t('clientSelector.createNew')}
       </Button>
     </div>
   );

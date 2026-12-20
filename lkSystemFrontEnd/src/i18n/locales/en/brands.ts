@@ -1,3 +1,81 @@
-const brands = {};
+const brands = {
+  page: {
+    title: 'Brands Management',
+    subtitle: 'Manage brands and their sales channels',
+    add: 'Add New Brand',
+    loading: 'Loading brands...',
+    loadFailed: 'Failed to load brands',
+    searchPlaceholder: 'Search by brand name or company...',
+    filterByCompany: 'Filter by company',
+    allCompanies: 'All Companies',
+    showing_one: 'Showing {{shown}} of {{count}} brand',
+    showing_other: 'Showing {{shown}} of {{count}} brands',
+  },
+  table: {
+    brand: 'Brand',
+    salesChannels: 'Sales Channels',
+    created: 'Created',
+    empty: 'No brands found',
+  },
+  menu: {
+    viewDetails: 'View Details',
+    edit: 'Edit Brand',
+    delete: 'Delete Brand',
+  },
+  details: {
+    title: 'Brand Details',
+    description: 'Complete information about the brand',
+    info: 'Brand Information',
+    id: 'Brand ID',
+    channelsCount: 'Channels Count',
+    channels_one: '{{count}} channel',
+    channels_other: '{{count}} channels',
+    created: 'Created',
+    lastUpdated: 'Last Updated',
+    salesChannels: 'Sales Channels',
+  },
+  form: {
+    editTitle: 'Edit Brand',
+    editDescription: 'Update brand information',
+    addTitle: 'Add New Brand',
+    addDescription: 'Create a new brand for a company',
+    name: 'Brand Name *',
+    namePlaceholder: 'Brand name',
+    newNamePlaceholder: 'Enter brand name',
+    company: 'Company *',
+    selectCompany: 'Select a company',
+    logo: 'Brand Logo',
+    logoPreview: 'Logo preview',
+    removeLogo: 'Remove logo',
+    logoHint: 'PNG, JPG up to 2MB',
+    create: 'Create Brand',
+    requiredFields: 'Please fill in all required fields.',
+  },
+  delete: {
+    title: 'Delete Brand',
+    confirm:
+      'Are you sure you want to delete <b>{{name}}</b>? This action cannot be undone and will permanently remove the brand and all associated data.',
+    action: 'Delete Brand',
+  },
+  feedback: {
+    created: 'Brand created successfully!',
+    updated: 'Brand updated successfully!',
+    deleted: 'Brand deleted successfully!',
+    successTitle: '✓ Success!',
+    errorTitle: '✗ Error',
+    ok: 'OK',
+  },
+  errors: {
+    validation: 'Validation errors:',
+    fieldMessage: '{{field}}: {{message}}',
+    timeout: 'Request timeout. Please try again.',
+  },
+  /** Labels for the fields the server may report validation errors on. */
+  apiFields: {
+    name: 'Name',
+    company: 'Company',
+    logo: 'Logo',
+  },
+};
 
 export default brands;

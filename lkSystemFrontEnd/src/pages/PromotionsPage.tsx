@@ -28,6 +28,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { useTranslation } from 'react-i18next';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -83,7 +84,7 @@ import {
   usePromotionGroups,
 } from '@/hooks/queries/usePromotions';
 import { useQueryClient } from '@tanstack/react-query';
-import { TUNIS_TZ } from '@/lib/tunisTime';
+import { formatDate } from '@/i18n/format';
 import { PromotionWizardDialog } from '@/pages/promotions/PromotionWizardDialog';
 import { PromotionGroupDetailsDialog } from '@/pages/promotions/PromotionGroupDetailsDialog';
 
@@ -97,28 +98,22 @@ import type {
 // Constants & helpers
 // =============================================================================
 
-const STATUS_FILTER_OPTIONS: { value: 'all' | PromotionStatus; label: string }[] = [
-  { value: 'all',       label: 'All statuses' },
-  { value: 'active',    label: 'Active' },
-  { value: 'scheduled', label: 'Scheduled' },
-  { value: 'draft',     label: 'Draft' },
-  { value: 'paused',    label: 'Paused' },
-  { value: 'expired',   label: 'Expired' },
-  { value: 'cancelled', label: 'Cancelled' },
-];
+// Labels are translation keys of the `promotions` namespace, read at render.
+const STATUS_FILTER_OPTIONS = [
+  { value: 'all',       label: 'status.all' },
+  { value: 'active',    label: 'status.active' },
+  { value: 'scheduled', label: 'status.scheduled' },
+  { value: 'draft',     label: 'status.draft' },
+  { value: 'paused',    label: 'status.paused' },
+  { value: 'expired',   label: 'status.expired' },
+  { value: 'cancelled', label: 'status.cancelled' },
+] as const satisfies readonly { value: 'all' | PromotionStatus; label: string }[];
 
-function formatDate(iso: string | null | undefined) {
+function formatScheduleDate(iso: string | null | undefined) {
   if (!iso) return null;
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  // Promotion windows are Tunisia time — render in `Africa/Tunis` regardless
-  // of the viewer's machine timezone.
-  return d.toLocaleDateString(undefined, {
-    timeZone: TUNIS_TZ,
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
+  // Promotion windows are Tunisia time — `formatDate` renders in
+  // `Africa/Tunis` regardless of the viewer's machine timezone.
+  return formatDate(iso);
 }
 
 function discountSummary(group: PromotionGroupListItem) {
@@ -133,43 +128,49 @@ function discountSummary(group: PromotionGroupListItem) {
   return `${min}–${max}${suffix}`;
 }
 
-function statusBadge(group: PromotionGroupListItem) {
+function StatusBadge({ group }: { group: PromotionGroupListItem }) {
+  const { t } = useTranslation('promotions');
   if (!group.is_active) {
     return (
       <Badge variant="secondary" className="gap-1">
-        <Pause className="size-3" /> Inactive
+        <Pause className="size-3" /> {t('status.inactive')}
       </Badge>
     );
   }
   if (group.is_currently_active) {
     return (
       <Badge className="gap-1 bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300">
-        <CheckCircle2 className="size-3" /> Live
+        <CheckCircle2 className="size-3" /> {t('status.live')}
       </Badge>
     );
   }
   if (group.status === 'scheduled') {
     return (
       <Badge variant="outline" className="gap-1">
-        <CalendarClock className="size-3" /> Scheduled
+        <CalendarClock className="size-3" /> {t('status.scheduled')}
       </Badge>
     );
   }
   if (group.status === 'paused') {
     return (
       <Badge variant="secondary" className="gap-1">
-        <Pause className="size-3" /> Paused
+        <Pause className="size-3" /> {t('status.paused')}
       </Badge>
     );
   }
   if (group.status === 'expired') {
     return (
       <Badge variant="outline" className="gap-1 text-muted-foreground">
-        <XCircle className="size-3" /> Expired
+        <XCircle className="size-3" /> {t('status.expired')}
       </Badge>
     );
   }
-  return <Badge variant="outline">{group.status}</Badge>;
+  // Unknown values from the server are shown as they are.
+  return (
+    <Badge variant="outline">
+      {t(`status.${group.status}`, { defaultValue: group.status })}
+    </Badge>
+  );
 }
 
 // =============================================================================
@@ -193,6 +194,7 @@ const PromotionGroupRow = memo(function PromotionGroupRow({
   group, isSelected, selectionMode, canManage,
   onToggle, onOpen, onEdit, onActivate, onDeactivate, onDelete,
 }: RowProps) {
+  const { t } = useTranslation(['promotions', 'common']);
   const handleRowClick = () => {
     if (selectionMode) {
       onToggle(group.group_id);
@@ -211,7 +213,7 @@ const PromotionGroupRow = memo(function PromotionGroupRow({
         <Checkbox
           checked={isSelected}
           onCheckedChange={() => onToggle(group.group_id)}
-          aria-label={`Select ${group.name}`}
+          aria-label={t('selectItem', { name: group.name })}
         />
       </TableCell>
 
@@ -220,7 +222,7 @@ const PromotionGroupRow = memo(function PromotionGroupRow({
           <p className="truncate text-sm font-medium">{group.name}</p>
           <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
             <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
-              {group.product_count} product{group.product_count === 1 ? '' : 's'}
+              {t('productCount', { count: group.product_count })}
             </Badge>
             {group.code ? (
               <span className="font-mono">{group.code}</span>
@@ -253,43 +255,45 @@ const PromotionGroupRow = memo(function PromotionGroupRow({
 
       <TableCell className="hidden md:table-cell">
         <div className="text-xs">
-          <p>{formatDate(group.start_date)}</p>
+          <p>{formatScheduleDate(group.start_date)}</p>
           {group.end_date ? (
-            <p className="text-muted-foreground">to {formatDate(group.end_date)}</p>
+            <p className="text-muted-foreground">
+              {t('row.until', { date: formatScheduleDate(group.end_date) })}
+            </p>
           ) : (
             <Badge variant="outline" className="mt-0.5 h-5 px-1.5 text-[10px]">
-              No end date
+              {t('noEndDate')}
             </Badge>
           )}
         </div>
       </TableCell>
 
-      <TableCell>{statusBadge(group)}</TableCell>
+      <TableCell><StatusBadge group={group} /></TableCell>
 
       <TableCell className="w-10" onClick={e => e.stopPropagation()}>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon" className="size-8" aria-label="Open actions">
+            <Button variant="ghost" size="icon" className="size-8" aria-label={t('row.openActions')}>
               <MoreVertical className="size-4" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-44">
-            <DropdownMenuLabel>Campaign</DropdownMenuLabel>
+            <DropdownMenuLabel>{t('row.menuLabel')}</DropdownMenuLabel>
             <DropdownMenuItem onClick={() => onOpen(group.group_id)}>
-              <Eye className="size-3.5" /> View details
+              <Eye className="size-3.5" /> {t('row.viewDetails')}
             </DropdownMenuItem>
             {canManage ? (
               <>
                 <DropdownMenuItem onClick={() => onEdit(group.group_id)}>
-                  <Pencil className="size-3.5" /> Edit
+                  <Pencil className="size-3.5" /> {t('common:actions.edit')}
                 </DropdownMenuItem>
                 {group.is_active ? (
                   <DropdownMenuItem onClick={() => onDeactivate(group)}>
-                    <Pause className="size-3.5" /> Deactivate
+                    <Pause className="size-3.5" /> {t('row.deactivate')}
                   </DropdownMenuItem>
                 ) : (
                   <DropdownMenuItem onClick={() => onActivate(group)}>
-                    <Play className="size-3.5" /> Activate
+                    <Play className="size-3.5" /> {t('row.activate')}
                   </DropdownMenuItem>
                 )}
                 <DropdownMenuSeparator />
@@ -297,7 +301,7 @@ const PromotionGroupRow = memo(function PromotionGroupRow({
                   className="text-destructive focus:text-destructive"
                   onClick={() => onDelete(group)}
                 >
-                  <Trash2 className="size-3.5" /> Delete
+                  <Trash2 className="size-3.5" /> {t('common:actions.delete')}
                 </DropdownMenuItem>
               </>
             ) : null}
@@ -313,6 +317,7 @@ const PromotionGroupRow = memo(function PromotionGroupRow({
 // =============================================================================
 
 export default function PromotionsPage() {
+  const { t } = useTranslation(['promotions', 'common']);
   const currentUser = useAuthStore(state => state.user);
   // Permission-driven (dynamic): anyone whose role grants a promotion-management
   // permission can manage promotions — including a Brand Manager.
@@ -356,11 +361,11 @@ export default function PromotionsPage() {
   // wizard is otherwise stuck on a "Loading campaign…" stub.
   useEffect(() => {
     if (editGroupQuery.isError && editGroupId) {
-      toast.error("Couldn't load the campaign for editing.");
+      toast.error(t('toasts.loadForEditFailed'));
       setIsWizardOpen(false);
       setEditGroupId(null);
     }
-  }, [editGroupQuery.isError, editGroupId]);
+  }, [editGroupQuery.isError, editGroupId, t]);
 
   // ── Derived ────────────────────────────────────────────────────────────
   const filteredGroups = useMemo(() => {
@@ -448,12 +453,12 @@ export default function PromotionsPage() {
         } else {
           await bulkActivate.mutateAsync(memberIds);
         }
-        toast.success(`“${group.name}” activated.`);
+        toast.success(t('toasts.activated', { name: group.name }));
       } catch {
-        toast.error('Could not activate the campaign.');
+        toast.error(t('toasts.activateFailed'));
       }
     },
-    [activateMutation, bulkActivate, memberIdsForGroup],
+    [activateMutation, bulkActivate, memberIdsForGroup, t],
   );
 
   const handleDeactivateGroup = useCallback(
@@ -465,26 +470,26 @@ export default function PromotionsPage() {
         } else {
           await bulkDeactivate.mutateAsync(memberIds);
         }
-        toast.success(`“${group.name}” deactivated.`);
+        toast.success(t('toasts.deactivated', { name: group.name }));
       } catch {
-        toast.error('Could not deactivate the campaign.');
+        toast.error(t('toasts.deactivateFailed'));
       }
     },
-    [bulkDeactivate, deactivateMutation, memberIdsForGroup],
+    [bulkDeactivate, deactivateMutation, memberIdsForGroup, t],
   );
 
   const handleDeleteGroup = useCallback(
     async (group: PromotionGroupListItem) => {
       try {
         await deleteGroup.mutateAsync(group.group_id);
-        toast.success(`“${group.name}” deleted.`);
+        toast.success(t('toasts.deleted', { name: group.name }));
       } catch {
-        toast.error('Could not delete the campaign.');
+        toast.error(t('toasts.deleteFailed'));
       } finally {
         setConfirmDelete(null);
       }
     },
-    [deleteGroup],
+    [deleteGroup, t],
   );
 
   const handleBulkActivate = useCallback(async () => {
@@ -492,37 +497,37 @@ export default function PromotionsPage() {
     try {
       const ids = await collectMemberIds(selectedGroupIds);
       await bulkActivate.mutateAsync(ids);
-      toast.success(`Activated ${selectedGroupIds.length} campaign(s).`);
+      toast.success(t('toasts.bulkActivated', { count: selectedGroupIds.length }));
       setSelectedGroupIds([]);
     } catch {
-      toast.error('Could not activate the selected campaigns.');
+      toast.error(t('toasts.bulkActivateFailed'));
     }
-  }, [bulkActivate, collectMemberIds, selectedGroupIds]);
+  }, [bulkActivate, collectMemberIds, selectedGroupIds, t]);
 
   const handleBulkDeactivate = useCallback(async () => {
     if (selectedGroupIds.length === 0) return;
     try {
       const ids = await collectMemberIds(selectedGroupIds);
       await bulkDeactivate.mutateAsync(ids);
-      toast.success(`Deactivated ${selectedGroupIds.length} campaign(s).`);
+      toast.success(t('toasts.bulkDeactivated', { count: selectedGroupIds.length }));
       setSelectedGroupIds([]);
     } catch {
-      toast.error('Could not deactivate the selected campaigns.');
+      toast.error(t('toasts.bulkDeactivateFailed'));
     }
-  }, [bulkDeactivate, collectMemberIds, selectedGroupIds]);
+  }, [bulkDeactivate, collectMemberIds, selectedGroupIds, t]);
 
   const handleBulkDelete = useCallback(async () => {
     if (selectedGroupIds.length === 0) return;
     try {
       const ids = await collectMemberIds(selectedGroupIds);
       await bulkDelete.mutateAsync(ids);
-      toast.success(`Deleted ${selectedGroupIds.length} campaign(s).`);
+      toast.success(t('toasts.bulkDeleted', { count: selectedGroupIds.length }));
       setSelectedGroupIds([]);
       setConfirmBulkDelete(false);
     } catch {
-      toast.error('Could not delete the selected campaigns.');
+      toast.error(t('toasts.bulkDeleteFailed'));
     }
-  }, [bulkDelete, collectMemberIds, selectedGroupIds]);
+  }, [bulkDelete, collectMemberIds, selectedGroupIds, t]);
 
   // ── Render ─────────────────────────────────────────────────────────────
   return (
@@ -532,10 +537,10 @@ export default function PromotionsPage() {
         <div className="min-w-0">
           <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight">
             <Tag className="size-5 text-primary" />
-            Promotions
+            {t('page.title')}
           </h1>
           <p className="mt-1 text-xs text-muted-foreground">
-            Manage multi-channel campaigns. Each campaign can carry many products with their own discounts.
+            {t('page.subtitle')}
           </p>
         </div>
 
@@ -547,7 +552,7 @@ export default function PromotionsPage() {
             disabled={groupsQuery.isFetching}
           >
             <RefreshCw className={`size-4 ${groupsQuery.isFetching ? 'animate-spin' : ''}`} />
-            Refresh
+            {t('common:actions.refresh')}
           </Button>
           {canManage && (
             <Button
@@ -558,7 +563,7 @@ export default function PromotionsPage() {
               }}
             >
               <Plus className="size-4" />
-              New Promotion
+              {t('page.newPromotion')}
             </Button>
           )}
         </div>
@@ -572,7 +577,7 @@ export default function PromotionsPage() {
             <Input
               value={search}
               onChange={e => setSearch(e.target.value)}
-              placeholder="Search campaigns, codes, brands…"
+              placeholder={t('page.searchPlaceholder')}
               className="pl-9"
             />
           </div>
@@ -582,7 +587,7 @@ export default function PromotionsPage() {
             </SelectTrigger>
             <SelectContent>
               {STATUS_FILTER_OPTIONS.map(opt => (
-                <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                <SelectItem key={opt.value} value={opt.value}>{t(opt.label)}</SelectItem>
               ))}
             </SelectContent>
           </Select>
@@ -594,7 +599,7 @@ export default function PromotionsPage() {
         <Card className="border-primary/40 bg-primary/5 p-3">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <span className="text-sm font-medium text-primary">
-              {selectedGroupIds.length} campaign{selectedGroupIds.length === 1 ? '' : 's'} selected
+              {t('page.selectedCount', { count: selectedGroupIds.length })}
             </span>
             <div className="flex flex-wrap items-center gap-2">
               <Button
@@ -603,7 +608,7 @@ export default function PromotionsPage() {
                 onClick={handleBulkActivate}
                 disabled={bulkActivate.isPending}
               >
-                <Play className="size-4" /> Activate
+                <Play className="size-4" /> {t('row.activate')}
               </Button>
               <Button
                 variant="outline"
@@ -611,7 +616,7 @@ export default function PromotionsPage() {
                 onClick={handleBulkDeactivate}
                 disabled={bulkDeactivate.isPending}
               >
-                <Pause className="size-4" /> Deactivate
+                <Pause className="size-4" /> {t('row.deactivate')}
               </Button>
               <Button
                 variant="destructive"
@@ -619,10 +624,10 @@ export default function PromotionsPage() {
                 onClick={() => setConfirmBulkDelete(true)}
                 disabled={bulkDelete.isPending}
               >
-                <Trash2 className="size-4" /> Delete
+                <Trash2 className="size-4" /> {t('common:actions.delete')}
               </Button>
               <Button variant="ghost" size="sm" onClick={() => setSelectedGroupIds([])}>
-                Clear
+                {t('page.clearSelection')}
               </Button>
             </div>
           </div>
@@ -634,9 +639,9 @@ export default function PromotionsPage() {
         {groupsQuery.isError ? (
           <div className="flex items-center gap-2 p-4 text-sm text-destructive">
             <AlertTriangle className="size-4" />
-            Couldn't load campaigns.
+            {t('page.loadFailed')}
             <Button variant="ghost" size="sm" onClick={() => groupsQuery.refetch()}>
-              Retry
+              {t('common:actions.retry')}
             </Button>
           </div>
         ) : null}
@@ -649,17 +654,17 @@ export default function PromotionsPage() {
                   <Checkbox
                     checked={allFilteredSelected && filteredGroups.length > 0}
                     onCheckedChange={toggleAllVisible}
-                    aria-label="Select all visible campaigns"
+                    aria-label={t('page.selectAllVisible')}
                     disabled={filteredGroups.length === 0}
                   />
                 </TableHead>
-                <TableHead>Campaign</TableHead>
-                <TableHead className="hidden sm:table-cell">Brand</TableHead>
-                <TableHead>Discount</TableHead>
-                <TableHead className="hidden md:table-cell">Channels</TableHead>
-                <TableHead className="hidden md:table-cell">Schedule</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead className="w-10" aria-label="Actions" />
+                <TableHead>{t('page.columns.campaign')}</TableHead>
+                <TableHead className="hidden sm:table-cell">{t('page.columns.brand')}</TableHead>
+                <TableHead>{t('page.columns.discount')}</TableHead>
+                <TableHead className="hidden md:table-cell">{t('page.columns.channels')}</TableHead>
+                <TableHead className="hidden md:table-cell">{t('page.columns.schedule')}</TableHead>
+                <TableHead>{t('page.columns.status')}</TableHead>
+                <TableHead className="w-10" aria-label={t('common:fields.actions')} />
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -683,8 +688,8 @@ export default function PromotionsPage() {
                       <Tag className="size-8 opacity-50" />
                       <p>
                         {groups.length === 0
-                          ? 'No promotions yet.'
-                          : 'No campaign matches the current filter.'}
+                          ? t('page.empty')
+                          : t('page.noMatch')}
                       </p>
                       {canManage && groups.length === 0 ? (
                         <Button
@@ -694,7 +699,7 @@ export default function PromotionsPage() {
                             setIsWizardOpen(true);
                           }}
                         >
-                          <Plus className="size-4" /> Create a campaign
+                          <Plus className="size-4" /> {t('page.createCampaign')}
                         </Button>
                       ) : null}
                     </div>
@@ -748,20 +753,20 @@ export default function PromotionsPage() {
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete this campaign?</AlertDialogTitle>
+            <AlertDialogTitle>{t('confirmDelete.title')}</AlertDialogTitle>
             <AlertDialogDescription>
-              All {confirmDelete?.product_count ?? 0} member promotions will be deleted in one atomic operation.
+              {t('confirmDelete.description', { count: confirmDelete?.product_count ?? 0 })}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleteGroup.isPending}>Cancel</AlertDialogCancel>
+            <AlertDialogCancel disabled={deleteGroup.isPending}>{t('common:actions.cancel')}</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => confirmDelete && handleDeleteGroup(confirmDelete)}
               disabled={deleteGroup.isPending}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
               {deleteGroup.isPending ? <Loader2 className="size-4 animate-spin" /> : null}
-              Delete
+              {t('common:actions.delete')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -772,21 +777,21 @@ export default function PromotionsPage() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              Delete {selectedGroupIds.length} campaign{selectedGroupIds.length === 1 ? '' : 's'}?
+              {t('confirmDelete.bulkTitle', { count: selectedGroupIds.length })}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              Every member promotion of the selected campaigns will be removed in one atomic backend call.
+              {t('confirmDelete.bulkDescription')}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={bulkDelete.isPending}>Cancel</AlertDialogCancel>
+            <AlertDialogCancel disabled={bulkDelete.isPending}>{t('common:actions.cancel')}</AlertDialogCancel>
             <AlertDialogAction
               onClick={handleBulkDelete}
               disabled={bulkDelete.isPending}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
               {bulkDelete.isPending ? <Loader2 className="size-4 animate-spin" /> : null}
-              Delete
+              {t('common:actions.delete')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

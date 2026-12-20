@@ -30,6 +30,8 @@ import {
   Users,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { Trans } from '@/i18n/Trans';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -57,6 +59,7 @@ import { clientService } from '@/services/client.service';
 import { useAuthStore } from '@/store/authStore';
 import { TUNISIA_GOVERNORATES } from '@/constants/tunisia';
 import type { Client, CreateClientRequest, OrderDetail, OrderListItem } from '@/types';
+import { formatDate } from '@/i18n/format';
 
 const SOURCE_BADGE: Record<string, string> = {
   WOOCOMMERCE: 'bg-indigo-100 text-indigo-800 border-transparent',
@@ -64,29 +67,63 @@ const SOURCE_BADGE: Record<string, string> = {
   MANUAL: 'bg-slate-100 text-slate-700 border-transparent',
 };
 
+// Dates follow the interface language (Tunis time).
 const fmtDate = (date?: string | null) =>
-  date ? new Date(date).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '-';
+  date ? formatDate(date, { day: '2-digit', month: 'short', year: 'numeric' }) : '-';
 
 const fmtMoney = (value?: string | number | null) =>
   Number(value ?? 0).toLocaleString('fr-TN', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 
+// Source codes (API values) -> ``clients`` namespace keys, translated at render.
+const SOURCE_LABEL = {
+  WOOCOMMERCE: 'sources.woocommerce',
+  POS: 'sources.pos',
+  MANUAL: 'sources.manual',
+} as const;
+
 function SourceBadge({ source }: { source: string }) {
-  return <Badge variant="outline" className={`text-xs ${SOURCE_BADGE[source] ?? ''}`}>{source}</Badge>;
+  const { t } = useTranslation('clients');
+  const labelKey = Object.prototype.hasOwnProperty.call(SOURCE_LABEL, source)
+    ? SOURCE_LABEL[source as keyof typeof SOURCE_LABEL]
+    : null;
+  return (
+    <Badge variant="outline" className={`text-xs ${SOURCE_BADGE[source] ?? ''}`}>
+      {labelKey ? t(labelKey) : source}
+    </Badge>
+  );
 }
 
 function ClientTypeBadge({ type }: { type?: Client['client_type'] }) {
+  const { t } = useTranslation('clients');
   return (
     <Badge variant="outline" className="text-xs gap-1">
       {type === 'COMPANY' ? <Building2 className="size-3" /> : <Users className="size-3" />}
-      {type === 'COMPANY' ? 'Company' : 'Person'}
+      {type === 'COMPANY' ? t('types.company') : t('types.person')}
     </Badge>
   );
 }
 
 function StatusBadge({ blocked }: { blocked: boolean }) {
+  const { t } = useTranslation('clients');
   return blocked
-    ? <Badge variant="destructive" className="text-xs gap-1"><ShieldAlert className="size-3" /> Blocked</Badge>
-    : <Badge variant="outline" className="text-xs bg-emerald-100 text-emerald-800 border-transparent">Active</Badge>;
+    ? <Badge variant="destructive" className="text-xs gap-1"><ShieldAlert className="size-3" /> {t('status.blocked')}</Badge>
+    : <Badge variant="outline" className="text-xs bg-emerald-100 text-emerald-800 border-transparent">{t('status.active')}</Badge>;
+}
+
+/**
+ * The server's message for a failed request (already in the user's language).
+ * The duplicate-phone rule is reported on the ``phone`` field, so it comes first.
+ */
+function serverErrorMessage(err: unknown): string | null {
+  const data = (err as { response?: { data?: unknown } } | null)?.response?.data;
+  if (!data || typeof data !== 'object') return null;
+  const record = data as Record<string, unknown>;
+  for (const key of ['phone', 'detail', ...Object.keys(record)]) {
+    const value = record[key];
+    if (typeof value === 'string' && value.trim()) return value;
+    if (Array.isArray(value) && typeof value[0] === 'string') return value[0];
+  }
+  return null;
 }
 
 function Field({ label, value, icon, children }: {
@@ -149,6 +186,7 @@ function ClientDetailDialog({
   onDelete,
   blockLoading,
 }: ClientDetailDialogProps) {
+  const { t } = useTranslation(['clients', 'common']);
   const [orders, setOrders] = useState<OrderListItem[]>([]);
   const [ordersLoading, setOrdersLoading] = useState(false);
   const [selectedOrder, setSelectedOrder] = useState<OrderDetail | null>(null);
@@ -186,12 +224,12 @@ function ClientDetailDialog({
   const returnsCount = client.number_of_returns || 0;
   const returnRatio = ordersCount > 0 ? returnsCount / ordersCount : (returnsCount > 0 ? 1 : 0);
   const risk = client.is_blocked || returnRatio >= 0.3
-    ? { label: 'Élevé', tone: 'red' as const }
+    ? { label: t('detail.risk.high'), tone: 'red' as const }
     : returnRatio >= 0.1 || returnsCount >= 2
-      ? { label: 'Moyen', tone: 'amber' as const }
+      ? { label: t('detail.risk.medium'), tone: 'amber' as const }
       : returnsCount >= 1
-        ? { label: 'Faible', tone: 'amber' as const }
-        : { label: 'Aucun', tone: 'emerald' as const };
+        ? { label: t('detail.risk.low'), tone: 'amber' as const }
+        : { label: t('detail.risk.none'), tone: 'emerald' as const };
 
   // Cap the rendered rows so a 1000-order client never blows up the popup.
   const MAX_ROWS = 200;
@@ -211,7 +249,7 @@ function ClientDetailDialog({
   const footer = (
     <div className="grid w-full gap-2 sm:flex sm:justify-end">
       <Button size="sm" variant="outline" className="gap-1.5 h-8 text-xs" onClick={() => onEdit(client)}>
-        <Pencil className="size-3" /> Edit
+        <Pencil className="size-3" /> {t('common:actions.edit')}
       </Button>
       <Button
         size="sm"
@@ -221,10 +259,10 @@ function ClientDetailDialog({
         disabled={blockLoading}
       >
         {blockLoading ? <Loader2 className="size-3 animate-spin" /> : client.is_blocked ? <ShieldCheck className="size-3" /> : <ShieldAlert className="size-3" />}
-        {client.is_blocked ? 'Unblock' : 'Block'}
+        {client.is_blocked ? t('detail.unblock') : t('detail.block')}
       </Button>
       <Button size="sm" variant="outline" className="gap-1.5 h-8 text-xs text-red-600 border-red-200 hover:bg-red-50" onClick={() => onDelete(client)}>
-        <Trash2 className="size-3" /> Delete
+        <Trash2 className="size-3" /> {t('common:actions.delete')}
       </Button>
     </div>
   );
@@ -234,7 +272,7 @@ function ClientDetailDialog({
       open={open}
       onOpenChange={onOpenChange}
       title={client.full_name || client.email}
-      description="Customer profile, return risk, points, and linked order history."
+      description={t('detail.description')}
       wide={true}
       footer={footer}
     >
@@ -247,26 +285,26 @@ function ClientDetailDialog({
 
         {/* KPI tiles — points, orders, returns, return risk */}
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-          <StatTile icon={Award} label="Points" value={fmtMoney(client.points)} tone="indigo" />
-          <StatTile icon={ShoppingBag} label="Commandes" value={ordersCount} tone="blue" />
-          <StatTile icon={RotateCcw} label="Retours" value={returnsCount} tone={returnsCount > 0 ? 'amber' : 'slate'} />
-          <StatTile icon={ShieldAlert} label="Risque retour" value={risk.label} tone={risk.tone} />
+          <StatTile icon={Award} label={t('detail.points')} value={fmtMoney(client.points)} tone="indigo" />
+          <StatTile icon={ShoppingBag} label={t('detail.orders')} value={ordersCount} tone="blue" />
+          <StatTile icon={RotateCcw} label={t('detail.returns')} value={returnsCount} tone={returnsCount > 0 ? 'amber' : 'slate'} />
+          <StatTile icon={ShieldAlert} label={t('detail.returnRisk')} value={risk.label} tone={risk.tone} />
         </div>
 
         {client.is_blocked && (
           <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 flex gap-2">
             <AlertTriangle className="size-4 mt-0.5 shrink-0" />
-            This client is blocked because they reached {client.number_of_returns} returned orders.
+            {t('detail.blockedNotice', { count: client.number_of_returns })}
           </div>
         )}
 
         {phone && (
           <div className="flex gap-2 flex-col sm:flex-row">
             <Button size="sm" variant="outline" className="flex-1 gap-1.5 h-8 text-xs" onClick={() => window.open(`tel:${cleanPhone}`, '_self')}>
-              <Phone className="size-3" /> Call {phone}
+              <Phone className="size-3" /> {t('detail.call', { phone })}
             </Button>
             <Button size="sm" variant="outline" className="flex-1 gap-1.5 h-8 text-xs text-green-700 border-green-200 hover:bg-green-50" onClick={() => window.open(`https://wa.me/${cleanPhone}`, '_blank')}>
-              <MessageCircleMore className="size-3" /> WhatsApp
+              <MessageCircleMore className="size-3" /> {t('detail.whatsapp')}
             </Button>
           </div>
         )}
@@ -274,28 +312,28 @@ function ClientDetailDialog({
         <div className="grid gap-4 grid-cols-1 xl:grid-cols-[0.9fr_1.1fr]">
           <Card>
             <CardHeader className="pb-2">
-              <CardTitle className="text-sm">Client Data</CardTitle>
+              <CardTitle className="text-sm">{t('detail.data')}</CardTitle>
             </CardHeader>
             <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-3 text-sm">
-              <Field icon={<Mail className="size-3.5" />} label="Email" value={client.email} />
-              <Field icon={<Phone className="size-3.5" />} label="Phone" value={phone || '-'} />
-              <Field icon={<Hash className="size-3.5" />} label="Normalized Phone" value={client.phone_normalized || '-'} />
-              <Field icon={<Calendar className="size-3.5" />} label="Date of Birth" value={fmtDate(client.date_of_birth)} />
-              <Field icon={<Store className="size-3.5" />} label="Brand" value={client.brand_name ?? '-'} />
-              <Field label="Channel" value={client.sales_channel_name ?? '-'} />
-              <Field icon={<MapPin className="size-3.5" />} label="Governorate" value={client.governorate || client.state || '-'} />
-              <Field label="Country" value={client.country || '-'} />
-              <Field label="WC ID" value={client.wc_customer_id != null ? String(client.wc_customer_id) : '-'} />
-              <Field icon={<Calendar className="size-3.5" />} label="Created" value={fmtDate(client.created_at)} />
-              <div className="col-span-1 sm:col-span-2"><Field label="Address" value={client.address || '-'} /></div>
-              <div className="col-span-1 sm:col-span-2"><Field icon={<FileText className="size-3.5" />} label="Notes" value={client.notes || '-'} /></div>
+              <Field icon={<Mail className="size-3.5" />} label={t('detail.email')} value={client.email} />
+              <Field icon={<Phone className="size-3.5" />} label={t('detail.phone')} value={phone || '-'} />
+              <Field icon={<Hash className="size-3.5" />} label={t('detail.normalizedPhone')} value={client.phone_normalized || '-'} />
+              <Field icon={<Calendar className="size-3.5" />} label={t('detail.dateOfBirth')} value={fmtDate(client.date_of_birth)} />
+              <Field icon={<Store className="size-3.5" />} label={t('detail.brand')} value={client.brand_name ?? '-'} />
+              <Field label={t('detail.channel')} value={client.sales_channel_name ?? '-'} />
+              <Field icon={<MapPin className="size-3.5" />} label={t('detail.governorate')} value={client.governorate || client.state || '-'} />
+              <Field label={t('detail.country')} value={client.country || '-'} />
+              <Field label={t('detail.wcId')} value={client.wc_customer_id != null ? String(client.wc_customer_id) : '-'} />
+              <Field icon={<Calendar className="size-3.5" />} label={t('detail.created')} value={fmtDate(client.created_at)} />
+              <div className="col-span-1 sm:col-span-2"><Field label={t('detail.address')} value={client.address || '-'} /></div>
+              <div className="col-span-1 sm:col-span-2"><Field icon={<FileText className="size-3.5" />} label={t('detail.notes')} value={client.notes || '-'} /></div>
             </CardContent>
           </Card>
 
           <Card>
             <CardHeader className="pb-2">
               <CardTitle className="text-sm flex items-center justify-between gap-2">
-                <span className="flex items-center gap-2"><ShoppingBag className="size-4" /> Historique des commandes</span>
+                <span className="flex items-center gap-2"><ShoppingBag className="size-4" /> {t('detail.orderHistory')}</span>
                 {!ordersLoading && <Badge variant="secondary" className="text-[11px]">{filteredOrders.length}</Badge>}
               </CardTitle>
             </CardHeader>
@@ -305,7 +343,7 @@ function ClientDetailDialog({
                 <Input
                   value={orderSearch}
                   onChange={e => setOrderSearch(e.target.value)}
-                  placeholder="Rechercher par code…"
+                  placeholder={t('detail.searchOrders')}
                   className="h-8 pl-8 text-xs"
                   disabled={ordersLoading || orders.length === 0}
                 />
@@ -315,24 +353,24 @@ function ClientDetailDialog({
                 <Table>
                   <TableHeader className="sticky top-0 z-10 bg-card">
                     <TableRow>
-                      <TableHead className="h-9 text-xs">Code</TableHead>
-                      <TableHead className="h-9 text-xs hidden sm:table-cell">Source</TableHead>
-                      <TableHead className="h-9 text-xs">Statut</TableHead>
-                      <TableHead className="h-9 text-xs text-right">Total</TableHead>
+                      <TableHead className="h-9 text-xs">{t('detail.code')}</TableHead>
+                      <TableHead className="h-9 text-xs hidden sm:table-cell">{t('detail.source')}</TableHead>
+                      <TableHead className="h-9 text-xs">{t('detail.status')}</TableHead>
+                      <TableHead className="h-9 text-xs text-right">{t('detail.total')}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {ordersLoading && (
-                      <TableRow><TableCell colSpan={4} className="py-8 text-center text-muted-foreground"><Loader2 className="size-4 animate-spin inline mr-2" />Chargement…</TableCell></TableRow>
+                      <TableRow><TableCell colSpan={4} className="py-8 text-center text-muted-foreground"><Loader2 className="size-4 animate-spin inline mr-2" />{t('detail.loadingOrders')}</TableCell></TableRow>
                     )}
                     {!ordersLoading && filteredOrders.length === 0 && (
-                      <TableRow><TableCell colSpan={4} className="py-8 text-center text-muted-foreground">{orders.length === 0 ? 'Aucune commande.' : 'Aucun résultat.'}</TableCell></TableRow>
+                      <TableRow><TableCell colSpan={4} className="py-8 text-center text-muted-foreground">{orders.length === 0 ? t('detail.noOrders') : t('detail.noResults')}</TableCell></TableRow>
                     )}
                     {!ordersLoading && shownOrders.map(order => (
                       <TableRow key={order.id} className="cursor-pointer hover:bg-muted/40" onClick={() => void openOrder(order)}>
                         <TableCell className="font-mono text-xs">{order.ticket_id || order.order_number || order.external_order_id}</TableCell>
                         <TableCell className="hidden sm:table-cell"><SourceBadge source={order.source} /></TableCell>
-                        <TableCell><Badge variant="outline" className="text-xs">{order.status}</Badge></TableCell>
+                        <TableCell><Badge variant="outline" className="text-xs">{order.status_display || order.status}</Badge></TableCell>
                         <TableCell className="text-right font-medium">{fmtMoney(order.total)}</TableCell>
                       </TableRow>
                     ))}
@@ -341,11 +379,11 @@ function ClientDetailDialog({
               </div>
               {truncatedCount > 0 && (
                 <p className="text-center text-[11px] text-muted-foreground">
-                  Affichage des {MAX_ROWS} plus récentes — {truncatedCount} de plus, affinez la recherche.
+                  {t('detail.truncated', { max: MAX_ROWS, count: truncatedCount })}
                 </p>
               )}
 
-              {orderLoading && <p className="text-xs text-muted-foreground"><Loader2 className="size-3 animate-spin inline mr-1" />Opening order...</p>}
+              {orderLoading && <p className="text-xs text-muted-foreground"><Loader2 className="size-3 animate-spin inline mr-1" />{t('detail.openingOrder')}</p>}
               {selectedOrder && (
                 <div className="rounded-lg border bg-muted/20 p-3 space-y-3">
                   <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
@@ -384,6 +422,7 @@ interface EditDialogProps {
 }
 
 function ClientEditDialog({ open, onOpenChange, client, brands, onSave, saving }: EditDialogProps) {
+  const { t } = useTranslation(['clients', 'common']);
   const isEdit = !!client;
   // Active brand workspace — when set, the brand is locked to it (no reselect).
   const activeBrandId = useAuthStore(s => s.user?.current_brand_id ?? null);
@@ -428,7 +467,7 @@ function ClientEditDialog({ open, onOpenChange, client, brands, onSave, saving }
 
   const handleSubmit = async () => {
     if (!form.email?.trim()) {
-      setError('Email is required.');
+      setError(t('form.errors.emailRequired'));
       return;
     }
     try {
@@ -436,16 +475,17 @@ function ClientEditDialog({ open, onOpenChange, client, brands, onSave, saving }
       await onSave({ ...form, country: form.country || 'TN' }, client?.id);
       onOpenChange(false);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to save client.';
-      setError(msg.includes('phone') ? 'This phone number is already registered.' : msg);
+      // Field/detail message from the server (e.g. the duplicate-phone rule),
+      // else a generic one; never the raw transport error text.
+      setError(serverErrorMessage(err) ?? t('form.errors.saveFailed'));
     }
   };
 
   const footer = (
     <div className="grid w-full gap-2 sm:flex sm:justify-end">
-      <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>Cancel</Button>
+      <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>{t('common:actions.cancel')}</Button>
       <Button onClick={handleSubmit} disabled={saving || !form.email?.trim()} className="gap-1.5">
-        {saving ? <><Loader2 className="size-4 animate-spin" /> Saving...</> : isEdit ? 'Save Changes' : 'Add Client'}
+        {saving ? <><Loader2 className="size-4 animate-spin" /> {t('form.saving')}</> : isEdit ? t('form.saveChanges') : t('form.add')}
       </Button>
     </div>
   );
@@ -454,8 +494,8 @@ function ClientEditDialog({ open, onOpenChange, client, brands, onSave, saving }
     <ResponsiveSheet
       open={open}
       onOpenChange={onOpenChange}
-      title={isEdit ? 'Edit Client' : 'Add Client'}
-      description="Phones are matched safely, so +21624512995 and 24512995 point to the same client."
+      title={isEdit ? t('form.editTitle') : t('form.addTitle')}
+      description={t('form.description')}
       footer={footer}
     >
       <div className="space-y-4">
@@ -463,78 +503,78 @@ function ClientEditDialog({ open, onOpenChange, client, brands, onSave, saving }
 
         <div className="grid gap-3 grid-cols-1 sm:grid-cols-2">
           <div>
-            <Label className="text-xs font-medium">Client Type</Label>
+            <Label className="text-xs font-medium">{t('form.clientType')}</Label>
             <Select value={form.client_type ?? 'PERSON'} onValueChange={value => set('client_type', value as Client['client_type'])}>
               <SelectTrigger className="h-9 mt-1"><SelectValue /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="PERSON">Person</SelectItem>
-                <SelectItem value="COMPANY">Company</SelectItem>
+                <SelectItem value="PERSON">{t('types.person')}</SelectItem>
+                <SelectItem value="COMPANY">{t('types.company')}</SelectItem>
               </SelectContent>
             </Select>
           </div>
           {form.client_type === 'COMPANY' && (
             <div className="col-span-1 sm:col-span-2">
-              <Label className="text-xs font-medium">Matricule Fiscale</Label>
-              <Input value={form.matricule_fiscale ?? ''} onChange={e => set('matricule_fiscale', e.target.value)} placeholder="Tax ID — appears on the client's invoices" className="h-9 mt-1" />
+              <Label className="text-xs font-medium">{t('form.matriculeFiscale')}</Label>
+              <Input value={form.matricule_fiscale ?? ''} onChange={e => set('matricule_fiscale', e.target.value)} placeholder={t('form.matriculePlaceholder')} className="h-9 mt-1" />
             </div>
           )}
           <div>
-            <Label className="text-xs font-medium">Email *</Label>
+            <Label className="text-xs font-medium">{t('form.email')}</Label>
             <Input value={form.email ?? ''} onChange={e => set('email', e.target.value)} placeholder="client@example.com" className="h-9 mt-1" type="email" />
           </div>
           <div>
-            <Label className="text-xs font-medium">First Name</Label>
-            <Input value={form.first_name ?? ''} onChange={e => set('first_name', e.target.value)} placeholder="First name" className="h-9 mt-1" />
+            <Label className="text-xs font-medium">{t('form.firstName')}</Label>
+            <Input value={form.first_name ?? ''} onChange={e => set('first_name', e.target.value)} placeholder={t('form.firstNamePlaceholder')} className="h-9 mt-1" />
           </div>
           <div>
-            <Label className="text-xs font-medium">Last Name / Company Name</Label>
-            <Input value={form.last_name ?? ''} onChange={e => set('last_name', e.target.value)} placeholder="Last name or company" className="h-9 mt-1" />
+            <Label className="text-xs font-medium">{t('form.lastName')}</Label>
+            <Input value={form.last_name ?? ''} onChange={e => set('last_name', e.target.value)} placeholder={t('form.lastNamePlaceholder')} className="h-9 mt-1" />
           </div>
           <div>
-            <Label className="text-xs font-medium">Phone</Label>
+            <Label className="text-xs font-medium">{t('form.phone')}</Label>
             <Input value={form.phone ?? ''} onChange={e => set('phone', e.target.value)} placeholder="+216 XX XXX XXX" className="h-9 mt-1" type="tel" />
           </div>
           <div>
-            <Label className="text-xs font-medium">Date of Birth</Label>
+            <Label className="text-xs font-medium">{t('form.dateOfBirth')}</Label>
             <Input value={form.date_of_birth ?? ''} onChange={e => set('date_of_birth', e.target.value || null)} className="h-9 mt-1" type="date" />
           </div>
           <div>
-            <Label className="text-xs font-medium">Governorate</Label>
+            <Label className="text-xs font-medium">{t('form.governorate')}</Label>
             <Select value={form.state ?? ''} onValueChange={value => set('state', value)}>
-              <SelectTrigger className="h-9 mt-1"><SelectValue placeholder="Select governorate" /></SelectTrigger>
+              <SelectTrigger className="h-9 mt-1"><SelectValue placeholder={t('form.governoratePlaceholder')} /></SelectTrigger>
               <SelectContent>
                 {TUNISIA_GOVERNORATES.map(gov => <SelectItem key={gov} value={gov}>{gov}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>
           <div>
-            <Label className="text-xs font-medium">Postcode</Label>
-            <Input value={form.postcode ?? ''} onChange={e => set('postcode', e.target.value)} placeholder="Postcode" className="h-9 mt-1" />
+            <Label className="text-xs font-medium">{t('form.postcode')}</Label>
+            <Input value={form.postcode ?? ''} onChange={e => set('postcode', e.target.value)} placeholder={t('form.postcode')} className="h-9 mt-1" />
           </div>
           <div>
-            <Label className="text-xs font-medium">Brand</Label>
+            <Label className="text-xs font-medium">{t('form.brand')}</Label>
             <Select
               value={(form.brand ?? activeBrandId) != null ? String(form.brand ?? activeBrandId) : ''}
               onValueChange={value => set('brand', value ? Number(value) : null)}
               disabled={activeBrandId != null}
             >
-              <SelectTrigger className="h-9 mt-1"><SelectValue placeholder="Select brand" /></SelectTrigger>
+              <SelectTrigger className="h-9 mt-1"><SelectValue placeholder={t('form.brandPlaceholder')} /></SelectTrigger>
               <SelectContent>
                 {brands.map(brand => <SelectItem key={brand.id} value={String(brand.id)}>{brand.name}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>
           <div>
-            <Label className="text-xs font-medium">Country</Label>
+            <Label className="text-xs font-medium">{t('form.country')}</Label>
             <Input value={form.country ?? 'TN'} onChange={e => set('country', e.target.value)} placeholder="TN" className="h-9 mt-1" />
           </div>
           <div className="col-span-1 sm:col-span-2">
-            <Label className="text-xs font-medium">Address</Label>
-            <Input value={form.address ?? ''} onChange={e => set('address', e.target.value)} placeholder="Full address" className="h-9 mt-1" />
+            <Label className="text-xs font-medium">{t('form.address')}</Label>
+            <Input value={form.address ?? ''} onChange={e => set('address', e.target.value)} placeholder={t('form.addressPlaceholder')} className="h-9 mt-1" />
           </div>
           <div className="col-span-1 sm:col-span-2">
-            <Label className="text-xs font-medium">Notes</Label>
-            <Textarea value={form.notes ?? ''} onChange={e => set('notes', e.target.value)} placeholder="Internal notes..." className="min-h-16 text-sm resize-none mt-1" />
+            <Label className="text-xs font-medium">{t('form.notes')}</Label>
+            <Textarea value={form.notes ?? ''} onChange={e => set('notes', e.target.value)} placeholder={t('form.notesPlaceholder')} className="min-h-16 text-sm resize-none mt-1" />
           </div>
         </div>
       </div>
@@ -543,6 +583,7 @@ function ClientEditDialog({ open, onOpenChange, client, brands, onSave, saving }
 }
 
 export default function ClientsPage() {
+  const { t } = useTranslation(['clients', 'common']);
   const [search, setSearch] = useState('');
   const [sourceFilter, setSourceFilter] = useState('all');
   const [blockedFilter, setBlockedFilter] = useState('all');
@@ -646,16 +687,16 @@ export default function ClientsPage() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2 tracking-tight">
-            <Users className="size-6" /> Clients
+            <Users className="size-6" /> {t('page.title')}
           </h1>
           <p className="text-muted-foreground text-sm mt-0.5">
-            Phone-safe customer management with points, returns, and order history.
+            {t('page.subtitle')}
           </p>
         </div>
         <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
-          <Button size="sm" onClick={() => handleOpenEdit(null)} className="gap-1.5"><Plus className="size-4" /> Add Client</Button>
+          <Button size="sm" onClick={() => handleOpenEdit(null)} className="gap-1.5"><Plus className="size-4" /> {t('page.add')}</Button>
           <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isLoading}>
-            <RefreshCw className={`size-4 mr-1.5 ${isLoading ? 'animate-spin' : ''}`} /> Refresh
+            <RefreshCw className={`size-4 mr-1.5 ${isLoading ? 'animate-spin' : ''}`} /> {t('common:actions.refresh')}
           </Button>
         </div>
       </div>
@@ -664,20 +705,20 @@ export default function ClientsPage() {
         <Card className="bg-red-50 border-red-200">
           <CardContent className="p-4 flex items-start justify-between gap-4">
             <div>
-              <h3 className="font-semibold text-red-900 mb-1">Failed to Load Clients</h3>
-              <p className="text-sm text-red-700">{error instanceof Error ? error.message : String(error)}</p>
+              <h3 className="font-semibold text-red-900 mb-1">{t('page.loadFailed')}</h3>
+              <p className="text-sm text-red-700">{serverErrorMessage(error) ?? t('common:errors.loadFailed')}</p>
             </div>
-            <Button size="sm" onClick={() => refetch()} disabled={isLoading}>Retry</Button>
+            <Button size="sm" onClick={() => refetch()} disabled={isLoading}>{t('common:actions.retry')}</Button>
           </CardContent>
         </Card>
       )}
 
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-        <KpiCard label="Total" value={stats.total} />
-        <KpiCard label="WooCommerce" value={stats.wc} className="text-indigo-600" />
-        <KpiCard label="POS" value={stats.pos} className="text-teal-600" />
-        <KpiCard label="Blocked" value={stats.blocked} className="text-red-600" />
-        <KpiCard label="Points" value={fmtMoney(stats.points)} />
+        <KpiCard label={t('kpi.total')} value={stats.total} />
+        <KpiCard label={t('kpi.woocommerce')} value={stats.wc} className="text-indigo-600" />
+        <KpiCard label={t('kpi.pos')} value={stats.pos} className="text-teal-600" />
+        <KpiCard label={t('kpi.blocked')} value={stats.blocked} className="text-red-600" />
+        <KpiCard label={t('kpi.points')} value={fmtMoney(stats.points)} />
       </div>
 
       <Card>
@@ -685,47 +726,47 @@ export default function ClientsPage() {
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
             <div className="relative sm:col-span-2 xl:col-span-2">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
-              <Input placeholder="Search by name, phone, email, governorate..." className="pl-9" value={search} onChange={e => setSearch(e.target.value)} />
+              <Input placeholder={t('filters.searchPlaceholder')} className="pl-9" value={search} onChange={e => setSearch(e.target.value)} />
             </div>
             <Select value={sourceFilter} onValueChange={setSourceFilter}>
-              <SelectTrigger><SelectValue placeholder="Source" /></SelectTrigger>
+              <SelectTrigger><SelectValue placeholder={t('filters.source')} /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Sources</SelectItem>
-                <SelectItem value="WOOCOMMERCE">WooCommerce</SelectItem>
-                <SelectItem value="POS">POS</SelectItem>
-                <SelectItem value="MANUAL">Manual</SelectItem>
+                <SelectItem value="all">{t('filters.allSources')}</SelectItem>
+                <SelectItem value="WOOCOMMERCE">{t('sources.woocommerce')}</SelectItem>
+                <SelectItem value="POS">{t('sources.pos')}</SelectItem>
+                <SelectItem value="MANUAL">{t('sources.manual')}</SelectItem>
               </SelectContent>
             </Select>
             <Select value={typeFilter} onValueChange={setTypeFilter}>
-              <SelectTrigger><SelectValue placeholder="Type" /></SelectTrigger>
+              <SelectTrigger><SelectValue placeholder={t('filters.type')} /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Types</SelectItem>
-                <SelectItem value="PERSON">Person</SelectItem>
-                <SelectItem value="COMPANY">Company</SelectItem>
+                <SelectItem value="all">{t('filters.allTypes')}</SelectItem>
+                <SelectItem value="PERSON">{t('types.person')}</SelectItem>
+                <SelectItem value="COMPANY">{t('types.company')}</SelectItem>
               </SelectContent>
             </Select>
             <Select value={blockedFilter} onValueChange={setBlockedFilter}>
-              <SelectTrigger><SelectValue placeholder="Status" /></SelectTrigger>
+              <SelectTrigger><SelectValue placeholder={t('filters.status')} /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Status</SelectItem>
-                <SelectItem value="blocked">Blocked</SelectItem>
-                <SelectItem value="active">Active</SelectItem>
+                <SelectItem value="all">{t('filters.allStatus')}</SelectItem>
+                <SelectItem value="blocked">{t('status.blocked')}</SelectItem>
+                <SelectItem value="active">{t('status.active')}</SelectItem>
               </SelectContent>
             </Select>
             <Select value={governorateFilter} onValueChange={setGovernorateFilter}>
-              <SelectTrigger><SelectValue placeholder="Governorate" /></SelectTrigger>
+              <SelectTrigger><SelectValue placeholder={t('filters.governorate')} /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Governorates</SelectItem>
+                <SelectItem value="all">{t('filters.allGovernorates')}</SelectItem>
                 {TUNISIA_GOVERNORATES.map(gov => <SelectItem key={gov} value={gov}>{gov}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>
           <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <p className="text-xs text-muted-foreground">{isLoading ? 'Loading...' : `${filtered.length} client${filtered.length !== 1 ? 's' : ''}`}</p>
+            <p className="text-xs text-muted-foreground">{isLoading ? t('common:states.loading') : t('page.count', { count: filtered.length })}</p>
             <Select value={brandFilter} onValueChange={setBrandFilter}>
-              <SelectTrigger className="h-8 w-full sm:w-48"><SelectValue placeholder="Brand" /></SelectTrigger>
+              <SelectTrigger className="h-8 w-full sm:w-48"><SelectValue placeholder={t('filters.brand')} /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Brands</SelectItem>
+                <SelectItem value="all">{t('filters.allBrands')}</SelectItem>
                 {brands.map(brand => <SelectItem key={brand.id} value={String(brand.id)}>{brand.name}</SelectItem>)}
               </SelectContent>
             </Select>
@@ -735,10 +776,10 @@ export default function ClientsPage() {
 
       <div className="grid gap-3 md:hidden">
         {isLoading && (
-          <Card><CardContent className="py-10 text-center text-sm text-muted-foreground"><Loader2 className="mr-2 inline size-4 animate-spin" />Loading clients...</CardContent></Card>
+          <Card><CardContent className="py-10 text-center text-sm text-muted-foreground"><Loader2 className="mr-2 inline size-4 animate-spin" />{t('list.loading')}</CardContent></Card>
         )}
         {!isLoading && filtered.length === 0 && (
-          <Card><CardContent className="py-10 text-center text-sm text-muted-foreground">No clients found.</CardContent></Card>
+          <Card><CardContent className="py-10 text-center text-sm text-muted-foreground">{t('list.empty')}</CardContent></Card>
         )}
         {!isLoading && filtered.map(client => (
           <Card
@@ -758,26 +799,26 @@ export default function ClientsPage() {
               <div className="flex flex-wrap gap-1.5">
                 <ClientTypeBadge type={client.client_type} />
                 <SourceBadge source={client.source} />
-                <Badge variant="outline" className="text-xs">{client.governorate || client.state || 'No governorate'}</Badge>
+                <Badge variant="outline" className="text-xs">{client.governorate || client.state || t('list.noGovernorate')}</Badge>
               </div>
               <div className="grid grid-cols-3 gap-2 rounded-md bg-muted/30 p-2 text-center">
                 <div>
-                  <p className="text-[10px] text-muted-foreground">Points</p>
+                  <p className="text-[10px] text-muted-foreground">{t('list.points')}</p>
                   <p className="text-xs font-semibold tabular-nums">{fmtMoney(client.points)}</p>
                 </div>
                 <div>
-                  <p className="text-[10px] text-muted-foreground">Orders</p>
+                  <p className="text-[10px] text-muted-foreground">{t('list.orders')}</p>
                   <p className="text-xs font-semibold tabular-nums">{client.number_of_orders}</p>
                 </div>
                 <div>
-                  <p className="text-[10px] text-muted-foreground">Returns</p>
+                  <p className="text-[10px] text-muted-foreground">{t('list.returns')}</p>
                   <p className="text-xs font-semibold tabular-nums">{client.number_of_returns}</p>
                 </div>
               </div>
               <div className="flex justify-end gap-1" onClick={event => event.stopPropagation()}>
-                <Button variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={() => setViewClient(client)}><Eye className="mr-1 size-3.5" />View</Button>
-                <Button variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={() => handleOpenEdit(client)}><Pencil className="mr-1 size-3.5" />Edit</Button>
-                <Button variant="ghost" size="sm" className="h-8 px-2 text-xs text-red-600" onClick={() => setDeleteTarget(client)}><Trash2 className="mr-1 size-3.5" />Delete</Button>
+                <Button variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={() => setViewClient(client)}><Eye className="mr-1 size-3.5" />{t('common:actions.view')}</Button>
+                <Button variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={() => handleOpenEdit(client)}><Pencil className="mr-1 size-3.5" />{t('common:actions.edit')}</Button>
+                <Button variant="ghost" size="sm" className="h-8 px-2 text-xs text-red-600" onClick={() => setDeleteTarget(client)}><Trash2 className="mr-1 size-3.5" />{t('common:actions.delete')}</Button>
               </div>
             </CardContent>
           </Card>
@@ -789,24 +830,24 @@ export default function ClientsPage() {
           <Table>
             <TableHeader>
               <TableRow className="bg-muted/30">
-                <TableHead className="h-10 text-xs font-semibold">Client</TableHead>
-                <TableHead className="h-10 text-xs font-semibold hidden md:table-cell">Phone</TableHead>
-                <TableHead className="h-10 text-xs font-semibold hidden md:table-cell">Orders</TableHead>
-                <TableHead className="h-10 text-xs font-semibold hidden lg:table-cell">Governorate</TableHead>
-                <TableHead className="h-10 text-xs font-semibold hidden lg:table-cell">Brand</TableHead>
-                <TableHead className="h-10 text-xs font-semibold hidden lg:table-cell">Points</TableHead>
-                <TableHead className="h-10 text-xs font-semibold hidden md:table-cell">Source</TableHead>
-                <TableHead className="h-10 text-xs font-semibold">Status</TableHead>
-                <TableHead className="h-10 text-xs font-semibold text-center hidden md:table-cell">Returns</TableHead>
-                <TableHead className="h-10 text-xs font-semibold w-24 text-center">Actions</TableHead>
+                <TableHead className="h-10 text-xs font-semibold">{t('list.client')}</TableHead>
+                <TableHead className="h-10 text-xs font-semibold hidden md:table-cell">{t('list.phone')}</TableHead>
+                <TableHead className="h-10 text-xs font-semibold hidden md:table-cell">{t('list.orders')}</TableHead>
+                <TableHead className="h-10 text-xs font-semibold hidden lg:table-cell">{t('list.governorate')}</TableHead>
+                <TableHead className="h-10 text-xs font-semibold hidden lg:table-cell">{t('list.brand')}</TableHead>
+                <TableHead className="h-10 text-xs font-semibold hidden lg:table-cell">{t('list.points')}</TableHead>
+                <TableHead className="h-10 text-xs font-semibold hidden md:table-cell">{t('list.source')}</TableHead>
+                <TableHead className="h-10 text-xs font-semibold">{t('list.status')}</TableHead>
+                <TableHead className="h-10 text-xs font-semibold text-center hidden md:table-cell">{t('list.returns')}</TableHead>
+                <TableHead className="h-10 text-xs font-semibold w-24 text-center">{t('list.actions')}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {isLoading && (
-                <TableRow><TableCell colSpan={10} className="py-16 text-center text-muted-foreground"><Loader2 className="size-5 animate-spin inline mr-2" />Loading clients...</TableCell></TableRow>
+                <TableRow><TableCell colSpan={10} className="py-16 text-center text-muted-foreground"><Loader2 className="size-5 animate-spin inline mr-2" />{t('list.loading')}</TableCell></TableRow>
               )}
               {!isLoading && filtered.length === 0 && (
-                <TableRow><TableCell colSpan={10} className="text-center py-16 text-muted-foreground">No clients found.</TableCell></TableRow>
+                <TableRow><TableCell colSpan={10} className="text-center py-16 text-muted-foreground">{t('list.empty')}</TableCell></TableRow>
               )}
               {!isLoading && filtered.map(client => (
                 <TableRow key={client.id} className={`group hover:bg-muted/30 cursor-pointer transition-colors ${client.is_blocked ? 'bg-red-50/50' : ''}`} onClick={() => setViewClient(client)}>
@@ -866,15 +907,20 @@ export default function ClientsPage() {
       <AlertDialog open={!!deleteTarget} onOpenChange={() => setDeleteTarget(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete Client</AlertDialogTitle>
+            <AlertDialogTitle>{t('delete.title')}</AlertDialogTitle>
             <AlertDialogDescription>
-              Remove <strong>{deleteTarget?.full_name || deleteTarget?.email}</strong>? This cannot be undone.
+              <Trans
+                ns="clients"
+                i18nKey="delete.description"
+                values={{ name: deleteTarget?.full_name || deleteTarget?.email || '' }}
+                components={{ b: <strong /> }}
+              />
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{t('common:actions.cancel')}</AlertDialogCancel>
             <AlertDialogAction onClick={handleDelete} className="bg-red-600 hover:bg-red-700">
-              {deleteMutation.isPending ? 'Deleting...' : 'Delete'}
+              {deleteMutation.isPending ? t('delete.deleting') : t('common:actions.delete')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -885,28 +931,28 @@ export default function ClientsPage() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle className="flex items-center gap-2 text-red-700">
-              <ShieldAlert className="size-4" /> Block client
+              <ShieldAlert className="size-4" /> {t('block.title')}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              A blocked client shows a warning (with this reason) on every order they're on.
+              {t('block.description')}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <div className="space-y-1.5">
-            <Label htmlFor="block-reason" className="text-xs">Reason</Label>
+            <Label htmlFor="block-reason" className="text-xs">{t('block.reason')}</Label>
             <Textarea
               id="block-reason"
               value={blockReason}
               onChange={(e) => setBlockReason(e.target.value)}
-              placeholder="e.g. Repeated returns, fraud suspicion…"
+              placeholder={t('block.reasonPlaceholder')}
               className="min-h-20 text-sm resize-none"
               autoFocus
             />
-            <p className="text-[11px] text-muted-foreground">Optional — defaults to “Blocked manually.”</p>
+            <p className="text-[11px] text-muted-foreground">{t('block.reasonHint')}</p>
           </div>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{t('common:actions.cancel')}</AlertDialogCancel>
             <AlertDialogAction onClick={confirmBlock} className="bg-red-600 hover:bg-red-700">
-              {blockMutation.isPending ? 'Blocking…' : 'Block client'}
+              {blockMutation.isPending ? t('block.blocking') : t('block.confirm')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

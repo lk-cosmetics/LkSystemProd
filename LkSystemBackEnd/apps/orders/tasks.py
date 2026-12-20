@@ -21,7 +21,9 @@ import logging
 from datetime import timedelta
 from typing import Optional
 
-from django.utils import timezone
+from django.conf import settings
+from django.utils import timezone, translation
+from django.utils.translation import gettext as _
 
 logger = logging.getLogger(__name__)
 
@@ -240,9 +242,15 @@ def sync_orders_for_channel(
             except req_exc.Timeout:
                 raise
             except req_exc.RequestException as exc:
-                raise ConnectionError(
-                    f"WooCommerce request failed at page {page}: {exc}"
-                ) from exc
+                # Shown in the sync history: in the language of the user who
+                # started the sync (none for a scheduled run → English).
+                with translation.override(
+                    getattr(triggered_by, 'language', None) or settings.LANGUAGE_CODE
+                ):
+                    message = _('WooCommerce request failed at page %(page)s: %(error)s') % {
+                        'page': page, 'error': exc,
+                    }
+                raise ConnectionError(message) from exc
 
             if resp.status_code >= 400:
                 raise Exception(f"WC API error {resp.status_code}: {resp.text[:300]}")

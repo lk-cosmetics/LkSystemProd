@@ -1,5 +1,6 @@
 import { IconCirclePlusFilled, IconMail, type Icon } from '@tabler/icons-react';
 import { Link, useLocation } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -30,6 +31,7 @@ export function NavMain({
     page?: string;
   }[];
 }) {
+  const { t } = useTranslation('nav');
   const location = useLocation();
   const { user } = useAuthStore();
   const { isMobile, setOpenMobile } = useSidebar();
@@ -68,13 +70,13 @@ export function NavMain({
           <SidebarMenu>
             <SidebarMenuItem className="flex items-center gap-2">
               <SidebarMenuButton
-                tooltip="Quick Create"
+                tooltip={t('sidebar.quickCreate')}
                 className="bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground active:bg-primary/90 active:text-primary-foreground min-w-8 duration-200 ease-linear"
                 asChild
               >
                 <Link to="/dashboard/add-user" onClick={handleNavClick}>
                   <IconCirclePlusFilled />
-                  <span>Quick Create</span>
+                  <span>{t('sidebar.quickCreate')}</span>
                 </Link>
               </SidebarMenuButton>
               <Button
@@ -83,7 +85,7 @@ export function NavMain({
                 variant="outline"
               >
                 <IconMail />
-                <span className="sr-only">Inbox</span>
+                <span className="sr-only">{t('sidebar.inbox')}</span>
               </Button>
             </SidebarMenuItem>
           </SidebarMenu>
@@ -104,7 +106,7 @@ export function NavMain({
                 </SidebarMenuButton>
               ) : (
                 <SidebarMenuButton
-                  tooltip={`${item.title} (Coming soon)`}
+                  tooltip={t('sidebar.comingSoon', { title: item.title })}
                   disabled
                   aria-disabled="true"
                   className="cursor-not-allowed opacity-60"

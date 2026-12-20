@@ -6,6 +6,7 @@
 import { create } from 'zustand';
 import type { AuthState, LoginRequest, User } from '@/types';
 import { authService } from '@/services/auth.service';
+import i18n from '@/i18n';
 
 // Initialize user from localStorage (non-sensitive display data)
 function initializeUserFromStorage(): User | null {
@@ -37,7 +38,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       });
     } catch (error) {
       const errorMessage =
-        error instanceof Error ? error.message : 'Login failed';
+        error instanceof Error ? error.message : i18n.t('auth:errors.loginFailed');
 
       set({
         user: null,
@@ -103,7 +104,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       });
     } catch (error) {
       const message =
-        error instanceof Error ? error.message : 'Failed to switch workspace';
+        error instanceof Error ? error.message : i18n.t('common:userMenu.switchFailed');
       set({ isLoading: false, error: message });
       throw error;
     }

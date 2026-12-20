@@ -19,8 +19,19 @@ const PAYMENT_LABELS: Record<string, string> = {
   cod: 'Paiement à la livraison',
   cash_on_delivery: 'Paiement à la livraison',
 };
+// Web orders store the payment gateway *title* (often WooCommerce's English
+// default, e.g. "Cash on delivery"). The printed invoice is always French, so
+// the stock titles are translated here; any other title is printed as is.
+const PAYMENT_TITLES_FR: Record<string, string> = {
+  'cash on delivery': 'Paiement à la livraison',
+  'direct bank transfer': 'Virement bancaire',
+  'bank transfer': 'Virement bancaire',
+  'check payments': 'Chèque',
+  'cheque payments': 'Chèque',
+  'credit card': 'Carte bancaire',
+};
 const paymentLabel = (m?: string): string | undefined =>
-  m ? (PAYMENT_LABELS[m] ?? m) : undefined;
+  m ? (PAYMENT_LABELS[m] ?? PAYMENT_TITLES_FR[m.trim().toLowerCase()] ?? m) : undefined;
 
 function promotionLabel(catalogUnitPrice: number, chargedUnitPrice: number): string | undefined {
   if (catalogUnitPrice <= 0 || chargedUnitPrice <= 0 || chargedUnitPrice >= catalogUnitPrice) {

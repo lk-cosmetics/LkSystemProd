@@ -23,7 +23,10 @@ import {
   IconAddressBook,
   IconTruck,
   IconTruckDelivery,
+  type Icon,
 } from '@tabler/icons-react';
+import { useTranslation } from 'react-i18next';
+import type { ParseKeys } from 'i18next';
 import { NavMain } from '@/components/nav-main';
 import { NavSecondary } from '@/components/nav-secondary';
 import { NavUser } from '@/components/nav-user';
@@ -42,65 +45,77 @@ import { getMediaUrl } from '@/utils/helpers';
 // be hidden per role (Roles → Page Access) without touching permissions, so an
 // item is shown only when the user holds the capability AND the page isn't
 // hidden for them. ``My Orders`` shares the ``orders`` page key.
-const navMain = [
+// ``titleKey`` is a key of the ``nav`` namespace, translated at render so the
+// sidebar follows a language switch.
+interface NavEntry {
+  titleKey: ParseKeys<'nav'>;
+  url: string;
+  icon: Icon;
+  requiredPermissions?: string[];
+  page?: string;
+  cashierVisible?: boolean;
+  cashierOnly?: boolean;
+}
+
+const navMain: NavEntry[] = [
   {
-    title: 'Dashboard',
+    titleKey: 'pages.dashboard',
     url: '/dashboard',
     icon: IconDashboard,
     requiredPermissions: ['view_bi_dashboard'],
     page: 'dashboard',
   },
   {
-    title: 'Users',
+    titleKey: 'pages.users',
     url: '/dashboard/users',
     icon: IconUsers,
     requiredPermissions: ['view_users'],
     page: 'users',
   },
   {
-    title: 'Roles',
+    titleKey: 'pages.roles',
     url: '/dashboard/roles',
     icon: IconShield,
     requiredPermissions: ['view_roles'],
     page: 'roles',
   },
   {
-    title: 'Companies',
+    titleKey: 'pages.companies',
     url: '/dashboard/companies',
     icon: IconBuilding,
     requiredPermissions: ['view_company'],
     page: 'companies',
   },
   {
-    title: 'Brands',
+    titleKey: 'pages.brands',
     url: '/dashboard/brands',
     icon: IconTag,
     requiredPermissions: ['view_brands'],
     page: 'brands',
   },
   {
-    title: 'Sales Channels',
+    titleKey: 'pages.salesChannels',
     url: '/dashboard/sales-channels',
     icon: IconShoppingCart,
     requiredPermissions: ['view_sales_channels'],
     page: 'sales_channels',
   },
   {
-    title: 'Products',
+    titleKey: 'pages.products',
     url: '/dashboard/products',
     icon: IconPackage,
     requiredPermissions: ['view_products'],
     page: 'products',
   },
   {
-    title: 'Inventory',
+    titleKey: 'pages.inventory',
     url: '/dashboard/inventory',
     icon: IconBoxSeam,
     requiredPermissions: ['view_inventory'],
     page: 'inventory',
   },
   {
-    title: 'Manufacturing',
+    titleKey: 'pages.manufacturing',
     url: '/dashboard/manufacturing',
     icon: IconBuildingFactory,
     // Tied to the dedicated ``view_manufacturing`` permission so the
@@ -111,70 +126,70 @@ const navMain = [
     page: 'manufacturing',
   },
   {
-    title: 'Categories',
+    titleKey: 'pages.categories',
     url: '/dashboard/categories',
     icon: IconCategory,
     requiredPermissions: ['view_categories'],
     page: 'categories',
   },
   {
-    title: 'Promotions',
+    titleKey: 'pages.promotions',
     url: '/dashboard/promotions',
     icon: IconDiscount,
     requiredPermissions: ['view_promotions'],
     page: 'promotions',
   },
   {
-    title: 'Orders',
+    titleKey: 'pages.orders',
     url: '/dashboard/orders',
     icon: IconReceipt,
     requiredPermissions: ['view_orders'],
     page: 'orders',
   },
   {
-    title: 'My Orders',
+    titleKey: 'pages.myOrders',
     url: '/dashboard/my-orders',
     icon: IconClipboardCheck,
     requiredPermissions: ['view_orders'],
     page: 'orders',
   },
   {
-    title: 'Invoices',
+    titleKey: 'pages.invoices',
     url: '/dashboard/invoices',
     icon: IconFileInvoice,
     requiredPermissions: ['view_invoices'],
     page: 'invoices',
   },
   {
-    title: 'Clients',
+    titleKey: 'pages.clients',
     url: '/dashboard/clients',
     icon: IconUsersGroup,
     requiredPermissions: ['view_clients'],
     page: 'clients',
   },
   {
-    title: 'Partners',
+    titleKey: 'pages.partners',
     url: '/dashboard/partners',
     icon: IconAddressBook,
     requiredPermissions: ['view_partners'],
     page: 'partners',
   },
   {
-    title: 'Purchases',
+    titleKey: 'pages.purchases',
     url: '/dashboard/purchases',
     icon: IconTruck,
     requiredPermissions: ['view_purchases'],
     page: 'purchases',
   },
   {
-    title: 'Wholesale',
+    titleKey: 'pages.wholesale',
     url: '/dashboard/wholesale',
     icon: IconTruckDelivery,
     requiredPermissions: ['view_wholesale_sales'],
     page: 'wholesale',
   },
   {
-    title: 'POS',
+    titleKey: 'sidebar.pos',
     url: '/dashboard/pos',
     icon: IconCash,
     requiredPermissions: ['use_pos'],
@@ -183,9 +198,9 @@ const navMain = [
   },
 ];
 
-const navSecondary = [
+const navSecondary: NavEntry[] = [
   {
-    title: 'Settings',
+    titleKey: 'pages.settings',
     url: '/dashboard/settings',
     icon: IconSettings,
     requiredPermissions: ['view_settings'],
@@ -194,25 +209,26 @@ const navSecondary = [
   {
     // Cashier-only alias — same target page, friendlier label, only shown
     // when the user is in the cashier workspace.
-    title: 'Account',
+    titleKey: 'sidebar.account',
     url: '/dashboard/settings',
     icon: IconUserCircle,
     cashierVisible: true,
     cashierOnly: true,
   },
   {
-    title: 'Get Help',
+    titleKey: 'sidebar.getHelp',
     url: '#',
     icon: IconHelp,
   },
   {
-    title: 'Search',
+    titleKey: 'sidebar.search',
     url: '#',
     icon: IconSearch,
   },
 ];
 
 export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
+  const { t } = useTranslation('nav');
   const { user: currentUser } = useAuthStore();
   // Empty by default so NavUser falls back to the user's initials when there is
   // no real profile picture (instead of showing a placeholder face).
@@ -228,12 +244,19 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
 
   const userData = React.useMemo(
     () => ({
-      name: currentUser?.full_name || 'User',
-      email: currentUser?.email || 'No Email',
+      name: currentUser?.full_name || t('sidebar.defaultUserName'),
+      email: currentUser?.email || t('sidebar.noEmail'),
       avatar: avatarPath,
     }),
-    [currentUser?.full_name, currentUser?.email, avatarPath]
+    [currentUser?.full_name, currentUser?.email, avatarPath, t]
   );
+
+  // Translated on every render (cheap), so a language switch is immediate.
+  const mainItems = navMain.map(({ titleKey, ...item }) => ({ ...item, title: t(titleKey) }));
+  const secondaryItems = navSecondary.map(({ titleKey, ...item }) => ({
+    ...item,
+    title: t(titleKey),
+  }));
 
   // Current company's own logo; falls back to the default app logo. object-contain
   // + max constraints let any logo (square or wide) auto-fit the header neatly.
@@ -245,7 +268,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
       <SidebarHeader className="flex items-center justify-center p-3">
         <img
           src={companyLogo}
-          alt={currentUser?.company_name || 'Company logo'}
+          alt={currentUser?.company_name || t('sidebar.companyLogo')}
           className="max-h-20 max-w-full object-contain"
           onError={e => {
             const img = e.currentTarget as HTMLImageElement;
@@ -254,8 +277,8 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         />
       </SidebarHeader>
       <SidebarContent>
-        <NavMain items={navMain} />
-        <NavSecondary items={navSecondary} className="mt-auto" />
+        <NavMain items={mainItems} />
+        <NavSecondary items={secondaryItems} className="mt-auto" />
       </SidebarContent>
       <SidebarFooter>
         <NavUser user={userData} />

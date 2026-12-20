@@ -1,4 +1,5 @@
 import { useState, useCallback } from 'react';
+import i18n from '@/i18n';
 
 interface UseUserActionsProps<T> {
   initialUsers: T[];
@@ -44,11 +45,11 @@ export function useUserActions<T>({
         );
 
         if (onSuccess) {
-          onSuccess('User updated successfully!');
+          onSuccess(i18n.t('users:userActions.updated'));
         }
       } catch (err) {
         const error =
-          err instanceof Error ? err : new Error('Failed to update user');
+          err instanceof Error ? err : new Error(i18n.t('users:userActions.updateFailed'));
         setError(error);
         if (onError) {
           onError(error);
@@ -74,11 +75,11 @@ export function useUserActions<T>({
         setUsers(prev => prev.filter(u => getUserId(u) !== userId));
 
         if (onSuccess) {
-          onSuccess('User deleted successfully!');
+          onSuccess(i18n.t('users:userActions.deleted'));
         }
       } catch (err) {
         const error =
-          err instanceof Error ? err : new Error('Failed to delete user');
+          err instanceof Error ? err : new Error(i18n.t('users:userActions.deleteFailed'));
         setError(error);
         if (onError) {
           onError(error);
@@ -111,14 +112,16 @@ export function useUserActions<T>({
 
         if (onSuccess) {
           onSuccess(
-            `User ${newStatus === 'blocked' ? 'blocked' : 'unblocked'} successfully!`
+            newStatus === 'blocked'
+              ? i18n.t('users:userActions.blocked')
+              : i18n.t('users:userActions.unblocked')
           );
         }
       } catch (err) {
         const error =
           err instanceof Error
             ? err
-            : new Error('Failed to update user status');
+            : new Error(i18n.t('users:userActions.statusFailed'));
         setError(error);
         if (onError) {
           onError(error);
@@ -142,7 +145,7 @@ export function useUserActions<T>({
       // setUsers(fetchedUsers);
     } catch (err) {
       const error =
-        err instanceof Error ? err : new Error('Failed to fetch users');
+        err instanceof Error ? err : new Error(i18n.t('users:userActions.fetchFailed'));
       setError(error);
       if (onError) {
         onError(error);

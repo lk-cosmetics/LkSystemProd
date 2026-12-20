@@ -1,7 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { applyLanguage } from '@/i18n';
 import { calculatePOSPayment, roundTND } from './posPayment';
 
 describe('POS payment calculations', () => {
+  // The messages below are asserted in French, the default language.
+  beforeAll(() => applyLanguage('fr'));
+
   it('keeps Tunisian millimes exact instead of rounding 44.500 to 45', () => {
     const result = calculatePOSPayment({
       method: 'cash',

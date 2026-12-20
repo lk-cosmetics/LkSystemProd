@@ -1,4 +1,5 @@
 import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
+import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -21,11 +22,13 @@ interface Props {
   onPageChange: (page: number) => void;
   onPageSizeChange?: (size: number) => void;
   pageSizeOptions?: number[];
-  /** Optional label override, e.g. "products" → "1–10 of 42 products". */
-  itemLabel?: string;
+  /** What the rows are, e.g. "products" → "1–10 of 42 products". */
+  itemKind?: BIPaginationItemKind;
   /** Show a dim indicator while a background refetch is in flight. */
   isFetching?: boolean;
 }
+
+export type BIPaginationItemKind = 'rows' | 'products' | 'salesPoints';
 
 /**
  * Small, dependency-free pagination footer. Matches the shadcn visual
@@ -40,9 +43,10 @@ export function BIPagination({
   onPageChange,
   onPageSizeChange,
   pageSizeOptions = [10, 25, 50, 100],
-  itemLabel = 'rows',
+  itemKind = 'rows',
   isFetching = false,
 }: Props) {
+  const { t } = useTranslation(['dashboard', 'common']);
   const safeTotalPages = Math.max(1, totalPages);
   const safePage = Math.max(1, Math.min(page, safeTotalPages));
   const start = count === 0 ? 0 : (safePage - 1) * pageSize + 1;
@@ -55,14 +59,16 @@ export function BIPagination({
     <div className="flex flex-col gap-2 border-t px-4 py-2 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
       <div className="tabular-nums">
         {count === 0 ? (
-          <span>No {itemLabel}</span>
+          <span>{t(`pagination.empty.${itemKind}`)}</span>
         ) : (
           <>
             <span>{fmtNumber(start)}–{fmtNumber(end)}</span>
-            <span className="mx-1">of</span>
+            <span className="mx-1">{t('pagination.of')}</span>
             <span className="font-medium text-foreground">{fmtNumber(count)}</span>
-            <span className="ml-1">{itemLabel}</span>
-            {isFetching ? <span className="ml-2 opacity-60">· updating…</span> : null}
+            <span className="ml-1">{t(`pagination.items.${itemKind}`, { count })}</span>
+            {isFetching ? (
+              <span className="ml-2 opacity-60">· {t('pagination.updating')}</span>
+            ) : null}
           </>
         )}
       </div>
@@ -70,7 +76,7 @@ export function BIPagination({
       <div className="flex items-center gap-2">
         {onPageSizeChange ? (
           <div className="flex items-center gap-1.5">
-            <span>Rows</span>
+            <span>{t('pagination.rows')}</span>
             <Select
               value={String(pageSize)}
               onValueChange={v => onPageSizeChange(Number(v))}
@@ -96,7 +102,7 @@ export function BIPagination({
             className="h-7 w-7"
             disabled={!canPrev}
             onClick={() => canPrev && onPageChange(safePage - 1)}
-            aria-label="Previous page"
+            aria-label={t('common:pagination.previousPage')}
           >
             <IconChevronLeft className="size-4" />
           </Button>
@@ -109,7 +115,7 @@ export function BIPagination({
             className="h-7 w-7"
             disabled={!canNext}
             onClick={() => canNext && onPageChange(safePage + 1)}
-            aria-label="Next page"
+            aria-label={t('common:pagination.nextPage')}
           >
             <IconChevronRight className="size-4" />
           </Button>

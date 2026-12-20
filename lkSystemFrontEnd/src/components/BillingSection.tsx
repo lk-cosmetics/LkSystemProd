@@ -10,6 +10,7 @@
  */
 
 import { useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Pencil, X, Check, MapPin, User, Phone, Mail, Building2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -25,20 +26,14 @@ import type { OrderDetail, OrderEditRequest } from '@/types';
 /* CONSTANTS                                                                  */
 /* ═══════════════════════════════════════════════════════════════════════════ */
 
-const COUNTRIES = [
-  { code: 'TN', name: 'Tunisia' },
-  { code: 'DZ', name: 'Algeria' },
-  { code: 'MA', name: 'Morocco' },
-  { code: 'LY', name: 'Libya' },
-  { code: 'EG', name: 'Egypt' },
-  { code: 'SA', name: 'Saudi Arabia' },
-  { code: 'AE', name: 'United Arab Emirates' },
-  { code: 'FR', name: 'France' },
-  { code: 'DE', name: 'Germany' },
-  { code: 'US', name: 'United States' },
-  { code: 'GB', name: 'United Kingdom' },
-  { code: 'Other', name: 'Other' },
-];
+// Country codes stored on the order; names are translated at render
+// (`settings:billing.countries.<code>`).
+const COUNTRY_CODES = ['TN', 'DZ', 'MA', 'LY', 'EG', 'SA', 'AE', 'FR', 'DE', 'US', 'GB', 'Other'] as const;
+type CountryCode = (typeof COUNTRY_CODES)[number];
+
+function isCountryCode(code: string | null | undefined): code is CountryCode {
+  return (COUNTRY_CODES as readonly string[]).includes(code ?? '');
+}
 
 /* ═══════════════════════════════════════════════════════════════════════════ */
 /* VIEW MODE – Display Billing Information                                    */
@@ -51,8 +46,11 @@ export function BillingViewMode({
   order: OrderDetail;
   onEdit: () => void;
 }>) {
-  const fullName = `${order.billing_first_name} ${order.billing_last_name}`.trim() || 'Not provided';
-  const countryName = COUNTRIES.find(c => c.code === order.billing_country)?.name || order.billing_country || 'Not specified';
+  const { t } = useTranslation(['settings', 'common']);
+  const fullName = `${order.billing_first_name} ${order.billing_last_name}`.trim() || t('billing.notProvided');
+  const countryName = isCountryCode(order.billing_country)
+    ? t(`billing.countries.${order.billing_country}`)
+    : order.billing_country || t('billing.notSpecified');
 
   return (
     <Card className="overflow-hidden border-gray-200 shadow-sm hover:shadow-md transition-shadow">
@@ -62,8 +60,8 @@ export function BillingViewMode({
             <MapPin className="size-5 text-blue-600" />
           </div>
           <div>
-            <h3 className="text-sm font-semibold text-gray-900">Billing Information</h3>
-            <p className="text-xs text-gray-500 mt-0.5">Customer details and shipping address</p>
+            <h3 className="text-sm font-semibold text-gray-900">{t('billing.title')}</h3>
+            <p className="text-xs text-gray-500 mt-0.5">{t('billing.subtitle')}</p>
           </div>
         </div>
         <Button
@@ -72,7 +70,7 @@ export function BillingViewMode({
           onClick={onEdit}
           className="gap-1.5 h-8 text-blue-600 border-blue-200 hover:bg-blue-50"
         >
-          <Pencil className="size-3.5" /> Edit
+          <Pencil className="size-3.5" /> {t('common:actions.edit')}
         </Button>
       </div>
 
@@ -80,29 +78,29 @@ export function BillingViewMode({
         {/* Contact Information */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Full Name</p>
+            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">{t('billing.fullName')}</p>
             <p className="text-sm font-medium text-gray-900 flex items-center gap-2">
               <User className="size-4 text-gray-400" /> {fullName}
             </p>
           </div>
           {order.billing_company && (
             <div>
-              <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Company</p>
+              <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">{t('billing.company')}</p>
               <p className="text-sm font-medium text-gray-900 flex items-center gap-2">
                 <Building2 className="size-4 text-gray-400" /> {order.billing_company}
               </p>
             </div>
           )}
           <div>
-            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Email</p>
+            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">{t('billing.email')}</p>
             <p className="text-sm font-medium text-gray-900 flex items-center gap-2">
-              <Mail className="size-4 text-gray-400" /> {order.billing_email || 'Not provided'}
+              <Mail className="size-4 text-gray-400" /> {order.billing_email || t('billing.notProvided')}
             </p>
           </div>
           <div>
-            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Phone</p>
+            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">{t('billing.phone')}</p>
             <p className="text-sm font-medium text-gray-900 flex items-center gap-2">
-              <Phone className="size-4 text-gray-400" /> {order.billing_phone || 'Not provided'}
+              <Phone className="size-4 text-gray-400" /> {order.billing_phone || t('billing.notProvided')}
             </p>
           </div>
         </div>
@@ -111,7 +109,7 @@ export function BillingViewMode({
 
         {/* Address */}
         <div className="space-y-3">
-          <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Billing Address</h4>
+          <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide">{t('billing.address')}</h4>
           <div className="bg-gray-50 rounded-lg border border-gray-200 p-4 space-y-2 text-sm">
             <p className="text-gray-900 font-medium">
               {order.billing_address_1}
@@ -151,6 +149,7 @@ export function BillingEditMode({
   onSave: () => void;
   isSaving?: boolean;
 }>) {
+  const { t } = useTranslation(['settings', 'common']);
   // Form values – use editForm if available, otherwise use order values
   const formData = useMemo(() => ({
     billing_first_name: (editForm.billing_first_name ?? order.billing_first_name) || '',
@@ -175,55 +174,55 @@ export function BillingEditMode({
           <Pencil className="size-5 text-amber-600" />
         </div>
         <div>
-          <h3 className="text-sm font-semibold text-gray-900">Edit Billing Information</h3>
-          <p className="text-xs text-gray-600 mt-0.5">Update customer details and address</p>
+          <h3 className="text-sm font-semibold text-gray-900">{t('billing.editTitle')}</h3>
+          <p className="text-xs text-gray-600 mt-0.5">{t('billing.editSubtitle')}</p>
         </div>
       </div>
 
       <CardContent className="p-6 space-y-6">
         {/* Contact Section */}
         <div className="space-y-4">
-          <h4 className="text-xs font-semibold text-gray-600 uppercase tracking-wide">Contact Information</h4>
+          <h4 className="text-xs font-semibold text-gray-600 uppercase tracking-wide">{t('billing.contact')}</h4>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <Label className="text-xs font-semibold text-gray-700 mb-1.5 block">First Name</Label>
+              <Label className="text-xs font-semibold text-gray-700 mb-1.5 block">{t('billing.firstName')}</Label>
               <Input
                 value={formData.billing_first_name}
                 onChange={e => onUpdate('billing_first_name', e.target.value)}
-                placeholder="First name"
+                placeholder={t('billing.firstNamePlaceholder')}
                 className="h-9 text-sm"
               />
             </div>
             <div>
-              <Label className="text-xs font-semibold text-gray-700 mb-1.5 block">Last Name</Label>
+              <Label className="text-xs font-semibold text-gray-700 mb-1.5 block">{t('billing.lastName')}</Label>
               <Input
                 value={formData.billing_last_name}
                 onChange={e => onUpdate('billing_last_name', e.target.value)}
-                placeholder="Last name"
+                placeholder={t('billing.lastNamePlaceholder')}
                 className="h-9 text-sm"
               />
             </div>
             <div className="sm:col-span-2">
-              <Label className="text-xs font-semibold text-gray-700 mb-1.5 block">Company (Optional)</Label>
+              <Label className="text-xs font-semibold text-gray-700 mb-1.5 block">{t('billing.companyOptional')}</Label>
               <Input
                 value={formData.billing_company}
                 onChange={e => onUpdate('billing_company', e.target.value)}
-                placeholder="Company name"
+                placeholder={t('billing.companyPlaceholder')}
                 className="h-9 text-sm"
               />
             </div>
             <div>
-              <Label className="text-xs font-semibold text-gray-700 mb-1.5 block">Email</Label>
+              <Label className="text-xs font-semibold text-gray-700 mb-1.5 block">{t('billing.email')}</Label>
               <Input
                 type="email"
                 value={formData.billing_email}
                 onChange={e => onUpdate('billing_email', e.target.value)}
-                placeholder="example@email.com"
+                placeholder={t('billing.emailPlaceholder')}
                 className="h-9 text-sm"
               />
             </div>
             <div>
-              <Label className="text-xs font-semibold text-gray-700 mb-1.5 block">Phone</Label>
+              <Label className="text-xs font-semibold text-gray-700 mb-1.5 block">{t('billing.phone')}</Label>
               <Input
                 value={formData.billing_phone}
                 onChange={e => onUpdate('billing_phone', e.target.value)}
@@ -238,29 +237,29 @@ export function BillingEditMode({
 
         {/* Address Section */}
         <div className="space-y-4">
-          <h4 className="text-xs font-semibold text-gray-600 uppercase tracking-wide">Billing Address</h4>
+          <h4 className="text-xs font-semibold text-gray-600 uppercase tracking-wide">{t('billing.address')}</h4>
           <div className="space-y-4">
             <div>
-              <Label className="text-xs font-semibold text-gray-700 mb-1.5 block">Street Address</Label>
+              <Label className="text-xs font-semibold text-gray-700 mb-1.5 block">{t('billing.street')}</Label>
               <Input
                 value={formData.billing_address_1}
                 onChange={e => onUpdate('billing_address_1', e.target.value)}
-                placeholder="123 Main Street"
+                placeholder={t('billing.streetPlaceholder')}
                 className="h-9 text-sm"
               />
             </div>
             <div>
-              <Label className="text-xs font-semibold text-gray-700 mb-1.5 block">Address Line 2 (Optional)</Label>
+              <Label className="text-xs font-semibold text-gray-700 mb-1.5 block">{t('billing.address2')}</Label>
               <Input
                 value={formData.billing_address_2}
                 onChange={e => onUpdate('billing_address_2', e.target.value)}
-                placeholder="Apartment, suite, etc."
+                placeholder={t('billing.address2Placeholder')}
                 className="h-9 text-sm"
               />
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <Label className="text-xs font-semibold text-gray-700 mb-1.5 block">City</Label>
+                <Label className="text-xs font-semibold text-gray-700 mb-1.5 block">{t('billing.city')}</Label>
                 <Input
                   value={formData.billing_city}
                   onChange={e => onUpdate('billing_city', e.target.value)}
@@ -269,18 +268,18 @@ export function BillingEditMode({
                 />
               </div>
               <div>
-                <Label className="text-xs font-semibold text-gray-700 mb-1.5 block">State/Province (Optional)</Label>
+                <Label className="text-xs font-semibold text-gray-700 mb-1.5 block">{t('billing.state')}</Label>
                 <Input
                   value={formData.billing_state}
                   onChange={e => onUpdate('billing_state', e.target.value)}
-                  placeholder="State"
+                  placeholder={t('billing.statePlaceholder')}
                   className="h-9 text-sm"
                 />
               </div>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <Label className="text-xs font-semibold text-gray-700 mb-1.5 block">Postal Code</Label>
+                <Label className="text-xs font-semibold text-gray-700 mb-1.5 block">{t('billing.postcode')}</Label>
                 <Input
                   value={formData.billing_postcode}
                   onChange={e => onUpdate('billing_postcode', e.target.value)}
@@ -289,14 +288,14 @@ export function BillingEditMode({
                 />
               </div>
               <div>
-                <Label className="text-xs font-semibold text-gray-700 mb-1.5 block">Country</Label>
+                <Label className="text-xs font-semibold text-gray-700 mb-1.5 block">{t('billing.country')}</Label>
                 <Select value={formData.billing_country} onValueChange={v => onUpdate('billing_country', v)}>
                   <SelectTrigger className="h-9 text-sm">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {COUNTRIES.map(c => (
-                      <SelectItem key={c.code} value={c.code}>{c.name}</SelectItem>
+                    {COUNTRY_CODES.map(code => (
+                      <SelectItem key={code} value={code}>{t(`billing.countries.${code}`)}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
@@ -313,7 +312,7 @@ export function BillingEditMode({
             disabled={isSaving}
             className="gap-1.5 h-9"
           >
-            <X className="size-4" /> Cancel
+            <X className="size-4" /> {t('common:actions.cancel')}
           </Button>
           <Button
             onClick={onSave}
@@ -321,7 +320,7 @@ export function BillingEditMode({
             className="gap-1.5 h-9 bg-blue-600 hover:bg-blue-700 text-white"
           >
             <Check className="size-4" />
-            {isSaving ? 'Saving...' : 'Save Changes'}
+            {isSaving ? t('common:states.saving') : t('common:actions.saveChanges')}
           </Button>
         </div>
       </CardContent>

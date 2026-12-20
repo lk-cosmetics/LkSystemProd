@@ -17,6 +17,7 @@ module is only about "may this user do X to this order".
 
 from __future__ import annotations
 
+from django.utils.translation import gettext as _
 from rest_framework.exceptions import PermissionDenied
 
 from apps.rbac.services import PermissionService
@@ -44,7 +45,7 @@ def require_order_permission(user, codename: str, order: Order | None = None) ->
     else:
         has_perm = PermissionService.has_permission(user, codename)
     if not has_perm:
-        raise PermissionDenied('You do not have permission to perform this action.')
+        raise PermissionDenied(_('You do not have permission to perform this action.'))
 
 
 def permission_for_edit(order: Order) -> str:

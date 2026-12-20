@@ -3,6 +3,7 @@
  */
 
 import { API_CONFIG } from './constants';
+import { intlLocale } from '@/i18n/format';
 
 /**
  * Gets the full URL for a media/image file from the backend.
@@ -72,7 +73,8 @@ export function cn(...inputs: (string | undefined | null | boolean)[]): string {
 }
 
 /**
- * Formats a date string to a readable format
+ * Formats a date string to a readable format, in the interface language
+ * ("15 December 2026" / "15 décembre 2026").
  */
 export function formatDate(
   date: string | Date,
@@ -80,7 +82,7 @@ export function formatDate(
 ): string {
   const dateObj = typeof date === 'string' ? new Date(date) : date;
 
-  return new Intl.DateTimeFormat('en-US', {
+  return new Intl.DateTimeFormat(intlLocale(), {
     year: 'numeric',
     month: 'long',
     day: 'numeric',

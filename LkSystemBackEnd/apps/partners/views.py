@@ -26,6 +26,7 @@ Documents and payments are listed only for the document types the user may
 view, so a role with only the Purchases page never sees wholesale figures.
 """
 
+from django.utils.translation import gettext as _
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -91,7 +92,7 @@ def _parse_date(value):
     try:
         return date.fromisoformat(value)
     except ValueError:
-        raise ValidationError({'detail': f'Invalid date: {value}. Use YYYY-MM-DD.'})
+        raise ValidationError({'detail': _('Invalid date: %(value)s. Use YYYY-MM-DD.') % {'value': value}})
 
 
 class CompanyScopedMixin:
@@ -109,13 +110,13 @@ class CompanyScopedMixin:
     def active_company(self):
         company = self.request.user.current_company
         if company is None:
-            raise ValidationError({'detail': 'Select a company workspace first.'})
+            raise ValidationError({'detail': _('Select a company workspace first.')})
         return company
 
     def require(self, codename: str):
         permission = require_permission(codename)()
         if not permission.has_permission(self.request, self):
-            raise PermissionDenied('You do not have permission to perform this action.')
+            raise PermissionDenied(_('You do not have permission to perform this action.'))
 
     @staticmethod
     def business_error(exc: PartnerError):
@@ -207,7 +208,7 @@ class PartnerViewSet(CompanyScopedMixin, ActionPermissionMixin, viewsets.ModelVi
         partner = self.get_object()
         if partner.documents.exists():
             return Response(
-                {'detail': 'This partner has documents. Deactivate it instead of deleting it.'},
+                {'detail': _('This partner has documents. Deactivate it instead of deleting it.')},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         partner.delete()
@@ -332,14 +333,14 @@ class PartnerDocumentViewSet(DocumentAccessMixin, CompanyScopedMixin, viewsets.M
             from apps.rbac.services import visible_sales_channel_ids
             allowed = visible_sales_channel_ids(self.request.user)
             if allowed is not None and channel.id not in allowed:
-                raise ValidationError({'sales_channel': 'This warehouse is outside your scope.'})
+                raise ValidationError({'sales_channel': _('This warehouse is outside your scope.')})
         return data, lines
 
     def create(self, request, *args, **kwargs):
         data, lines = self._input(partial=False)
         doc_type = data.get('doc_type')
         if doc_type not in DOC_PERMISSION:
-            return Response({'doc_type': ['Choose a purchase or a wholesale sale.']}, status=400)
+            return Response({'doc_type': [_('Choose a purchase or a wholesale sale.')]}, status=400)
         self.require(DOC_PERMISSION[doc_type])
         try:
             document = PartnerDocumentService.save_draft(
@@ -376,7 +377,7 @@ class PartnerDocumentViewSet(DocumentAccessMixin, CompanyScopedMixin, viewsets.M
         self.require(DOC_PERMISSION[document.doc_type])
         if document.status != PartnerDocument.Status.DRAFT:
             return Response(
-                {'detail': 'Only a draft can be deleted. Cancel a validated document instead.'},
+                {'detail': _('Only a draft can be deleted. Cancel a validated document instead.')},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         document.delete()
@@ -464,7 +465,7 @@ class PartnerPaymentViewSet(
         document = data.pop('document')
         visible = PartnerDocument.objects.filter(pk=document.pk, doc_type__in=self.viewable_doc_types())
         if not self.scope(visible).exists():
-            return Response({'document': ['Document not found.']}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'document': [_('Document not found.')]}, status=status.HTTP_400_BAD_REQUEST)
         try:
             payment = PartnerPaymentService.record(document, data=data, actor=request.user)
         except PartnerError as exc:
@@ -521,7 +522,7 @@ class PartnerAttachmentViewSet(
         try:
             handle = attachment.file.open('rb')
         except (FileNotFoundError, OSError):
-            return Response({'detail': 'This file is missing on the server.'}, status=status.HTTP_404_NOT_FOUND)
+            return Response({'detail': _('This file is missing on the server.')}, status=status.HTTP_404_NOT_FOUND)
         response = FileResponse(handle, content_type=attachment.content_type, filename=attachment.original_name)
         response['Cache-Control'] = 'private, no-store'
         response['X-Content-Type-Options'] = 'nosniff'
@@ -552,7 +553,7 @@ class PartnerSettingsView(CompanyScopedMixin, APIView):
     def patch(self, request):
         company = self.active_company()
         with transaction.atomic():
-            row, _ = PartnerSettings.objects.select_for_update().get_or_create(company=company)
+            row, _created = PartnerSettings.objects.select_for_update().get_or_create(company=company)
             serializer = PartnerSettingsSerializer(row, data=request.data, partial=True)
             serializer.is_valid(raise_exception=True)
             serializer.save(updated_by=request.user)

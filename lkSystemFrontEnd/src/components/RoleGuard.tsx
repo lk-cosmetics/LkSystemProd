@@ -11,6 +11,8 @@
 
 import { type ReactNode } from 'react';
 import { Navigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import { Trans } from '@/i18n/Trans';
 import { Ban } from 'lucide-react';
 import { useAuthStore } from '@/store/authStore';
 import {
@@ -54,6 +56,7 @@ export default function RoleGuard({
   showAccessDenied = true,
 }: RoleGuardProps) {
   const { user, isAuthenticated } = useAuthStore();
+  const { t } = useTranslation('nav');
 
   if (!isAuthenticated) {
     return <Navigate to="/login" replace />;
@@ -64,7 +67,7 @@ export default function RoleGuard({
   // denied the Orders page keeps create_orders for POS but can't open Orders.
   if (isPageHidden(user, page)) {
     return showAccessDenied ? (
-      <AccessDenied message="This page isn't available for your role." />
+      <AccessDenied message={<Trans t={t} i18nKey="accessDenied.pageHidden" />} />
     ) : (
       <Navigate to={redirectTo} replace />
     );
@@ -76,9 +79,12 @@ export default function RoleGuard({
       return showAccessDenied ? (
         <AccessDenied
           message={
-            <>
-              You need the <strong>{requiredPermission}</strong> permission.
-            </>
+            <Trans
+              t={t}
+              i18nKey="accessDenied.needPermission"
+              values={{ permission: requiredPermission }}
+              components={{ b: <strong /> }}
+            />
           }
         />
       ) : (
@@ -96,10 +102,16 @@ export default function RoleGuard({
       return showAccessDenied ? (
         <AccessDenied
           message={
-            <>
-              You need {requireAll ? 'all of' : 'one of'}:{' '}
-              <strong>{requiredPermissions.join(', ')}</strong>
-            </>
+            <Trans
+              t={t}
+              i18nKey={
+                requireAll
+                  ? 'accessDenied.needAllPermissions'
+                  : 'accessDenied.needAnyPermission'
+              }
+              values={{ list: requiredPermissions.join(', ') }}
+              components={{ b: <strong /> }}
+            />
           }
         />
       ) : (
@@ -113,9 +125,12 @@ export default function RoleGuard({
     return showAccessDenied ? (
       <AccessDenied
         message={
-          <>
-            You need the <strong>{requiredRole}</strong> role.
-          </>
+          <Trans
+            t={t}
+            i18nKey="accessDenied.needRole"
+            values={{ role: requiredRole }}
+            components={{ b: <strong /> }}
+          />
         }
       />
     ) : (
@@ -132,10 +147,14 @@ export default function RoleGuard({
       return showAccessDenied ? (
         <AccessDenied
           message={
-            <>
-              You need {requireAll ? 'all of' : 'one of'}:{' '}
-              <strong>{requiredRoles.join(', ')}</strong>
-            </>
+            <Trans
+              t={t}
+              i18nKey={
+                requireAll ? 'accessDenied.needAllRoles' : 'accessDenied.needAnyRole'
+              }
+              values={{ list: requiredRoles.join(', ') }}
+              components={{ b: <strong /> }}
+            />
           }
         />
       ) : (
@@ -150,13 +169,14 @@ export default function RoleGuard({
 /* ── Access Denied card ─────────────────────────────────────────────── */
 
 function AccessDenied({ message }: { message: ReactNode }) {
+  const { t } = useTranslation('nav');
   return (
     <div className="flex flex-1 items-center justify-center p-4">
       <Card className="p-8 max-w-md text-center">
         <Ban className="size-16 mx-auto text-red-500 mb-4" />
-        <h2 className="text-2xl font-bold mb-2">Access Denied</h2>
+        <h2 className="text-2xl font-bold mb-2">{t('accessDenied.title')}</h2>
         <p className="text-muted-foreground mb-4">{message}</p>
-        <Button onClick={() => window.history.back()}>Go Back</Button>
+        <Button onClick={() => window.history.back()}>{t('actions.goBack')}</Button>
       </Card>
     </div>
   );

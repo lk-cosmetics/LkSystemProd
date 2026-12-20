@@ -16,9 +16,12 @@ import {
 import { Input } from '@/components/ui/input';
 import { useState, FormEvent } from 'react';
 import { Link } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import { Trans } from '@/i18n/Trans';
 import { authService } from '@/services/auth.service';
 
 export default function ForgotPasswordPage() {
+  const { t } = useTranslation('auth');
   const [email, setEmail] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -34,9 +37,7 @@ export default function ForgotPasswordPage() {
       setSuccess(true);
     } catch (err) {
       const error = err as Error;
-      setError(
-        error.message || 'Failed to send reset email. Please try again.'
-      );
+      setError(error.message || t('errors.resetEmailFailed'));
     } finally {
       setIsLoading(false);
     }
@@ -48,19 +49,23 @@ export default function ForgotPasswordPage() {
         <div className="w-full max-w-sm">
           <Card>
             <CardHeader>
-              <CardTitle>Check your email</CardTitle>
+              <CardTitle>{t('forgot.sentTitle')}</CardTitle>
               <CardDescription>
-                We've sent a password reset link to <strong>{email}</strong>
+                <Trans
+                  t={t}
+                  i18nKey="forgot.sentDescription"
+                  values={{ email }}
+                  components={{ b: <strong /> }}
+                />
               </CardDescription>
             </CardHeader>
             <CardContent>
               <div className="flex flex-col gap-4">
                 <p className="text-sm text-muted-foreground">
-                  Didn't receive the email? Check your spam folder or try again
-                  with a different email address.
+                  {t('forgot.notReceived')}
                 </p>
                 <p className="text-sm text-muted-foreground">
-                  The reset link will expire in 1 hour.
+                  {t('forgot.expiry')}
                 </p>
                 <div className="flex flex-col gap-2">
                   <Button
@@ -70,11 +75,11 @@ export default function ForgotPasswordPage() {
                       setEmail('');
                     }}
                   >
-                    Try another email
+                    {t('forgot.tryAnother')}
                   </Button>
                   <Link to="/login">
                     <Button variant="ghost" className="w-full">
-                      Back to login
+                      {t('links.backToLogin')}
                     </Button>
                   </Link>
                 </div>
@@ -92,11 +97,8 @@ export default function ForgotPasswordPage() {
         <div className={cn('flex flex-col gap-6')}>
           <Card>
             <CardHeader>
-              <CardTitle>Forgot your password?</CardTitle>
-              <CardDescription>
-                Enter your email address and we'll send you a link to reset your
-                password
-              </CardDescription>
+              <CardTitle>{t('forgot.title')}</CardTitle>
+              <CardDescription>{t('forgot.description')}</CardDescription>
             </CardHeader>
             <CardContent>
               <form onSubmit={handleSubmit}>
@@ -110,18 +112,18 @@ export default function ForgotPasswordPage() {
                   )}
 
                   <Field>
-                    <FieldLabel htmlFor="email">Email address</FieldLabel>
+                    <FieldLabel htmlFor="email">{t('forgot.emailLabel')}</FieldLabel>
                     <Input
                       id="email"
                       type="email"
-                      placeholder="Enter your email"
+                      placeholder={t('forgot.emailPlaceholder')}
                       required
                       value={email}
                       onChange={e => setEmail(e.target.value)}
                       disabled={isLoading}
                     />
                     <FieldDescription>
-                      Enter the email associated with your account
+                      {t('forgot.emailHint')}
                     </FieldDescription>
                   </Field>
 
@@ -131,14 +133,14 @@ export default function ForgotPasswordPage() {
                       disabled={isLoading}
                       className="w-full"
                     >
-                      {isLoading ? 'Sending...' : 'Send reset link'}
+                      {isLoading ? t('forgot.submitting') : t('forgot.submit')}
                     </Button>
                     <div className="text-center mt-4">
                       <Link
                         to="/login"
                         className="text-sm underline-offset-4 hover:underline"
                       >
-                        Back to login
+                        {t('links.backToLogin')}
                       </Link>
                     </div>
                   </Field>

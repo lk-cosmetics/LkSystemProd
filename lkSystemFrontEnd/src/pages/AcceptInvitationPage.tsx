@@ -19,8 +19,12 @@ import { useState, useEffect, FormEvent } from 'react';
 import { Link, useSearchParams, useNavigate } from 'react-router-dom';
 import { apiClient } from '@/services/axios';
 import { Building2, Shield } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { Trans } from '@/i18n/Trans';
+import i18n from '@/i18n';
 
 export default function AcceptInvitationPage() {
+  const { t } = useTranslation(['auth', 'common']);
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const token = searchParams.get('token') || '';
@@ -46,7 +50,7 @@ export default function AcceptInvitationPage() {
   useEffect(() => {
     const validateToken = async () => {
       if (!token || !emailFromUrl) {
-        setError('Invalid invitation link. Please contact your administrator.');
+        setError(i18n.t('auth:invitation.missingLink'));
         setIsValidating(false);
         return;
       }
@@ -61,7 +65,7 @@ export default function AcceptInvitationPage() {
         setCompanyName(response.data.company_name || '');
       } catch {
         setTokenValid(false);
-        setError('This invitation link is invalid or has expired.');
+        setError(i18n.t('auth:invitation.expired'));
       } finally {
         setIsValidating(false);
       }
@@ -75,22 +79,22 @@ export default function AcceptInvitationPage() {
     setError(null);
 
     if (!firstName.trim() || !lastName.trim()) {
-      setError('First name and last name are required.');
+      setError(t('invitation.namesRequired'));
       return;
     }
 
     if (password !== confirmPassword) {
-      setError('Passwords do not match.');
+      setError(t('password.mismatch'));
       return;
     }
 
     if (password.length < 8) {
-      setError('Password must be at least 8 characters long.');
+      setError(t('password.tooShort'));
       return;
     }
 
     if (/^\d+$/.test(password)) {
-      setError('Password cannot be entirely numeric.');
+      setError(t('password.numeric'));
       return;
     }
 
@@ -109,16 +113,36 @@ export default function AcceptInvitationPage() {
       setSuccess(true);
     } catch (err: any) {
       const data = err?.response?.data;
+      // The messages come translated from the server; only the field names
+      // are mapped to the labels of this form.
+      const fieldLabel = (key: string): string => {
+        switch (key) {
+          case 'first_name':
+            return t('invitation.firstName');
+          case 'last_name':
+            return t('invitation.lastName');
+          case 'password':
+            return t('invitation.password');
+          case 'password_confirm':
+            return t('invitation.confirmPassword');
+          case 'email':
+            return t('common:fields.email');
+          default:
+            return key;
+        }
+      };
       if (data && typeof data === 'object') {
         const messages = Object.entries(data)
           .map(([key, val]) => {
             const msg = Array.isArray(val) ? val.join(', ') : String(val);
-            return key === 'non_field_errors' ? msg : `${key}: ${msg}`;
+            return key === 'non_field_errors' || key === 'detail'
+              ? msg
+              : t('invitation.fieldError', { field: fieldLabel(key), message: msg });
           })
           .join('\n');
-        setError(messages || 'Failed to create account.');
+        setError(messages || t('invitation.failed'));
       } else {
-        setError('Failed to create account. Please try again.');
+        setError(t('invitation.failedRetry'));
       }
     } finally {
       setIsLoading(false);
@@ -132,10 +156,8 @@ export default function AcceptInvitationPage() {
         <div className="w-full max-w-md">
           <Card>
             <CardHeader>
-              <CardTitle>Validating invitation...</CardTitle>
-              <CardDescription>
-                Please wait while we verify your invitation link
-              </CardDescription>
+              <CardTitle>{t('invitation.validatingTitle')}</CardTitle>
+              <CardDescription>{t('invitation.validatingDescription')}</CardDescription>
             </CardHeader>
             <CardContent>
               <div className="flex justify-center py-8">
@@ -155,20 +177,19 @@ export default function AcceptInvitationPage() {
         <div className="w-full max-w-md">
           <Card>
             <CardHeader>
-              <CardTitle>Invalid invitation</CardTitle>
+              <CardTitle>{t('invitation.invalidTitle')}</CardTitle>
               <CardDescription>
-                {error || 'This invitation link is invalid or has expired.'}
+                {error || t('invitation.expired')}
               </CardDescription>
             </CardHeader>
             <CardContent>
               <div className="flex flex-col gap-4">
                 <p className="text-sm text-muted-foreground">
-                  Invitation links expire after 72 hours. Please contact your
-                  administrator to receive a new invitation.
+                  {t('invitation.expiryNote')}
                 </p>
                 <Link to="/login">
                   <Button variant="ghost" className="w-full">
-                    Go to login
+                    {t('links.goToLogin')}
                   </Button>
                 </Link>
               </div>
@@ -186,28 +207,36 @@ export default function AcceptInvitationPage() {
         <div className="w-full max-w-md">
           <Card>
             <CardHeader>
-              <CardTitle>Account created!</CardTitle>
-              <CardDescription>
-                Your account has been set up successfully
-              </CardDescription>
+              <CardTitle>{t('invitation.successTitle')}</CardTitle>
+              <CardDescription>{t('invitation.successDescription')}</CardDescription>
             </CardHeader>
             <CardContent>
               <div className="flex flex-col gap-4">
                 <div className="rounded-md bg-green-50 dark:bg-green-900/20 p-4 space-y-2">
                   <p className="text-sm text-green-800 dark:text-green-200">
-                    Welcome to <strong>{companyName}</strong>!
+                    <Trans
+                      t={t}
+                      i18nKey="invitation.welcome"
+                      values={{ company: companyName }}
+                      components={{ b: <strong /> }}
+                    />
                   </p>
                   {matricule && (
                     <p className="text-sm text-green-800 dark:text-green-200">
-                      Your matricule: <code className="font-mono font-bold">{matricule}</code>
+                      <Trans
+                        t={t}
+                        i18nKey="invitation.yourMatricule"
+                        values={{ matricule }}
+                        components={{ code: <code className="font-mono font-bold" /> }}
+                      />
                     </p>
                   )}
                   <p className="text-sm text-green-800 dark:text-green-200">
-                    You can now log in with your email and password.
+                    {t('invitation.canLogin')}
                   </p>
                 </div>
                 <Button onClick={() => navigate('/login')} className="w-full">
-                  Go to login
+                  {t('links.goToLogin')}
                 </Button>
               </div>
             </CardContent>
@@ -224,9 +253,14 @@ export default function AcceptInvitationPage() {
         <div className={cn('flex flex-col gap-6')}>
           <Card>
             <CardHeader>
-              <CardTitle>Complete your registration</CardTitle>
+              <CardTitle>{t('invitation.title')}</CardTitle>
               <CardDescription>
-                You've been invited to join <strong>{companyName}</strong>
+                <Trans
+                  t={t}
+                  i18nKey="invitation.invited"
+                  values={{ company: companyName }}
+                  components={{ b: <strong /> }}
+                />
               </CardDescription>
               <div className="flex gap-2 pt-2">
                 <Badge variant="secondary" className="gap-1">
@@ -252,16 +286,21 @@ export default function AcceptInvitationPage() {
 
                   <div className="rounded-md bg-muted/50 p-3">
                     <p className="text-sm text-muted-foreground">
-                      Email: <strong>{emailFromUrl}</strong>
+                      <Trans
+                        t={t}
+                        i18nKey="invitation.emailLine"
+                        values={{ email: emailFromUrl }}
+                        components={{ b: <strong /> }}
+                      />
                     </p>
                   </div>
 
                   <div className="grid grid-cols-2 gap-4">
                     <Field>
-                      <FieldLabel htmlFor="firstName">First name</FieldLabel>
+                      <FieldLabel htmlFor="firstName">{t('invitation.firstName')}</FieldLabel>
                       <Input
                         id="firstName"
-                        placeholder="John"
+                        placeholder={t('invitation.firstNamePlaceholder')}
                         required
                         value={firstName}
                         onChange={e => setFirstName(e.target.value)}
@@ -269,10 +308,10 @@ export default function AcceptInvitationPage() {
                       />
                     </Field>
                     <Field>
-                      <FieldLabel htmlFor="lastName">Last name</FieldLabel>
+                      <FieldLabel htmlFor="lastName">{t('invitation.lastName')}</FieldLabel>
                       <Input
                         id="lastName"
-                        placeholder="Doe"
+                        placeholder={t('invitation.lastNamePlaceholder')}
                         required
                         value={lastName}
                         onChange={e => setLastName(e.target.value)}
@@ -282,11 +321,11 @@ export default function AcceptInvitationPage() {
                   </div>
 
                   <Field>
-                    <FieldLabel htmlFor="password">Password</FieldLabel>
+                    <FieldLabel htmlFor="password">{t('invitation.password')}</FieldLabel>
                     <Input
                       id="password"
                       type="password"
-                      placeholder="Create a password"
+                      placeholder={t('invitation.passwordPlaceholder')}
                       required
                       value={password}
                       onChange={e => setPassword(e.target.value)}
@@ -294,18 +333,18 @@ export default function AcceptInvitationPage() {
                       minLength={8}
                     />
                     <FieldDescription>
-                      Min 8 characters, not all numbers
+                      {t('invitation.rules')}
                     </FieldDescription>
                   </Field>
 
                   <Field>
                     <FieldLabel htmlFor="confirmPassword">
-                      Confirm password
+                      {t('invitation.confirmPassword')}
                     </FieldLabel>
                     <Input
                       id="confirmPassword"
                       type="password"
-                      placeholder="Confirm your password"
+                      placeholder={t('invitation.confirmPlaceholder')}
                       required
                       value={confirmPassword}
                       onChange={e => setConfirmPassword(e.target.value)}
@@ -320,14 +359,14 @@ export default function AcceptInvitationPage() {
                       disabled={isLoading}
                       className="w-full"
                     >
-                      {isLoading ? 'Creating account...' : 'Create account'}
+                      {isLoading ? t('invitation.submitting') : t('invitation.submit')}
                     </Button>
                     <div className="text-center mt-4">
                       <Link
                         to="/login"
                         className="text-sm underline-offset-4 hover:underline"
                       >
-                        Already have an account? Log in
+                        {t('invitation.haveAccount')}
                       </Link>
                     </div>
                   </Field>

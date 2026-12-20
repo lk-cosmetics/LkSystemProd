@@ -1,4 +1,5 @@
 import { X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -21,6 +22,7 @@ export function POSCalculator({
   onAmountChange,
   compact = false,
 }: POSCalculatorProps) {
+  const { t } = useTranslation('posUi');
   const normalizedTotal = roundTND(total);
   const normalizedAmountReceived = roundTND(amountReceived);
   const change = roundTND(normalizedAmountReceived - normalizedTotal);
@@ -31,14 +33,16 @@ export function POSCalculator({
   return (
     <div className={`${compact ? 'space-y-2 p-2.5' : 'space-y-2.5 p-3'} rounded-lg bg-muted/50 border`}>
       <div className="flex items-center justify-between">
-        <Label className="text-xs font-medium">Amount Received</Label>
+        <Label className="text-xs font-medium">
+          {t('calculator.amountReceived')}
+        </Label>
         {amountReceived > 0 && (
           <Button
             variant="ghost"
             size="icon-xs"
             className="size-5"
             onClick={() => onAmountChange(0)}
-            aria-label="Clear amount"
+            aria-label={t('calculator.clearAmount')}
           >
             <X className="size-3" />
           </Button>
@@ -74,7 +78,7 @@ export function POSCalculator({
           className={`${compact ? 'h-6 px-2' : 'h-7 px-2.5'} text-xs font-medium`}
           onClick={() => onAmountChange(normalizedTotal)}
         >
-          Exact
+          {t('calculator.exact')}
         </Button>
       </div>
 
@@ -93,12 +97,12 @@ export function POSCalculator({
         }`}
       >
         {amountReceived === 0
-          ? 'Enter amount received'
+          ? t('calculator.enterAmount')
           : isExact
-            ? 'Exact amount'
+            ? t('calculator.exactAmount')
             : isShort
-              ? `Missing: ${fmtTND(Math.abs(change))} TND`
-              : `Change (Be9i): ${fmtTND(change)} TND`}
+              ? t('calculator.missing', { amount: fmtTND(Math.abs(change)) })
+              : t('calculator.change', { amount: fmtTND(change) })}
       </div>
 
       {/* Quick total reference */}

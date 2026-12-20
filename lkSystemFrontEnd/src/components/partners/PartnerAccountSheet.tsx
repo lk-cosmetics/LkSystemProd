@@ -3,6 +3,7 @@
  * that change it, and the statement (relevé) with its running balance.
  */
 import { useCallback, useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { FileText, Hash, Loader2, Mail, MapPin, Pencil, Phone, Plus, Scale } from 'lucide-react';
 import { toast } from 'sonner';
@@ -16,6 +17,7 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet';
 import { Textarea } from '@/components/ui/textarea';
+import i18n from '@/i18n';
 import { cn } from '@/lib/utils';
 import {
   formatDt,
@@ -45,6 +47,7 @@ export function PartnerAccountSheet({ open, partner, onOpenChange, onEdit, onCha
   onChanged: () => void;
   permissions: Permissions;
 }) {
+  const { t } = useTranslation(['partners', 'common']);
   const navigate = useNavigate();
   const [statement, setStatement] = useState<PartnerStatement | null>(null);
   const [range, setRange] = useState({ from: '', to: '' });
@@ -59,7 +62,7 @@ export function PartnerAccountSheet({ open, partner, onOpenChange, onEdit, onCha
         ...(period.to ? { date_to: period.to } : {}),
       }));
     } catch (error) {
-      toast.error(partnerApiError(error, 'Could not load the statement.'));
+      toast.error(partnerApiError(error, i18n.t('partners:account.statementFailed')));
     } finally {
       setLoading(false);
     }
@@ -92,8 +95,8 @@ export function PartnerAccountSheet({ open, partner, onOpenChange, onEdit, onCha
         {!partner && (
           <>
             <SheetHeader className="border-b px-4 py-5 sm:px-6">
-              <SheetTitle className="text-lg">Opening…</SheetTitle>
-              <SheetDescription className="sr-only">The account is loading.</SheetDescription>
+              <SheetTitle className="text-lg">{t('ui.opening')}</SheetTitle>
+              <SheetDescription className="sr-only">{t('account.loading')}</SheetDescription>
             </SheetHeader>
             <ListSkeleton rows={5} />
           </>
@@ -103,8 +106,8 @@ export function PartnerAccountSheet({ open, partner, onOpenChange, onEdit, onCha
             <SheetHeader className="gap-3 border-b px-4 py-4 sm:px-6 sm:py-5">
               <div className="flex flex-wrap items-center gap-2 pr-8">
                 <SheetTitle className="text-lg">{partner.name}</SheetTitle>
-                {partner.kind === 'BOTH' && <Chip>Supplier &amp; customer</Chip>}
-                {!partner.is_active && <Chip>Deactivated</Chip>}
+                {partner.kind === 'BOTH' && <Chip>{t('account.both')}</Chip>}
+                {!partner.is_active && <Chip>{t('account.deactivated')}</Chip>}
               </div>
               <SheetDescription asChild>
                 <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
@@ -113,7 +116,7 @@ export function PartnerAccountSheet({ open, partner, onOpenChange, onEdit, onCha
                   {partner.city && <Contact icon={MapPin}>{partner.city}</Contact>}
                   {partner.matricule_fiscale && <Contact icon={Hash}>{partner.matricule_fiscale}</Contact>}
                   {!partner.phone && !partner.email && !partner.city && !partner.matricule_fiscale && (
-                    <span>No contact details yet.</span>
+                    <span>{t('account.noContact')}</span>
                   )}
                 </div>
               </SheetDescription>
@@ -122,10 +125,10 @@ export function PartnerAccountSheet({ open, partner, onOpenChange, onEdit, onCha
             <div className="grid grid-cols-1 gap-7 px-4 py-5 sm:gap-8 sm:px-6 sm:py-6">
               <div className={cn('grid gap-px overflow-hidden rounded-xl border bg-border', supplies && buys && 'sm:grid-cols-2')}>
                 {supplies && (
-                  <BalanceFigure label="We owe them" amount={partner.payable} overdue={partner.overdue_payable} />
+                  <BalanceFigure label={t('account.weOweThem')} amount={partner.payable} overdue={partner.overdue_payable} />
                 )}
                 {buys && (
-                  <BalanceFigure label="They owe us" amount={partner.receivable} overdue={partner.overdue_receivable} />
+                  <BalanceFigure label={t('account.theyOweUs')} amount={partner.receivable} overdue={partner.overdue_receivable} />
                 )}
               </div>
 
@@ -133,25 +136,25 @@ export function PartnerAccountSheet({ open, partner, onOpenChange, onEdit, onCha
                 {supplies && canBuy && partner.is_active && (
                   <Button className="gap-2" onClick={() => startDocument('purchases')}>
                     <Plus className="size-4" />
-                    New purchase
+                    {t('copy.purchase.newLabel')}
                   </Button>
                 )}
                 {buys && canSell && partner.is_active && (
                   <Button variant={supplies && canBuy ? 'outline' : 'default'} className="gap-2" onClick={() => startDocument('wholesale')}>
                     <Plus className="size-4" />
-                    New sale
+                    {t('copy.sale.newLabel')}
                   </Button>
                 )}
                 {openingAllowed && (
                   <Button variant="outline" className="gap-2" onClick={() => setOpeningOpen(value => !value)} aria-expanded={openingOpen}>
                     <Scale className="size-4" />
-                    Opening balance
+                    {t('ui.openingBalance')}
                   </Button>
                 )}
                 {canManage && (
                   <Button variant="ghost" className="gap-2" onClick={() => onEdit(partner)}>
                     <Pencil className="size-4" />
-                    Edit
+                    {t('common:actions.edit')}
                   </Button>
                 )}
               </div>
@@ -171,8 +174,8 @@ export function PartnerAccountSheet({ open, partner, onOpenChange, onEdit, onCha
               )}
 
               <Section
-                title="Statement"
-                description="Validated documents and payments, oldest first."
+                title={t('statement.title')}
+                description={t('statement.description')}
               >
                 <form
                   className="grid grid-cols-2 items-end gap-3 sm:flex sm:flex-wrap"
@@ -181,15 +184,15 @@ export function PartnerAccountSheet({ open, partner, onOpenChange, onEdit, onCha
                     void loadStatement(partner, range);
                   }}
                 >
-                  <Field label="From" htmlFor="statement-from">
+                  <Field label={t('statement.from')} htmlFor="statement-from">
                     <Input id="statement-from" type="date" className="px-2 sm:w-40 sm:px-3" value={range.from}
                       onChange={event => setRange({ ...range, from: event.target.value })} />
                   </Field>
-                  <Field label="To" htmlFor="statement-to">
+                  <Field label={t('statement.to')} htmlFor="statement-to">
                     <Input id="statement-to" type="date" className="px-2 sm:w-40 sm:px-3" value={range.to}
                       onChange={event => setRange({ ...range, to: event.target.value })} />
                   </Field>
-                  <Button type="submit" variant="outline" className="col-span-2" disabled={loading}>Show this period</Button>
+                  <Button type="submit" variant="outline" className="col-span-2" disabled={loading}>{t('statement.showPeriod')}</Button>
                 </form>
 
                 {loading || !statement ? (
@@ -204,13 +207,15 @@ export function PartnerAccountSheet({ open, partner, onOpenChange, onEdit, onCha
               </Section>
 
               {(partner.address || partner.notes || partner.contact_name) && (
-                <Section title="Details">
+                <Section title={t('account.details')}>
                   <dl className="grid gap-3 text-sm sm:grid-cols-2">
-                    {partner.contact_name && <Detail label="Contact person">{partner.contact_name}</Detail>}
-                    {partner.address && <Detail label="Address">{partner.address}</Detail>}
-                    <Detail label="Payment terms">{partner.payment_terms_days ? `${partner.payment_terms_days} days` : 'On receipt'}</Detail>
-                    <Detail label="Retenue à la source">{partner.rs_rate == null ? 'Automatic' : `${num(partner.rs_rate)} %`}</Detail>
-                    {partner.notes && <Detail label="Notes" className="sm:col-span-2">{partner.notes}</Detail>}
+                    {partner.contact_name && <Detail label={t('ui.contactPerson')}>{partner.contact_name}</Detail>}
+                    {partner.address && <Detail label={t('common:fields.address')}>{partner.address}</Detail>}
+                    <Detail label={t('account.paymentTerms')}>
+                      {partner.payment_terms_days ? t('account.days', { count: partner.payment_terms_days }) : t('account.onReceipt')}
+                    </Detail>
+                    <Detail label="Retenue à la source">{partner.rs_rate == null ? t('ui.automatic') : `${num(partner.rs_rate)} %`}</Detail>
+                    {partner.notes && <Detail label={t('common:fields.notes')} className="sm:col-span-2">{partner.notes}</Detail>}
                   </dl>
                 </Section>
               )}
@@ -245,50 +250,54 @@ function Detail({ label, children, className }: { label: string; children: strin
 }
 
 function BalanceFigure({ label, amount, overdue }: { label: string; amount: string; overdue: string }) {
+  const { t } = useTranslation(['partners', 'common']);
   const late = num(overdue) > 0;
   return (
     <div className="bg-card px-5 py-4">
       <p className="text-xs font-medium text-muted-foreground">{label}</p>
       <p className="mt-1 text-2xl font-semibold tabular-nums tracking-tight">{formatDt(amount)}</p>
       <p className={cn('mt-0.5 text-xs', late ? 'text-rose-700 dark:text-rose-300' : 'text-muted-foreground')}>
-        {late ? `${formatDt(overdue)} overdue` : num(amount) > 0 ? 'Nothing overdue' : 'All settled'}
+        {late ? t('ui.overdueAmount', { amount: formatDt(overdue) }) : num(amount) > 0 ? t('account.nothingOverdue') : t('account.allSettled')}
       </p>
     </div>
   );
 }
 
 function StatementTable({ statement, kind }: { statement: PartnerStatement; kind: PartnerKind }) {
+  const { t } = useTranslation(['partners', 'common']);
   const closing = num(statement.closing_balance);
   // The server counts "they owe us" as positive. A supplier-only account reads
   // better from our side: what we owe them, as a positive amount.
   const sign = kind === 'SUPPLIER' ? -1 : 1;
-  const balanceHeader = kind === 'SUPPLIER' ? 'We owe' : kind === 'CUSTOMER' ? 'They owe' : 'Balance';
+  const balanceHeader = kind === 'SUPPLIER' ? t('statement.weOwe') : kind === 'CUSTOMER' ? t('statement.theyOwe') : t('statement.balance');
+  // Phone rows: "we owe 1 200,000 DT", in lower case inside the row.
+  const balanceShort = kind === 'SUPPLIER' ? t('statement.weOweShort') : kind === 'CUSTOMER' ? t('statement.theyOweShort') : t('statement.balanceShort');
   if (statement.entries.length === 0 && num(statement.opening_balance) === 0) {
     return (
       <div className="flex items-center gap-3 rounded-lg bg-muted/60 px-4 py-4 text-sm text-muted-foreground">
         <FileText className="size-4" />
-        No validated document or payment in this period.
+        {t('statement.empty')}
       </div>
     );
   }
   return (
     <div className="overflow-hidden rounded-xl border">
-      <StatementList statement={statement} sign={sign} balanceHeader={balanceHeader} />
+      <StatementList statement={statement} sign={sign} balanceHeader={balanceShort} />
       <div className="hidden overflow-x-auto sm:block">
         <table className="w-full whitespace-nowrap text-sm">
           <thead className="bg-muted/50 text-xs text-muted-foreground">
             <tr>
-              <th className="px-3 py-2 text-left font-medium">Date</th>
-              <th className="px-3 py-2 text-left font-medium">Operation</th>
-              <th className="px-3 py-2 text-right font-medium">Debit</th>
-              <th className="px-3 py-2 text-right font-medium">Credit</th>
+              <th className="px-3 py-2 text-left font-medium">{t('common:fields.date')}</th>
+              <th className="px-3 py-2 text-left font-medium">{t('statement.operation')}</th>
+              <th className="px-3 py-2 text-right font-medium">{t('statement.debit')}</th>
+              <th className="px-3 py-2 text-right font-medium">{t('statement.credit')}</th>
               <th className="px-3 py-2 text-right font-medium">{balanceHeader}</th>
             </tr>
           </thead>
           <tbody className="divide-y">
             {num(statement.opening_balance) !== 0 && (
               <tr>
-                <td className="px-3 py-2.5 text-muted-foreground" colSpan={4}>Brought forward</td>
+                <td className="px-3 py-2.5 text-muted-foreground" colSpan={4}>{t('statement.broughtForward')}</td>
                 <td className="px-3 py-2.5 text-right tabular-nums">{formatDt(sign * num(statement.opening_balance))}</td>
               </tr>
             )}
@@ -310,7 +319,7 @@ function StatementTable({ statement, kind }: { statement: PartnerStatement; kind
           <tfoot className="border-t bg-muted/30 font-medium">
             <tr>
               <td className="px-3 py-2.5" colSpan={2}>
-                {closing > 0 ? 'They owe us' : closing < 0 ? 'We owe them' : 'Settled'}
+                {closing > 0 ? t('account.theyOweUs') : closing < 0 ? t('account.weOweThem') : t('statement.settled')}
               </td>
               <td className="px-3 py-2.5 text-right tabular-nums">{formatDt(statement.total_debit)}</td>
               <td className="px-3 py-2.5 text-right tabular-nums">{formatDt(statement.total_credit)}</td>
@@ -320,16 +329,17 @@ function StatementTable({ statement, kind }: { statement: PartnerStatement; kind
         </table>
       </div>
       {kind === 'BOTH' && (
-        <p className="border-t px-3 py-2 text-xs text-muted-foreground">Balance above zero: they owe us. Below zero: we owe them.</p>
+        <p className="border-t px-3 py-2 text-xs text-muted-foreground">{t('statement.bothHint')}</p>
       )}
     </div>
   );
 }
 
+/** `entry.label` comes from the server, already in the user's language. */
 const operationLabel = (entry: StatementEntry) =>
   entry.kind === 'PAYMENT'
-    ? `Payment · ${entry.label}${entry.reference ? ` ${entry.reference}` : ''}`
-    : entry.is_opening ? 'Opening balance' : entry.label;
+    ? i18n.t('partners:statement.payment', { label: entry.reference ? `${entry.label} ${entry.reference}` : entry.label })
+    : entry.is_opening ? i18n.t('partners:ui.openingBalance') : entry.label;
 
 /** The statement on a phone: one operation per row, with the balance after it. */
 function StatementList({ statement, sign, balanceHeader }: {
@@ -337,13 +347,14 @@ function StatementList({ statement, sign, balanceHeader }: {
   sign: 1 | -1;
   balanceHeader: string;
 }) {
+  const { t } = useTranslation(['partners', 'common']);
   const closing = num(statement.closing_balance);
   return (
     <div className="text-sm sm:hidden">
       <ul className="divide-y">
         {num(statement.opening_balance) !== 0 && (
           <li className="flex justify-between gap-3 px-4 py-3 text-muted-foreground">
-            Brought forward
+            {t('statement.broughtForward')}
             <span className="tabular-nums">{formatDt(sign * num(statement.opening_balance))}</span>
           </li>
         )}
@@ -357,13 +368,13 @@ function StatementList({ statement, sign, balanceHeader }: {
             </div>
             <div className="flex flex-wrap justify-between gap-x-3 text-xs text-muted-foreground tabular-nums">
               <span>{dateLabel(entry.date)}{entry.number ? ` · ${entry.number}` : ''}</span>
-              <span>{balanceHeader.toLowerCase()} {formatDt(sign * num(entry.balance))}</span>
+              <span>{balanceHeader} {formatDt(sign * num(entry.balance))}</span>
             </div>
           </li>
         ))}
       </ul>
       <p className="flex justify-between gap-3 border-t bg-muted/30 px-4 py-3 font-medium">
-        {closing > 0 ? 'They owe us' : closing < 0 ? 'We owe them' : 'Settled'}
+        {closing > 0 ? t('account.theyOweUs') : closing < 0 ? t('account.weOweThem') : t('statement.settled')}
         <span className="tabular-nums">{formatDt(Math.abs(closing))}</span>
       </p>
     </div>
@@ -377,6 +388,7 @@ function OpeningBalanceForm({ partner, allowPurchase, allowSale, onDone, onCance
   onDone: () => void;
   onCancel: () => void;
 }) {
+  const { t } = useTranslation(['partners', 'common']);
   const [docType, setDocType] = useState<PartnerDocType>(allowPurchase ? 'PURCHASE' : 'SALE');
   const [amount, setAmount] = useState('');
   const [date, setDate] = useState(today());
@@ -385,16 +397,16 @@ function OpeningBalanceForm({ partner, allowPurchase, allowSale, onDone, onCance
 
   const save = async () => {
     if (!(num(amount) > 0)) {
-      toast.error('Enter an amount greater than zero.');
+      toast.error(t('ui.amountPositive'));
       return;
     }
     setSaving(true);
     try {
       const doc = await partnerService.openingBalance(partner.id, { doc_type: docType, amount, date, notes });
-      toast.success(`Opening balance ${doc.number} recorded.`);
+      toast.success(t('opening.recorded', { number: doc.number }));
       onDone();
     } catch (error) {
-      toast.error(partnerApiError(error, 'Could not record the opening balance.'));
+      toast.error(partnerApiError(error, t('opening.saveFailed')));
     } finally {
       setSaving(false);
     }
@@ -409,40 +421,40 @@ function OpeningBalanceForm({ partner, allowPurchase, allowSale, onDone, onCance
       }}
     >
       <div>
-        <p className="text-sm font-semibold">Opening balance</p>
+        <p className="text-sm font-semibold">{t('ui.openingBalance')}</p>
         <p className="mt-0.5 text-xs text-muted-foreground">
-          What was already owed before LkSystem. It is then settled with payments, like any document.
+          {t('opening.description')}
         </p>
       </div>
       {allowPurchase && allowSale && (
         <Segmented
-          label="Who owes whom"
+          label={t('opening.whoOwes')}
           wrap
           value={docType}
           onChange={setDocType}
           options={[
-            { value: 'PURCHASE', label: 'We owe them' },
-            { value: 'SALE', label: 'They owe us' },
+            { value: 'PURCHASE', label: t('account.weOweThem') },
+            { value: 'SALE', label: t('account.theyOweUs') },
           ]}
         />
       )}
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label={docType === 'PURCHASE' ? 'We owe (DT)' : 'They owe (DT)'} htmlFor="opening-amount">
+        <Field label={docType === 'PURCHASE' ? t('opening.weOweAmount') : t('opening.theyOweAmount')} htmlFor="opening-amount">
           <Input id="opening-amount" type="number" inputMode="decimal" min={0} step="0.001" value={amount}
             onChange={event => setAmount(event.target.value)} autoFocus className="bg-background" />
         </Field>
-        <Field label="As of" htmlFor="opening-date">
+        <Field label={t('opening.asOf')} htmlFor="opening-date">
           <Input id="opening-date" type="date" value={date} onChange={event => setDate(event.target.value)} className="bg-background" />
         </Field>
       </div>
-      <Field label="Notes" htmlFor="opening-notes">
+      <Field label={t('common:fields.notes')} htmlFor="opening-notes">
         <Textarea id="opening-notes" rows={2} value={notes} onChange={event => setNotes(event.target.value)} className="bg-background" />
       </Field>
       <div className="flex justify-end gap-2">
-        <Button type="button" variant="ghost" onClick={onCancel} disabled={saving}>Cancel</Button>
+        <Button type="button" variant="ghost" onClick={onCancel} disabled={saving}>{t('common:actions.cancel')}</Button>
         <Button type="submit" disabled={saving} className="gap-2">
           {saving && <Loader2 className="size-4 animate-spin" />}
-          Record opening balance
+          {t('opening.submit')}
         </Button>
       </div>
     </form>

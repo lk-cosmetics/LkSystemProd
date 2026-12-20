@@ -9,6 +9,7 @@ from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework.filters import SearchFilter, OrderingFilter
+from django.utils.translation import gettext as _
 
 from .models import Category
 from .serializers import (
@@ -122,7 +123,7 @@ class CategoryViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
         sales_channel_id = request.query_params.get('sales_channel_id')
         if not sales_channel_id:
             return Response(
-                {'detail': 'sales_channel_id query parameter is required.'},
+                {'detail': _('sales_channel_id query parameter is required.')},
                 status=status.HTTP_400_BAD_REQUEST
             )
         
@@ -140,7 +141,7 @@ class CategoryViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
         
         if not sales_channel_id:
             return Response(
-                {'detail': 'sales_channel is required.'},
+                {'detail': _('sales_channel is required.')},
                 status=status.HTTP_400_BAD_REQUEST
             )
         
@@ -148,7 +149,7 @@ class CategoryViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
             sales_channel = SalesChannel.objects.get(id=sales_channel_id)
         except SalesChannel.DoesNotExist:
             return Response(
-                {'detail': 'Sales channel not found.'},
+                {'detail': _('Sales channel not found.')},
                 status=status.HTTP_404_NOT_FOUND
             )
         
@@ -158,19 +159,19 @@ class CategoryViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
             if user.allowed_brands.exists():
                 if sales_channel.brand not in user.allowed_brands.all():
                     return Response(
-                        {'detail': 'You do not have access to this sales channel.'},
+                        {'detail': _('You do not have access to this sales channel.')},
                         status=status.HTTP_403_FORBIDDEN
                     )
             else:
                 return Response(
-                    {'detail': 'You do not have access to any sales channels.'},
+                    {'detail': _('You do not have access to any sales channels.')},
                     status=status.HTTP_403_FORBIDDEN
                 )
         
         # Check if sales channel is WooCommerce type
         if sales_channel.channel_type != SalesChannel.ChannelType.WOOCOMMERCE:
             return Response(
-                {'detail': 'This sales channel is not a WooCommerce channel.'},
+                {'detail': _('This sales channel is not a WooCommerce channel.')},
                 status=status.HTTP_400_BAD_REQUEST
             )
         
@@ -182,7 +183,7 @@ class CategoryViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
             )
             
             return Response({
-                'detail': 'Categories synced successfully.',
+                'detail': _('Categories synced successfully.'),
                 'created': result.get('created', 0),
                 'updated': result.get('updated', 0),
                 'errors': result.get('errors', 0),
@@ -190,7 +191,7 @@ class CategoryViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
             })
         except Exception as e:
             return Response(
-                {'detail': f'Sync failed: {str(e)}'},
+                {'detail': _('Sync failed: %(error)s') % {'error': e}},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
@@ -205,7 +206,7 @@ class CategoryViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
         
         if not sales_channel_id:
             return Response(
-                {'detail': 'sales_channel is required.'},
+                {'detail': _('sales_channel is required.')},
                 status=status.HTTP_400_BAD_REQUEST
             )
         
@@ -213,7 +214,7 @@ class CategoryViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
             sales_channel = SalesChannel.objects.get(id=sales_channel_id)
         except SalesChannel.DoesNotExist:
             return Response(
-                {'detail': 'Sales channel not found.'},
+                {'detail': _('Sales channel not found.')},
                 status=status.HTTP_404_NOT_FOUND
             )
         
@@ -223,18 +224,18 @@ class CategoryViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
             if user.allowed_brands.exists():
                 if sales_channel.brand not in user.allowed_brands.all():
                     return Response(
-                        {'detail': 'You do not have access to this sales channel.'},
+                        {'detail': _('You do not have access to this sales channel.')},
                         status=status.HTTP_403_FORBIDDEN
                     )
             else:
                 return Response(
-                    {'detail': 'You do not have access to any sales channels.'},
+                    {'detail': _('You do not have access to any sales channels.')},
                     status=status.HTTP_403_FORBIDDEN
                 )
         
         if sales_channel.channel_type != SalesChannel.ChannelType.WOOCOMMERCE:
             return Response(
-                {'detail': 'This sales channel is not a WooCommerce channel.'},
+                {'detail': _('This sales channel is not a WooCommerce channel.')},
                 status=status.HTTP_400_BAD_REQUEST
             )
         
@@ -275,7 +276,7 @@ class CategoryViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
             })
         except Exception as e:
             return Response(
-                {'detail': f'Failed to fetch categories from WooCommerce: {str(e)}'},
+                {'detail': _('Failed to fetch categories from WooCommerce: %(error)s') % {'error': e}},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
@@ -290,13 +291,13 @@ class CategoryViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
         
         if not sales_channel_id:
             return Response(
-                {'detail': 'sales_channel is required.'},
+                {'detail': _('sales_channel is required.')},
                 status=status.HTTP_400_BAD_REQUEST
             )
         
         if not wc_category_ids or not isinstance(wc_category_ids, list):
             return Response(
-                {'detail': 'wc_category_ids must be a non-empty list.'},
+                {'detail': _('wc_category_ids must be a non-empty list.')},
                 status=status.HTTP_400_BAD_REQUEST
             )
         
@@ -304,7 +305,7 @@ class CategoryViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
             sales_channel = SalesChannel.objects.get(id=sales_channel_id)
         except SalesChannel.DoesNotExist:
             return Response(
-                {'detail': 'Sales channel not found.'},
+                {'detail': _('Sales channel not found.')},
                 status=status.HTTP_404_NOT_FOUND
             )
         
@@ -314,18 +315,18 @@ class CategoryViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
             if user.allowed_brands.exists():
                 if sales_channel.brand not in user.allowed_brands.all():
                     return Response(
-                        {'detail': 'You do not have access to this sales channel.'},
+                        {'detail': _('You do not have access to this sales channel.')},
                         status=status.HTTP_403_FORBIDDEN
                     )
             else:
                 return Response(
-                    {'detail': 'You do not have access to any sales channels.'},
+                    {'detail': _('You do not have access to any sales channels.')},
                     status=status.HTTP_403_FORBIDDEN
                 )
         
         if sales_channel.channel_type != SalesChannel.ChannelType.WOOCOMMERCE:
             return Response(
-                {'detail': 'This sales channel is not a WooCommerce channel.'},
+                {'detail': _('This sales channel is not a WooCommerce channel.')},
                 status=status.HTTP_400_BAD_REQUEST
             )
         
@@ -349,7 +350,7 @@ class CategoryViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
             service._resolve_parent_relationships()
             
             return Response({
-                'detail': 'Selected categories synced.',
+                'detail': _('Selected categories synced.'),
                 'created': created_count,
                 'updated': updated_count,
                 'errors': len(errors),
@@ -357,6 +358,6 @@ class CategoryViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
             })
         except Exception as e:
             return Response(
-                {'detail': f'Sync failed: {str(e)}'},
+                {'detail': _('Sync failed: %(error)s') % {'error': e}},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )

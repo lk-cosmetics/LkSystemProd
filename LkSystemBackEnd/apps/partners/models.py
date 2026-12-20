@@ -10,6 +10,7 @@ What a partner owes, or is owed, is always derived from the documents:
 by ``services.PartnerPaymentService``).
 """
 
+from django.utils.translation import pgettext_lazy
 import os
 import uuid
 from decimal import Decimal
@@ -93,8 +94,8 @@ class PartnerDocument(models.Model):
     stock; cancelling it puts the stock back (only once no payment is left)."""
 
     class DocType(models.TextChoices):
-        PURCHASE = 'PURCHASE', 'Purchase'
-        SALE = 'SALE', 'Wholesale sale'
+        PURCHASE = 'PURCHASE', pgettext_lazy('partner document', 'Purchase')
+        SALE = 'SALE', pgettext_lazy('partner document', 'Wholesale sale')
 
     class Status(models.TextChoices):
         DRAFT = 'DRAFT', 'Draft'
@@ -226,12 +227,12 @@ class PartnerPayment(models.Model):
     A bounced cheque or a mistake is cancelled, never deleted."""
 
     class Method(models.TextChoices):
-        CASH = 'CASH', 'Cash'
-        CHEQUE = 'CHEQUE', 'Cheque'
-        TRANSFER = 'TRANSFER', 'Bank transfer'
-        TRAITE = 'TRAITE', 'Traite (bill of exchange)'
-        CARD = 'CARD', 'Card'
-        OTHER = 'OTHER', 'Other'
+        CASH = 'CASH', pgettext_lazy('payment method', 'Cash')
+        CHEQUE = 'CHEQUE', pgettext_lazy('payment method', 'Cheque')
+        TRANSFER = 'TRANSFER', pgettext_lazy('payment method', 'Bank transfer')
+        TRAITE = 'TRAITE', pgettext_lazy('payment method', 'Traite (bill of exchange)')
+        CARD = 'CARD', pgettext_lazy('payment method', 'Card')
+        OTHER = 'OTHER', pgettext_lazy('payment method', 'Other')
 
     class Status(models.TextChoices):
         VALID = 'VALID', 'Valid'

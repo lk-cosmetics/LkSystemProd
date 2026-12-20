@@ -16,6 +16,7 @@ from rest_framework.permissions import IsAuthenticated
 from django_filters.rest_framework import DjangoFilterBackend
 from django.db.models import Q, Count, Sum
 from django.utils import timezone
+from django.utils.translation import gettext as _
 from decimal import Decimal
 
 from .models import Promotion, PromotionChannelRule, PromotionStatus
@@ -195,7 +196,7 @@ class PromotionViewSet(viewsets.ModelViewSet):
 
         if promotion.channel_rules.filter(sales_channel=sales_channel).exists():
             return Response(
-                {'error': 'Rule for this channel already exists.'},
+                {'error': _('Rule for this channel already exists.')},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -221,7 +222,7 @@ class PromotionViewSet(viewsets.ModelViewSet):
 
         if not sales_channel_id:
             return Response(
-                {'error': 'sales_channel is required.'},
+                {'error': _('sales_channel is required.')},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -229,7 +230,7 @@ class PromotionViewSet(viewsets.ModelViewSet):
             rule = promotion.channel_rules.get(sales_channel_id=sales_channel_id)
         except PromotionChannelRule.DoesNotExist:
             return Response(
-                {'error': 'Channel rule not found.'},
+                {'error': _('Channel rule not found.')},
                 status=status.HTTP_404_NOT_FOUND,
             )
         
@@ -237,7 +238,7 @@ class PromotionViewSet(viewsets.ModelViewSet):
             SalesChannel.ChannelType.POS, SalesChannel.ChannelType.WOOCOMMERCE,
         ):
             return Response(
-                {'error': 'Promotions can only be applied to POS or WooCommerce sales channels.'},
+                {'error': _('Promotions can only be applied to POS or WooCommerce sales channels.')},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -256,17 +257,17 @@ class PromotionViewSet(viewsets.ModelViewSet):
 
         if not sales_channel_id:
             return Response(
-                {'error': 'sales_channel query param is required.'},
+                {'error': _('sales_channel query param is required.')},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        deleted, _ = promotion.channel_rules.filter(
+        deleted, _by_model = promotion.channel_rules.filter(
             sales_channel_id=sales_channel_id
         ).delete()
 
         if deleted == 0:
             return Response(
-                {'error': 'Channel rule not found.'},
+                {'error': _('Channel rule not found.')},
                 status=status.HTTP_404_NOT_FOUND,
             )
 
@@ -294,7 +295,7 @@ class PromotionViewSet(viewsets.ModelViewSet):
             channel = SalesChannel.objects.get(id=sales_channel_id)
         except (Product.DoesNotExist, SalesChannel.DoesNotExist):
             return Response(
-                {'error': 'Product or Sales Channel not found.'},
+                {'error': _('Product or Sales Channel not found.')},
                 status=status.HTTP_404_NOT_FOUND,
             )
 
@@ -302,7 +303,7 @@ class PromotionViewSet(viewsets.ModelViewSet):
             SalesChannel.ChannelType.POS, SalesChannel.ChannelType.WOOCOMMERCE,
         ):
             return Response(
-                {'error': 'Promotions are only available for POS or WooCommerce sales channels.'},
+                {'error': _('Promotions are only available for POS or WooCommerce sales channels.')},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -324,7 +325,7 @@ class PromotionViewSet(viewsets.ModelViewSet):
 
         if not promotions.exists():
             return Response(
-                {'message': 'No active promotions found for this product on this channel.'},
+                {'message': _('No active promotions found for this product on this channel.')},
                 status=status.HTTP_404_NOT_FOUND,
             )
 
@@ -354,7 +355,7 @@ class PromotionViewSet(viewsets.ModelViewSet):
                 })
 
         return Response(
-            {'message': 'No applicable promotions for this channel.'},
+            {'message': _('No applicable promotions for this channel.')},
             status=status.HTTP_404_NOT_FOUND,
         )
 
@@ -378,7 +379,7 @@ class PromotionViewSet(viewsets.ModelViewSet):
 
         if not product_ids or not sales_channel_id:
             return Response(
-                {'error': 'product_ids and sales_channel_id are required.'},
+                {'error': _('product_ids and sales_channel_id are required.')},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -386,7 +387,7 @@ class PromotionViewSet(viewsets.ModelViewSet):
             channel = SalesChannel.objects.get(id=sales_channel_id)
         except SalesChannel.DoesNotExist:
             return Response(
-                {'error': 'Sales Channel not found.'},
+                {'error': _('Sales Channel not found.')},
                 status=status.HTTP_404_NOT_FOUND,
             )
 
@@ -394,7 +395,7 @@ class PromotionViewSet(viewsets.ModelViewSet):
             SalesChannel.ChannelType.POS, SalesChannel.ChannelType.WOOCOMMERCE,
         ):
             return Response(
-                {'error': 'Promotions are only available for POS or WooCommerce sales channels.'},
+                {'error': _('Promotions are only available for POS or WooCommerce sales channels.')},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -511,7 +512,7 @@ class PromotionViewSet(viewsets.ModelViewSet):
         promotion.is_active = True
         promotion.updated_by = request.user
         promotion.save(update_fields=['status', 'is_active', 'updated_by', 'updated_at'])
-        return Response({'status': 'Promotion activated.'})
+        return Response({'status': _('Promotion activated.')})
 
     @action(detail=True, methods=['post'], url_path='deactivate')
     def deactivate(self, request, pk=None):
@@ -520,7 +521,7 @@ class PromotionViewSet(viewsets.ModelViewSet):
         promotion.is_active = False
         promotion.updated_by = request.user
         promotion.save(update_fields=['is_active', 'updated_by', 'updated_at'])
-        return Response({'status': 'Promotion deactivated.'})
+        return Response({'status': _('Promotion deactivated.')})
 
     @action(detail=True, methods=['post'], url_path='duplicate')
     def duplicate(self, request, pk=None):
@@ -528,7 +529,7 @@ class PromotionViewSet(viewsets.ModelViewSet):
         original = self.get_object()
 
         new_promotion = Promotion.objects.create(
-            name=f"{original.name} (Copy)",
+            name=_('%(name)s (Copy)') % {'name': original.name},
             description=original.description,
             code=f"{original.code}_COPY" if original.code else '',
             product=original.product,
@@ -572,7 +573,7 @@ class PromotionViewSet(viewsets.ModelViewSet):
         ids = request.data.get('ids', [])
         if not ids:
             return Response(
-                {'error': 'ids list is required.'},
+                {'error': _('ids list is required.')},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -588,7 +589,7 @@ class PromotionViewSet(viewsets.ModelViewSet):
         ids = request.data.get('ids', [])
         if not ids:
             return Response(
-                {'error': 'ids list is required.'},
+                {'error': _('ids list is required.')},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -660,7 +661,13 @@ class PromotionViewSet(viewsets.ModelViewSet):
             SalesChannel.objects.filter(pk__in=channel_ids).values_list('id', 'name')
         )
         sales_channels = [
-            {'id': cid, 'name': channel_name_map.get(cid, f'Channel #{cid}')}
+            {
+                'id': cid,
+                'name': (
+                    channel_name_map[cid] if cid in channel_name_map
+                    else _('Channel #%(id)s') % {'id': cid}
+                ),
+            }
             for cid in channel_ids
         ]
         return {
@@ -732,7 +739,7 @@ class PromotionViewSet(viewsets.ModelViewSet):
             count = qs.count()
             if not count:
                 return Response(
-                    {'detail': 'Promotion group not found.'},
+                    {'detail': _('Promotion group not found.')},
                     status=status.HTTP_404_NOT_FOUND,
                 )
             qs.delete()
@@ -740,7 +747,7 @@ class PromotionViewSet(viewsets.ModelViewSet):
         members = list(qs)
         if not members:
             return Response(
-                {'detail': 'Promotion group not found.'},
+                {'detail': _('Promotion group not found.')},
                 status=status.HTTP_404_NOT_FOUND,
             )
         payload = self._group_aggregate(members)
@@ -755,7 +762,7 @@ class PromotionViewSet(viewsets.ModelViewSet):
         members = list(self.get_queryset().filter(group_id=group_id).select_related('product'))
         if not members:
             return Response(
-                {'detail': 'Promotion group not found.'},
+                {'detail': _('Promotion group not found.')},
                 status=status.HTTP_404_NOT_FOUND,
             )
 

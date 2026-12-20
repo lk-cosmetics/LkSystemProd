@@ -8,6 +8,7 @@ import {
   UserRound,
 } from 'lucide-react';
 import type { KeyboardEventHandler } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -64,23 +65,24 @@ interface POSCheckoutDialogProps {
   onConfirm: () => void;
 }
 
+/** Translation keys (namespace `posUi`), translated at render. */
 const PAYMENT_METHODS = [
   {
     value: 'cash' as const,
-    label: 'Espèces',
-    description: 'Saisir le montant reçu et calculer la monnaie',
+    labelKey: 'paymentMethods.cash' as const,
+    descriptionKey: 'checkout.methodHints.cash' as const,
     icon: Banknote,
   },
   {
     value: 'card' as const,
-    label: 'Carte',
-    description: 'Régler automatiquement la totalité par carte',
+    labelKey: 'paymentMethods.card' as const,
+    descriptionKey: 'checkout.methodHints.card' as const,
     icon: CreditCard,
   },
   {
     value: 'split' as const,
-    label: 'Espèces + carte',
-    description: 'Répartir le total entre les deux moyens',
+    labelKey: 'paymentMethods.split' as const,
+    descriptionKey: 'checkout.methodHints.split' as const,
     icon: Split,
   },
 ];
@@ -134,27 +136,32 @@ function PaymentSummary({
   /** True while the cashier has not entered an amount yet. */
   pristine?: boolean;
 }) {
+  const { t } = useTranslation(['posUi', 'common']);
   const showCash = payment.method !== 'card';
   const showCard = payment.method !== 'cash';
 
   return (
     <aside
       className="rounded-md border bg-muted/20 p-4"
-      aria-label="Récapitulatif du paiement"
+      aria-label={t('checkout.summary.label')}
     >
       <p className="text-xs font-semibold uppercase text-muted-foreground">
-        Récapitulatif
+        {t('checkout.summary.title')}
       </p>
       <dl className="mt-3 space-y-2.5 text-sm">
         <div className="flex items-center justify-between gap-3">
-          <dt className="text-muted-foreground">Total</dt>
+          <dt className="text-muted-foreground">
+            {t('common:fields.total')}
+          </dt>
           <dd className="font-semibold tabular-nums">
             {fmtTND(payment.cashAmount + payment.cardAmount)} TND
           </dd>
         </div>
         {showCash ? (
           <div className="flex items-center justify-between gap-3">
-            <dt className="text-muted-foreground">Part espèces</dt>
+            <dt className="text-muted-foreground">
+              {t('checkout.summary.cashPortion')}
+            </dt>
             <dd className="font-semibold tabular-nums">
               {fmtTND(payment.cashAmount)} TND
             </dd>
@@ -162,7 +169,9 @@ function PaymentSummary({
         ) : null}
         {showCard ? (
           <div className="flex items-center justify-between gap-3">
-            <dt className="text-muted-foreground">Part carte</dt>
+            <dt className="text-muted-foreground">
+              {t('checkout.summary.cardPortion')}
+            </dt>
             <dd className="font-semibold tabular-nums">
               {fmtTND(payment.cardAmount)} TND
             </dd>
@@ -170,7 +179,9 @@ function PaymentSummary({
         ) : null}
         {showCash ? (
           <div className="flex items-center justify-between gap-3">
-            <dt className="text-muted-foreground">Espèces reçues</dt>
+            <dt className="text-muted-foreground">
+              {t('checkout.summary.cashReceived')}
+            </dt>
             <dd className="font-semibold tabular-nums">
               {fmtTND(payment.amountReceived)} TND
             </dd>
@@ -181,7 +192,9 @@ function PaymentSummary({
       {showCash ? (
         <div className="mt-4 grid grid-cols-2 gap-2 border-t pt-4">
           <div>
-            <p className="text-xs text-muted-foreground">Reste à encaisser</p>
+            <p className="text-xs text-muted-foreground">
+              {t('checkout.summary.remaining')}
+            </p>
             <p
               className={`mt-1 text-lg font-bold tabular-nums ${
                 payment.remaining > 0 && !pristine ? 'text-destructive' : ''
@@ -191,7 +204,9 @@ function PaymentSummary({
             </p>
           </div>
           <div className="text-right">
-            <p className="text-xs text-muted-foreground">Monnaie à rendre</p>
+            <p className="text-xs text-muted-foreground">
+              {t('checkout.summary.change')}
+            </p>
             <p className="mt-1 text-lg font-bold tabular-nums text-emerald-700">
               {fmtTND(payment.change)}
             </p>
@@ -243,6 +258,7 @@ export function POSCheckoutDialog({
   submitting,
   onConfirm,
 }: POSCheckoutDialogProps) {
+  const { t } = useTranslation(['posUi', 'common']);
   const payment = calculatePOSPayment({
     method: paymentMethod,
     total,
@@ -319,12 +335,15 @@ export function POSCheckoutDialog({
     >
       <POSDialogContent size="payment" onKeyDown={handleKeyDown}>
         <POSDialogHeader
-          title="Encaissement"
-          description={`${itemCount} article${itemCount === 1 ? '' : 's'} · ${fmtTND(total)} TND`}
+          title={t('checkout.title')}
+          description={t('checkout.description', {
+            count: itemCount,
+            total: fmtTND(total),
+          })}
           aside={
             <POSStepIndicator
               current={step === 'customer' ? 1 : 2}
-              steps={['Client', 'Paiement']}
+              steps={[t('checkout.steps.customer'), t('checkout.steps.payment')]}
             />
           }
         />
@@ -340,11 +359,10 @@ export function POSCheckoutDialog({
                   id="checkout-customer-title"
                   className="text-base font-semibold"
                 >
-                  Client
+                  {t('checkout.customerTitle')}
                 </h3>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  Sélectionnez une fiche, créez un client ou continuez sans
-                  association.
+                  {t('checkout.customerHint')}
                 </p>
               </div>
               <POSCustomerSection
@@ -366,7 +384,7 @@ export function POSCheckoutDialog({
               <div className="flex flex-col gap-3 border-b pb-4 sm:flex-row sm:items-end sm:justify-between">
                 <div>
                   <p className="text-xs font-semibold uppercase text-muted-foreground">
-                    Total à payer
+                    {t('checkout.totalDue')}
                   </p>
                   <h3
                     id="checkout-payment-title"
@@ -384,10 +402,10 @@ export function POSCheckoutDialog({
                   <UserRound className="size-5 shrink-0 text-muted-foreground" />
                   <span className="min-w-0">
                     <span className="block truncate text-sm font-semibold">
-                      {selectedClient?.full_name || 'Client de passage'}
+                      {selectedClient?.full_name || t('checkout.walkIn')}
                     </span>
                     <span className="block truncate text-xs text-muted-foreground">
-                      Modifier le client
+                      {t('checkout.changeCustomer')}
                     </span>
                   </span>
                 </button>
@@ -400,8 +418,8 @@ export function POSCheckoutDialog({
                     <POSActionCard
                       key={method.value}
                       icon={<Icon className="size-5" />}
-                      title={method.label}
-                      description={method.description}
+                      title={t(method.labelKey)}
+                      description={t(method.descriptionKey)}
                       selected={paymentMethod === method.value}
                       onClick={() => handleMethodChange(method.value)}
                       className="min-h-[5.25rem]"
@@ -416,14 +434,14 @@ export function POSCheckoutDialog({
                     <div className="space-y-4">
                       <MoneyInput
                         id="pos-amount-received"
-                        label="Espèces remises par le client"
+                        label={t('checkout.cashHandedOver')}
                         value={amountReceived}
                         onChange={onAmountReceivedChange}
                         autoFocus
                       />
                       <div
                         className="flex flex-wrap gap-2"
-                        aria-label="Montants rapides"
+                        aria-label={t('checkout.quickAmounts')}
                       >
                         <Button
                           type="button"
@@ -433,7 +451,7 @@ export function POSCheckoutDialog({
                             onAmountReceivedChange(roundTND(total))
                           }
                         >
-                          Montant exact
+                          {t('checkout.exactAmount')}
                         </Button>
                         {[5, 10, 20, 50].map(extra => (
                           <Button
@@ -456,10 +474,10 @@ export function POSCheckoutDialog({
                     <div className="flex min-h-28 items-center justify-between gap-4 rounded-md bg-muted/40 px-4 py-4">
                       <div>
                         <p className="text-sm font-semibold">
-                          Paiement par carte
+                          {t('checkout.cardPayment')}
                         </p>
                         <p className="mt-1 text-sm text-muted-foreground">
-                          La totalité est affectée automatiquement à la carte.
+                          {t('checkout.cardHint')}
                         </p>
                       </div>
                       <p className="shrink-0 text-xl font-bold tabular-nums">
@@ -473,14 +491,14 @@ export function POSCheckoutDialog({
                       <div className="grid gap-3 sm:grid-cols-2">
                         <MoneyInput
                           id="pos-cash-portion"
-                          label="Montant à régler en espèces"
+                          label={t('checkout.cashPortion')}
                           value={cashAmount}
                           onChange={handleCashPart}
                           autoFocus
                         />
                         <div className="space-y-2">
                           <Label className="text-sm font-semibold">
-                            Reste calculé sur carte
+                            {t('checkout.cardRemainder')}
                           </Label>
                           <output className="flex h-11 items-center justify-between rounded-md border bg-muted/40 px-3 text-lg font-semibold tabular-nums">
                             {fmtTND(cardAmount)}{' '}
@@ -492,13 +510,13 @@ export function POSCheckoutDialog({
                       </div>
                       <MoneyInput
                         id="pos-split-received"
-                        label="Espèces réellement remises"
+                        label={t('checkout.cashActuallyReceived')}
                         value={amountReceived}
                         onChange={onAmountReceivedChange}
                       />
                       <div
                         className="flex flex-wrap gap-2"
-                        aria-label="Espèces reçues rapidement"
+                        aria-label={t('checkout.quickCash')}
                       >
                         <Button
                           type="button"
@@ -508,7 +526,7 @@ export function POSCheckoutDialog({
                             onAmountReceivedChange(roundTND(cashAmount))
                           }
                         >
-                          Espèces exactes
+                          {t('checkout.exactCash')}
                         </Button>
                         {[5, 10, 20].map(extra => (
                           <Button
@@ -527,8 +545,7 @@ export function POSCheckoutDialog({
                         ))}
                       </div>
                       <p className="text-xs leading-5 text-muted-foreground">
-                        La part carte se recalcule automatiquement. Tout surplus
-                        en espèces apparaît comme monnaie à rendre.
+                        {t('checkout.splitHint')}
                       </p>
                     </div>
                   ) : null}
@@ -551,9 +568,9 @@ export function POSCheckoutDialog({
                   htmlFor="pos-checkout-note"
                   className="text-sm font-semibold"
                 >
-                  Note de vente{' '}
+                  {t('checkout.note')}{' '}
                   <span className="font-normal text-muted-foreground">
-                    (optionnelle)
+                    {t('checkout.noteOptional')}
                   </span>
                 </Label>
                 <Textarea
@@ -561,7 +578,7 @@ export function POSCheckoutDialog({
                   rows={1}
                   value={customerNote}
                   onChange={event => onCustomerNoteChange(event.target.value)}
-                  placeholder="Information utile sur cette vente…"
+                  placeholder={t('checkout.notePlaceholder')}
                   className="min-h-10 resize-none text-sm"
                 />
               </div>
@@ -573,13 +590,13 @@ export function POSCheckoutDialog({
           {step === 'customer' ? (
             <>
               <POSSecondaryButton onClick={() => onOpenChange(false)}>
-                Annuler
+                {t('common:actions.cancel')}
               </POSSecondaryButton>
               <POSPrimaryButton
                 disabled={!canContinue}
                 onClick={() => onStepChange('payment')}
               >
-                Continuer vers le paiement
+                {t('checkout.continueToPayment')}
               </POSPrimaryButton>
             </>
           ) : (
@@ -588,7 +605,7 @@ export function POSCheckoutDialog({
                 onClick={() => onStepChange('customer')}
                 disabled={submitting}
               >
-                <ArrowLeft className="size-4" /> Retour
+                <ArrowLeft className="size-4" /> {t('common:actions.back')}
               </POSSecondaryButton>
               <POSPrimaryButton
                 onClick={onConfirm}
@@ -596,11 +613,13 @@ export function POSCheckoutDialog({
               >
                 {submitting ? (
                   <>
-                    <Loader2 className="size-4 animate-spin" /> Traitement…
+                    <Loader2 className="size-4 animate-spin" />{' '}
+                    {t('checkout.processing')}
                   </>
                 ) : (
                   <>
-                    <CheckCircle2 className="size-4" /> Confirmer le paiement
+                    <CheckCircle2 className="size-4" />{' '}
+                    {t('checkout.confirmPayment')}
                   </>
                 )}
               </POSPrimaryButton>

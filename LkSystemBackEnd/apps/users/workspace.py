@@ -14,6 +14,7 @@ UX; this service is the authority.
 
 from __future__ import annotations
 
+from django.utils.translation import gettext as _
 from django.db import transaction
 
 from apps.rbac.services import PermissionService
@@ -170,7 +171,7 @@ class WorkspaceService:
         """
         target_company_id = company_id or user.current_company_id
         if not target_company_id:
-            raise WorkspaceError('No company to switch to.')
+            raise WorkspaceError(_('No company to switch to.'))
 
         # Users without switch rights (Employee / Cashier, or any role lacking
         # the ``switch_brands`` permission) are locked to their assigned
@@ -181,16 +182,16 @@ class WorkspaceService:
             requested_brand = brand_id or None
             if (int(target_company_id) != (user.current_company_id or 0)
                     or requested_brand != (user.current_brand_id or None)):
-                raise WorkspaceError('You are not allowed to switch workspace.')
+                raise WorkspaceError(_('You are not allowed to switch workspace.'))
             return user
 
         if not WorkspaceService.can_access_company(user, target_company_id):
-            raise WorkspaceError('You do not have access to this company.')
+            raise WorkspaceError(_('You do not have access to this company.'))
 
         if not WorkspaceService.can_access_brand(
             user, target_company_id, brand_id
         ):
-            raise WorkspaceError('You do not have access to this brand.')
+            raise WorkspaceError(_('You do not have access to this brand.'))
 
         user.current_company_id = target_company_id
         user.current_brand_id = brand_id or None

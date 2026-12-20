@@ -2,6 +2,7 @@
 
 import * as React from 'react';
 import { Area, AreaChart, CartesianGrid, XAxis } from 'recharts';
+import { useTranslation } from 'react-i18next';
 
 import { useIsMobile } from '@/hooks/use-mobile';
 import {
@@ -26,6 +27,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { formatDate } from '@/i18n/format';
 
 export const description = 'An interactive area chart';
 
@@ -123,21 +125,25 @@ const chartData = [
   { date: '2024-06-30', desktop: 446, mobile: 400 },
 ];
 
-const chartConfig = {
-  visitors: {
-    label: 'Visitors',
-  },
-  desktop: {
-    label: 'Desktop',
-    color: 'var(--primary)',
-  },
-  mobile: {
-    label: 'Mobile',
-    color: 'var(--primary)',
-  },
-} satisfies ChartConfig;
-
 export function ChartAreaInteractive() {
+  const { t } = useTranslation('dashboard');
+  const chartConfig = React.useMemo(
+    () =>
+      ({
+        visitors: {
+          label: t('demo.visitors.visitors'),
+        },
+        desktop: {
+          label: t('demo.visitors.desktop'),
+          color: 'var(--primary)',
+        },
+        mobile: {
+          label: t('demo.visitors.mobile'),
+          color: 'var(--primary)',
+        },
+      }) satisfies ChartConfig,
+    [t],
+  );
   const isMobile = useIsMobile();
   const [timeRange, setTimeRange] = React.useState('90d');
 
@@ -164,12 +170,12 @@ export function ChartAreaInteractive() {
   return (
     <Card className="@container/card">
       <CardHeader>
-        <CardTitle>Total Visitors</CardTitle>
+        <CardTitle>{t('demo.visitors.title')}</CardTitle>
         <CardDescription>
           <span className="hidden @[540px]/card:block">
-            Total for the last 3 months
+            {t('demo.visitors.totalLast3Months')}
           </span>
-          <span className="@[540px]/card:hidden">Last 3 months</span>
+          <span className="@[540px]/card:hidden">{t('demo.visitors.last3Months')}</span>
         </CardDescription>
         <CardAction>
           <ToggleGroup
@@ -179,27 +185,27 @@ export function ChartAreaInteractive() {
             variant="outline"
             className="hidden *:data-[slot=toggle-group-item]:!px-4 @[767px]/card:flex"
           >
-            <ToggleGroupItem value="90d">Last 3 months</ToggleGroupItem>
-            <ToggleGroupItem value="30d">Last 30 days</ToggleGroupItem>
-            <ToggleGroupItem value="7d">Last 7 days</ToggleGroupItem>
+            <ToggleGroupItem value="90d">{t('demo.visitors.last3Months')}</ToggleGroupItem>
+            <ToggleGroupItem value="30d">{t('demo.visitors.last30Days')}</ToggleGroupItem>
+            <ToggleGroupItem value="7d">{t('demo.visitors.last7Days')}</ToggleGroupItem>
           </ToggleGroup>
           <Select value={timeRange} onValueChange={setTimeRange}>
             <SelectTrigger
               className="flex w-40 **:data-[slot=select-value]:block **:data-[slot=select-value]:truncate @[767px]/card:hidden"
               size="sm"
-              aria-label="Select a value"
+              aria-label={t('demo.visitors.selectRange')}
             >
-              <SelectValue placeholder="Last 3 months" />
+              <SelectValue placeholder={t('demo.visitors.last3Months')} />
             </SelectTrigger>
             <SelectContent className="rounded-xl">
               <SelectItem value="90d" className="rounded-lg">
-                Last 3 months
+                {t('demo.visitors.last3Months')}
               </SelectItem>
               <SelectItem value="30d" className="rounded-lg">
-                Last 30 days
+                {t('demo.visitors.last30Days')}
               </SelectItem>
               <SelectItem value="7d" className="rounded-lg">
-                Last 7 days
+                {t('demo.visitors.last7Days')}
               </SelectItem>
             </SelectContent>
           </Select>
@@ -244,24 +250,17 @@ export function ChartAreaInteractive() {
               axisLine={false}
               tickMargin={8}
               minTickGap={32}
-              tickFormatter={value => {
-                const date = new Date(value);
-                return date.toLocaleDateString('en-US', {
-                  month: 'short',
-                  day: 'numeric',
-                });
-              }}
+              tickFormatter={value =>
+                formatDate(String(value), { month: 'short', day: 'numeric' })
+              }
             />
             <ChartTooltip
               cursor={false}
               content={
                 <ChartTooltipContent
-                  labelFormatter={value => {
-                    return new Date(value).toLocaleDateString('en-US', {
-                      month: 'short',
-                      day: 'numeric',
-                    });
-                  }}
+                  labelFormatter={value =>
+                    formatDate(String(value), { month: 'short', day: 'numeric' })
+                  }
                   indicator="dot"
                 />
               }

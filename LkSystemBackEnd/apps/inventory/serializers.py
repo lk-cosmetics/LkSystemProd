@@ -6,6 +6,7 @@ REST API serializers for inventory management.
 from rest_framework import serializers
 from django.db import transaction
 from django.utils import timezone
+from django.utils.translation import gettext as _, gettext_lazy, pgettext_lazy
 
 from apps.inventory.models import (
     BillOfMaterials,
@@ -85,7 +86,7 @@ class SalesChannelInventoryCreateSerializer(serializers.ModelSerializer):
         if sales_channel and product and product.brand_id:
             if sales_channel.brand_id != product.brand_id:
                 raise serializers.ValidationError({
-                    'sales_channel': 'Sales channel must belong to the same brand as the product.'
+                    'sales_channel': _('Sales channel must belong to the same brand as the product.')
                 })
 
         return attrs
@@ -192,11 +193,11 @@ class InventoryMovementCreateSerializer(serializers.ModelSerializer):
         if movement_type == InventoryMovement.MovementType.TRANSFER_OUT:
             if not destination_channel:
                 raise serializers.ValidationError({
-                    'destination_channel': 'Destination channel is required for transfers.'
+                    'destination_channel': _('Destination channel is required for transfers.')
                 })
             if destination_channel == sales_channel:
                 raise serializers.ValidationError({
-                    'destination_channel': 'Cannot transfer to the same channel.'
+                    'destination_channel': _('Cannot transfer to the same channel.')
                 })
         
         # Validate stock-out has enough quantity
@@ -216,11 +217,13 @@ class InventoryMovementCreateSerializer(serializers.ModelSerializer):
                 )
                 if store_inv.available_quantity < quantity:
                     raise serializers.ValidationError({
-                        'quantity': f'Insufficient stock. Available: {store_inv.available_quantity}'
+                        'quantity': _('Insufficient stock. Available: %(available)s') % {
+                            'available': store_inv.available_quantity,
+                        }
                     })
             except SalesChannelInventory.DoesNotExist:
                 raise serializers.ValidationError({
-                    'product': 'Product has no inventory in this channel.'
+                    'product': _('Product has no inventory in this channel.')
                 })
         
         return attrs
@@ -269,10 +272,10 @@ class InventoryMovementCompleteSerializer(serializers.Serializer):
     
     def update(self, instance, validated_data):
         if instance.status == InventoryMovement.MovementStatus.COMPLETED:
-            raise serializers.ValidationError('Movement is already completed.')
+            raise serializers.ValidationError(_('Movement is already completed.'))
         
         if instance.status == InventoryMovement.MovementStatus.CANCELLED:
-            raise serializers.ValidationError('Cannot complete a cancelled movement.')
+            raise serializers.ValidationError(_('Cannot complete a cancelled movement.'))
         
         instance.status = InventoryMovement.MovementStatus.COMPLETED
         if validated_data.get('notes'):
@@ -300,12 +303,12 @@ class TransferCreateSerializer(serializers.Serializer):
         
         if source == destination:
             raise serializers.ValidationError({
-                'destination_channel': 'Cannot transfer to the same channel.'
+                'destination_channel': _('Cannot transfer to the same channel.')
             })
         
         if source.brand.company_id != destination.brand.company_id:
             raise serializers.ValidationError({
-                'destination_channel': 'Both channels must belong to the same company.'
+                'destination_channel': _('Both channels must belong to the same company.')
             })
         
         # Check available stock
@@ -316,11 +319,13 @@ class TransferCreateSerializer(serializers.Serializer):
             )
             if store_inv.available_quantity < quantity:
                 raise serializers.ValidationError({
-                    'quantity': f'Insufficient stock. Available: {store_inv.available_quantity}'
+                    'quantity': _('Insufficient stock. Available: %(available)s') % {
+                        'available': store_inv.available_quantity,
+                    }
                 })
         except SalesChannelInventory.DoesNotExist:
             raise serializers.ValidationError({
-                'product': 'Product has no inventory in source channel.'
+                'product': _('Product has no inventory in source channel.')
             })
         
         return attrs
@@ -359,7 +364,10 @@ class TransferCreateSerializer(serializers.Serializer):
                 quantity_before=source_inv.quantity,
                 quantity_after=source_inv.quantity - quantity,
                 destination_channel=destination,
-                notes=f"Transfer to {destination.name}. {notes}".strip(),
+                notes=(
+                    _('Transfer to %(channel)s.') % {'channel': destination.name}
+                    + f' {notes}'
+                ).strip(),
                 created_by=user,
                 completed_at=timezone.now(),
             )
@@ -405,16 +413,16 @@ class BillOfMaterialsItemSerializer(serializers.ModelSerializer):
         component = attrs.get('component') or getattr(self.instance, 'component', None)
         if component and component.product_type != Product.ProductType.COMPONENT:
             raise serializers.ValidationError({
-                'component': 'Only component-type products can be used in a Bill of Materials.'
+                'component': _('Only component-type products can be used in a Bill of Materials.')
             })
         if bom and component:
             if component.id == bom.finished_product_id:
                 raise serializers.ValidationError({
-                    'component': 'A product cannot be a component of itself.'
+                    'component': _('A product cannot be a component of itself.')
                 })
             if bom.company and component.company and bom.company.id != component.company.id:
                 raise serializers.ValidationError({
-                    'component': 'Component must belong to the same company as the finished product.'
+                    'component': _('Component must belong to the same company as the finished product.')
                 })
         return attrs
 
@@ -446,11 +454,11 @@ class BillOfMaterialsDetailSerializer(BillOfMaterialsListSerializer):
         finished_product = attrs.get('finished_product') or getattr(self.instance, 'finished_product', None)
         if finished_product and finished_product.is_pack:
             raise serializers.ValidationError({
-                'finished_product': 'Pack products cannot also use a manufacturing BOM.'
+                'finished_product': _('Pack products cannot also use a manufacturing BOM.')
             })
         if finished_product and finished_product.product_type != Product.ProductType.RESELL_PRODUCT:
             raise serializers.ValidationError({
-                'finished_product': 'A BOM can only produce a resell_product (the sellable finished good).'
+                'finished_product': _('A BOM can only produce a resell_product (the sellable finished good).')
             })
         return attrs
 
@@ -460,7 +468,7 @@ class BillOfMaterialsDetailSerializer(BillOfMaterialsListSerializer):
             component = item['component']
             if component.id in seen:
                 raise serializers.ValidationError({
-                    'items': f'Duplicate component {component.id} in BOM.'
+                    'items': _('Duplicate component %(component)s in BOM.') % {'component': component.id}
                 })
             seen.add(component.id)
             item_serializer = BillOfMaterialsItemSerializer(
@@ -472,7 +480,7 @@ class BillOfMaterialsDetailSerializer(BillOfMaterialsListSerializer):
     def create(self, validated_data):
         items_data = validated_data.pop('items', [])
         if not items_data:
-            raise serializers.ValidationError({'items': 'A BOM must have at least one component.'})
+            raise serializers.ValidationError({'items': _('A BOM must have at least one component.')})
         validated_data['created_by'] = self.context['request'].user
         with transaction.atomic():
             bom = BillOfMaterials.objects.create(**validated_data)
@@ -549,10 +557,10 @@ class ProductionBatchSendSerializer(serializers.Serializer):
 
 class ProductionBatchReceiveSerializer(serializers.Serializer):
     REASONS = [
-        ('PRODUCTION_RETURNED', 'Production order returned from factory'),
-        ('LAB_RECEIVED', 'Received from laboratory'),
-        ('PARTIAL_PRODUCTION_RETURNED', 'Partial production returned'),
-        ('OTHER', 'Other'),
+        ('PRODUCTION_RETURNED', gettext_lazy('Production order returned from factory')),
+        ('LAB_RECEIVED', gettext_lazy('Received from laboratory')),
+        ('PARTIAL_PRODUCTION_RETURNED', gettext_lazy('Partial production returned')),
+        ('OTHER', pgettext_lazy('production receipt reason', 'Other')),
     ]
 
     received_quantity = serializers.IntegerField(min_value=1)
@@ -562,10 +570,10 @@ class ProductionBatchReceiveSerializer(serializers.Serializer):
     def save(self, **kwargs):
         batch = self.context['batch']
         reason_map = dict(self.REASONS)
-        reason = reason_map.get(
+        reason = str(reason_map.get(
             self.validated_data.get('reason'),
-            'Production order returned from factory',
-        )
+            _('Production order returned from factory'),
+        ))
         return ProductionService.receive_from_factory(
             batch=batch,
             received_quantity=self.validated_data['received_quantity'],
@@ -582,7 +590,7 @@ class ProductionBatchUpdateSerializer(serializers.ModelSerializer):
 
     def update(self, instance, validated_data):
         if instance.status == ProductionBatch.Status.CANCELLED:
-            raise serializers.ValidationError({'batch': 'Cancelled production orders cannot be edited.'})
+            raise serializers.ValidationError({'batch': _('Cancelled production orders cannot be edited.')})
         return super().update(instance, validated_data)
 
 

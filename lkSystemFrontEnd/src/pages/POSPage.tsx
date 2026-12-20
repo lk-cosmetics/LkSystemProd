@@ -14,6 +14,7 @@
  * Layout: desktop side-by-side, mobile bottom drawer.
  */
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   Loader2,
@@ -27,6 +28,8 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 
+import i18n from '@/i18n';
+import { formatDateTime } from '@/i18n/format';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Dialog } from '@/components/ui/dialog';
@@ -222,7 +225,9 @@ const describeRequestError = (err: unknown, fallback: string): string => {
           p =>
             p.message ||
             (p.component_name
-              ? `Le produit ${p.component_name} est insuffisant dans ce pack.`
+              ? i18n.t('pos:errors.packComponentShort', {
+                  name: p.component_name,
+                })
               : null)
         )
         .filter(Boolean);
@@ -299,6 +304,7 @@ const isConnectivityError = (err: unknown): boolean => {
 };
 
 export default function POSPage() {
+  const { t } = useTranslation(['pos', 'common']);
   const isMobile = useIsMobile();
   const authUser = useAuthStore(s => s.user);
   const canViewPromotions = usePermission('view_promotions');
@@ -647,9 +653,9 @@ export default function POSPage() {
           await offlinePOSService.savePromotions(salesChannelId, promotions);
         } catch (promoErr) {
           console.warn('[POS] Promotion cache refresh failed:', promoErr);
-          toast.error(
-            'Could not refresh promotions. Showing last cached values.'
-          );
+          // i18n.t (not the hook's t): this callback feeds effects, which
+          // must not re-run (and re-fetch) when the language changes.
+          toast.error(i18n.t('pos:sync.promotionsRefreshFailed'));
         } finally {
           setPromotionsLoading(false);
         }
@@ -744,13 +750,18 @@ export default function POSPage() {
           await offlinePOSService.markTicketSynced(ticket, result.id);
           syncedAny = true;
         } catch (err) {
+          // i18n.t (not the hook's t): this callback feeds an effect that
+          // must not re-run a sync when the language changes.
           const message = describeRequestError(
             err,
-            'Offline ticket sync failed.'
+            i18n.t('pos:sync.ticketFailedFallback')
           );
           await offlinePOSService.markTicketFailed(ticket, message);
           setErrorMsg(
-            `Le ticket ${ticket.ticket_id} n’a pas pu être synchronisé : ${message}`
+            i18n.t('pos:sync.ticketFailed', {
+              ticket: ticket.ticket_id,
+              message,
+            })
           );
           console.warn(
             '[POS] Offline ticket sync failed:',
@@ -1003,11 +1014,11 @@ export default function POSPage() {
   const channelProducts = catalogue.products;
 
   const offlineLastSyncLabel = useMemo(() => {
-    if (!offlineLastSync) return 'Aucun cache local';
+    if (!offlineLastSync) return t('status.noLocalCache');
     const date = new Date(offlineLastSync);
-    if (Number.isNaN(date.getTime())) return 'Cache local prêt';
-    return `Dernière synchro ${date.toLocaleString('fr-FR')}`;
-  }, [offlineLastSync]);
+    if (Number.isNaN(date.getTime())) return t('status.localCacheReady');
+    return t('status.lastSync', { date: formatDateTime(date) });
+  }, [offlineLastSync, t]);
 
   const cartProductIds = useMemo(
     () => Array.from(new Set(cart.map(l => l.product.id))),
@@ -1197,9 +1208,7 @@ export default function POSPage() {
   const addToCart = useCallback(
     (product: ProductListItem) => {
       if (activePickupOrder) {
-        setErrorMsg(
-          'Release the waiting pickup order before adding products manually.'
-        );
+        setErrorMsg(t('cart.releasePickupFirst'));
         return;
       }
       if (!isOnlineMode) {
@@ -1209,8 +1218,14 @@ export default function POSPage() {
         if (currentQuantity + 1 > available) {
           setErrorMsg(
             product.is_pack
-              ? `Stock insuffisant pour le pack ${product.name} (${available} disponible selon les composants).`
-              : `${product.name}: stock insuffisant en mode offline (${available} disponible).`
+              ? t('cart.packStockShort', {
+                  name: product.name,
+                  count: available,
+                })
+              : t('cart.productStockShort', {
+                  name: product.name,
+                  count: available,
+                })
           );
           return;
         }
@@ -1225,7 +1240,7 @@ export default function POSPage() {
         return [...prev, { product, quantity: 1 }];
       });
     },
-    [activePickupOrder, cart, getOfflineAvailableQuantity, isOnlineMode]
+    [activePickupOrder, cart, getOfflineAvailableQuantity, isOnlineMode, t]
   );
 
   const changeQty = useCallback(
@@ -1237,8 +1252,14 @@ export default function POSPage() {
           if (line.quantity + delta > available) {
             setErrorMsg(
               line.product.is_pack
-                ? `Stock insuffisant pour le pack ${line.product.name} (${available} disponible selon les composants).`
-                : `${line.product.name}: stock insuffisant en mode offline (${available} disponible).`
+                ? t('cart.packStockShort', {
+                    name: line.product.name,
+                    count: available,
+                  })
+                : t('cart.productStockShort', {
+                    name: line.product.name,
+                    count: available,
+                  })
             );
             return;
           }
@@ -1254,7 +1275,7 @@ export default function POSPage() {
           .filter(l => l.quantity > 0)
       );
     },
-    [cart, getOfflineAvailableQuantity, isOnlineMode]
+    [cart, getOfflineAvailableQuantity, isOnlineMode, t]
   );
 
   const removeFromCart = useCallback(
@@ -1438,9 +1459,7 @@ export default function POSPage() {
           .filter((line): line is CartLine => line !== null);
 
         if (nextCart.length !== detail.lines.length || nextCart.length === 0) {
-          setErrorMsg(
-            'This pickup order has unlinked products. Link the order lines to local products before POS checkout.'
-          );
+          setErrorMsg(t('pickup.unlinkedProducts'));
           return;
         }
 
@@ -1465,22 +1484,20 @@ export default function POSPage() {
         setClientSkipped(!matchedClient);
         if (isMobile) setCartDrawerOpen(true);
       } catch (err: unknown) {
-        const msg =
-          err instanceof Error ? err.message : 'Failed to load waiting order.';
-        setErrorMsg(msg);
+        // The server's message when it sent one, never axios' English
+        // "Request failed with status code …".
+        setErrorMsg(describeRequestError(err, t('pickup.loadFailed')));
       } finally {
         setSubmitting(false);
       }
     },
-    [clients, isMobile]
+    [clients, isMobile, t]
   );
 
   const handleSelectHistoryOrder = useCallback(
     async (order: OrderListItem) => {
       if (order.returned_at || order.status === 'returned') {
-        setErrorMsg(
-          'This POS ticket is already returned and cannot be edited.'
-        );
+        setErrorMsg(t('history.returnedCannotEdit'));
         return;
       }
       setSubmitting(true);
@@ -1492,7 +1509,7 @@ export default function POSPage() {
           .filter((line): line is CartLine => Boolean(line));
 
         if (nextCart.length === 0) {
-          setErrorMsg('Cette commande ne contient aucune ligne modifiable.');
+          setErrorMsg(t('history.noEditableLines'));
           return;
         }
 
@@ -1519,30 +1536,24 @@ export default function POSPage() {
         setClientSkipped(!matchedClient);
         if (isMobile) setCartDrawerOpen(true);
       } catch (err: unknown) {
-        const msg =
-          err instanceof Error
-            ? err.message
-            : 'Failed to load POS order history.';
-        setErrorMsg(msg);
+        setErrorMsg(describeRequestError(err, t('history.loadFailed')));
       } finally {
         setSubmitting(false);
       }
     },
-    [clients, isMobile]
+    [clients, isMobile, t]
   );
 
   const handleReturnHistoryOrder = useCallback(
     async (order: OrderListItem | OrderDetail) => {
       if (!order?.id || returningOrderId) return;
       if (order.returned_at || order.status === 'returned') {
-        setErrorMsg('Ce ticket a déjà fait l’objet d’un retour.');
+        setErrorMsg(t('history.alreadyReturned'));
         return;
       }
 
       const ticket = order.ticket_id || order.order_number;
-      const confirmed = window.confirm(
-        `Return POS ticket #${ticket}?\n\nStock will be restored for this POS location. This will not increase the client WooCommerce return count.`
-      );
+      const confirmed = window.confirm(t('history.confirmReturn', { ticket }));
       if (!confirmed) return;
 
       setReturningOrderId(order.id);
@@ -1559,12 +1570,10 @@ export default function POSPage() {
           channelId ? refreshPOSProductCache() : Promise.resolve(false),
         ]);
         notifyCaisseStatsChanged();
-        setScanFeedback(`✓ Ticket #${ticket} returned and stock restored`);
+        setScanFeedback(t('history.returned', { ticket }));
         setScanFeedbackType('success');
       } catch (err: unknown) {
-        setErrorMsg(
-          describeRequestError(err, 'Failed to return this POS ticket.')
-        );
+        setErrorMsg(describeRequestError(err, t('history.returnFailed')));
       } finally {
         setReturningOrderId(null);
       }
@@ -1577,6 +1586,7 @@ export default function POSPage() {
       refreshPOSProductCache,
       releaseHistoryOrder,
       returningOrderId,
+      t,
     ]
   );
 
@@ -1594,13 +1604,13 @@ export default function POSPage() {
       );
       if (localMatch) {
         addToCart(localMatch);
-        setScanFeedback(`✓ ${localMatch.name} added`);
+        setScanFeedback(t('scan.added', { name: localMatch.name }));
         setScanFeedbackType('success');
         return;
       }
 
       if (!isOnlineMode) {
-        setScanFeedback(`✗ Barcode "${cleanBarcode}" not found in local cache`);
+        setScanFeedback(t('scan.notInLocalCache', { code: cleanBarcode }));
         setScanFeedbackType('error');
         return;
       }
@@ -1610,7 +1620,7 @@ export default function POSPage() {
         const apiResult = await productService.searchByBarcode(cleanBarcode);
         if (apiResult) {
           addToCart(apiResult);
-          setScanFeedback(`✓ ${apiResult.name} added`);
+          setScanFeedback(t('scan.added', { name: apiResult.name }));
           setScanFeedbackType('success');
           return;
         }
@@ -1629,7 +1639,9 @@ export default function POSPage() {
           ) {
             await handleSelectHistoryOrder(order as unknown as OrderListItem);
             setScanFeedback(
-              `✓ Ticket ${order.ticket_id || order.order_number} opened`
+              t('scan.ticketOpened', {
+                ticket: order.ticket_id || order.order_number,
+              })
             );
             setScanFeedbackType('success');
             return;
@@ -1650,7 +1662,9 @@ export default function POSPage() {
             ) {
               await handleSelectHistoryOrder(order);
               setScanFeedback(
-                `✓ Ticket ${order.ticket_id || order.order_number} opened`
+                t('scan.ticketOpened', {
+                  ticket: order.ticket_id || order.order_number,
+                })
               );
               setScanFeedbackType('success');
               return;
@@ -1662,7 +1676,7 @@ export default function POSPage() {
       }
 
       // 4. Not found
-      setScanFeedback(`✗ Barcode "${cleanBarcode}" not found`);
+      setScanFeedback(t('scan.notFound', { code: cleanBarcode }));
       setScanFeedbackType('error');
     },
     [
@@ -1671,6 +1685,7 @@ export default function POSPage() {
       channelProducts,
       handleSelectHistoryOrder,
       isOnlineMode,
+      t,
     ]
   );
 
@@ -1688,13 +1703,11 @@ export default function POSPage() {
       const target = barcodeTarget.current;
 
       if (target instanceof HTMLInputElement) {
-        const placeholder = (
-          target.getAttribute('placeholder') || ''
-        ).toLowerCase();
         if (target.type === 'number') {
           setAmountReceived(0);
         }
-        if (placeholder.includes('barcode') || placeholder.includes('search')) {
+        // Marked by attribute, not by its (translated) placeholder.
+        if (target.hasAttribute('data-pos-product-search')) {
           setProductSearch('');
         }
         if (target.value.includes(barcode)) {
@@ -1845,9 +1858,7 @@ export default function POSPage() {
         notifyCaisseStatsChanged();
         if (isMobile) setCartDrawerOpen(false);
       } catch (err: unknown) {
-        setErrorMsg(
-          describeRequestError(err, 'Could not complete this pickup order.')
-        );
+        setErrorMsg(describeRequestError(err, t('pickup.completeFailed')));
       } finally {
         setSubmitting(false);
       }
@@ -1925,7 +1936,7 @@ export default function POSPage() {
         notifyCaisseStatsChanged();
         if (isMobile) setCartDrawerOpen(false);
       } catch (err: unknown) {
-        setErrorMsg(describeRequestError(err, 'Could not update this order.'));
+        setErrorMsg(describeRequestError(err, t('history.updateFailed')));
       } finally {
         setSubmitting(false);
       }
@@ -1997,9 +2008,7 @@ export default function POSPage() {
       }
       setAmountReceived(0);
       setSubmitting(false);
-      toast.info(
-        'Les promotions ont changé. Vérifiez le nouveau total avant de confirmer.'
-      );
+      toast.info(t('checkout.promotionsChanged'));
       return;
     }
 
@@ -2210,7 +2219,7 @@ export default function POSPage() {
         await queueCurrentTicketOffline();
       } catch (err: unknown) {
         const msg =
-          err instanceof Error ? err.message : 'Failed to save offline ticket.';
+          err instanceof Error ? err.message : t('checkout.offlineSaveFailed');
         setErrorMsg(msg);
       } finally {
         setSubmitting(false);
@@ -2257,25 +2266,18 @@ export default function POSPage() {
       if (isConnectivityError(err)) {
         setIsOnlineMode(false);
         try {
-          await queueCurrentTicketOffline(
-            'Connexion perdue. Ticket enregistré en mode offline.'
-          );
+          await queueCurrentTicketOffline(t('checkout.connectionLostQueued'));
           return;
         } catch (offlineErr: unknown) {
           const msg =
             offlineErr instanceof Error
               ? offlineErr.message
-              : 'Connexion perdue et sauvegarde offline impossible.';
+              : t('checkout.connectionLostSaveFailed');
           setErrorMsg(msg);
           return;
         }
       }
-      setErrorMsg(
-        describeRequestError(
-          err,
-          'Could not place the order. Please try again.'
-        )
-      );
+      setErrorMsg(describeRequestError(err, t('checkout.placeFailed')));
     } finally {
       setSubmitting(false);
     }
@@ -2306,6 +2308,7 @@ export default function POSPage() {
     refreshPendingOfflineCount,
     refreshPOSProductCache,
     notifyCaisseStatsChanged,
+    t,
   ]);
 
   const runSubmitOnce = useCallback(async () => {
@@ -2444,7 +2447,7 @@ export default function POSPage() {
   const canAddClient = !!channelId && !!selectedChannel;
   const handleCheckoutAddClient = () => {
     if (!canAddClient) {
-      setErrorMsg('Sélectionnez un canal de vente avant d’ajouter un client.');
+      setErrorMsg(t('checkout.selectChannelFirst'));
       return;
     }
     resumeCheckoutAfterClientRef.current = checkoutOpen;
@@ -2460,10 +2463,10 @@ export default function POSPage() {
     }
   };
   const pickupOrderLabel = activePickupOrder
-    ? `Pickup checkout ${activePickupOrder.order_number}`
+    ? t('pickup.label', { number: activePickupOrder.order_number })
     : undefined;
   const pickupOrderMeta = activePickupOrder
-    ? `${activePickupOrder.client_name || 'Walk-in pickup'} · ${activePickupOrder.billing_phone || activePickupOrder.client_phone || 'No phone'}`
+    ? `${activePickupOrder.client_name || t('pickup.walkIn')} · ${activePickupOrder.billing_phone || activePickupOrder.client_phone || t('pickup.noPhone')}`
     : undefined;
 
   const cartProps = {
@@ -2485,10 +2488,12 @@ export default function POSPage() {
     disabled: cart.length === 0 || !channelId,
     readOnlyCart: !!activePickupOrder,
     lockedOrderLabel: activeHistoryOrder
-      ? `Editing ticket ${activeHistoryOrder.ticket_id || activeHistoryOrder.order_number}`
+      ? t('history.editingLabel', {
+          ticket: activeHistoryOrder.ticket_id || activeHistoryOrder.order_number,
+        })
       : pickupOrderLabel,
     lockedOrderMeta: activeHistoryOrder
-      ? 'Scan products to add, use quantity controls, or remove lines.'
+      ? t('history.editingHint')
       : pickupOrderMeta,
     onReleaseLockedOrder: activeHistoryOrder
       ? releaseHistoryOrder
@@ -2500,14 +2505,14 @@ export default function POSPage() {
       ? returningOrderId === activeHistoryOrder.id
       : false,
     submitLabel: activePickupOrder
-      ? 'Encaisser le retrait'
+      ? t('pickup.submit')
       : activeHistoryOrder
-        ? 'Mettre à jour et imprimer'
-        : 'Encaisser',
+        ? t('history.submit')
+        : t('checkout.submit'),
     submittingLabel: activePickupOrder
-      ? 'Validation du retrait…'
+      ? t('pickup.submitting')
       : activeHistoryOrder
-        ? 'Mise à jour du ticket…'
+        ? t('history.submitting')
         : undefined,
     compact: isMobile,
   };
@@ -2517,7 +2522,7 @@ export default function POSPage() {
     return (
       <div className="flex items-center justify-center h-64 text-muted-foreground gap-2">
         <Loader2 className="size-5 animate-spin" />
-        Chargement du point de vente…
+        {t('page.loading')}
       </div>
     );
   }
@@ -2543,19 +2548,20 @@ export default function POSPage() {
                 ) : (
                   <WifiOff className="size-3.5" />
                 )}
-                {isOnlineMode ? 'En ligne' : 'Hors ligne'}
+                {isOnlineMode
+                  ? t('common:states.online')
+                  : t('common:states.offline')}
               </Badge>
 
               {syncingOffline ? (
                 <Badge variant="outline" className="gap-1.5">
                   <Loader2 className="size-3.5 animate-spin" />
-                  Synchronisation en cours…
+                  {t('status.syncing')}
                 </Badge>
               ) : failedOfflineCount > 0 ? (
                 <Badge variant="destructive" className="gap-1.5">
                   <AlertTriangle className="size-3.5" />
-                  {failedOfflineCount} échec
-                  {failedOfflineCount === 1 ? '' : 's'} de synchronisation
+                  {t('status.syncFailures', { count: failedOfflineCount })}
                 </Badge>
               ) : pendingOfflineCount > 0 ? (
                 <Badge
@@ -2563,9 +2569,7 @@ export default function POSPage() {
                   className="gap-1.5 border-amber-300 bg-amber-50 text-amber-900"
                 >
                   <CloudUpload className="size-3.5" />
-                  {pendingOfflineCount} ticket
-                  {pendingOfflineCount === 1 ? '' : 's'} en attente de
-                  synchronisation
+                  {t('status.pendingTickets', { count: pendingOfflineCount })}
                 </Badge>
               ) : (
                 <Badge
@@ -2573,14 +2577,14 @@ export default function POSPage() {
                   className="gap-1.5 border-green-300 text-green-700"
                 >
                   <CheckCircle2 className="size-3.5" />
-                  Synchronisé
+                  {t('status.synced')}
                 </Badge>
               )}
 
               {promotionsLoading ? (
                 <Badge variant="outline" className="gap-1.5 animate-pulse">
                   <Loader2 className="size-3.5 animate-spin" />
-                  Chargement des promotions…
+                  {t('status.loadingPromotions')}
                 </Badge>
               ) : null}
               <span className="text-xs text-muted-foreground">
@@ -2600,7 +2604,7 @@ export default function POSPage() {
               <RefreshCw
                 className={`size-3.5 ${syncingOffline ? 'animate-spin' : ''}`}
               />
-              Synchroniser
+              {t('status.sync')}
             </Button>
           </div>
 
@@ -2613,10 +2617,10 @@ export default function POSPage() {
           >
             <TabsList className="mb-2 shrink-0 self-start">
               <TabsTrigger value="caisse" className="gap-1.5">
-                <ShoppingCart className="size-3.5" /> Ventes
+                <ShoppingCart className="size-3.5" /> {t('page.tabs.sales')}
               </TabsTrigger>
               <TabsTrigger value="depenses" className="gap-1.5">
-                <Wallet className="size-3.5" /> Caisse
+                <Wallet className="size-3.5" /> {t('page.tabs.register')}
               </TabsTrigger>
             </TabsList>
 
@@ -2699,7 +2703,9 @@ export default function POSPage() {
         {isMobile && (
           <div className="sticky bottom-0 z-30 bg-background border-t px-4 py-3 flex items-center gap-3 shadow-[0_-2px_10px_rgba(0,0,0,0.05)]">
             <div className="flex-1 min-w-0">
-              <p className="text-xs text-muted-foreground">Total</p>
+              <p className="text-xs text-muted-foreground">
+                {t('common:fields.total')}
+              </p>
               <p className="text-lg font-bold tabular-nums truncate">
                 {fmtTND(cartTotal)}{' '}
                 <span className="text-sm font-normal text-muted-foreground">
@@ -2712,7 +2718,7 @@ export default function POSPage() {
               onClick={() => setCartDrawerOpen(true)}
             >
               <ShoppingCart className="size-4" />
-              Cart
+              {t('page.cart')}
               {cartItemCount > 0 && (
                 <Badge
                   variant="secondary"
@@ -2735,7 +2741,7 @@ export default function POSPage() {
         >
           <DrawerContent className="flex h-[90dvh] max-h-[90dvh] flex-col">
             <DrawerHeader className="shrink-0 pb-2">
-              <DrawerTitle>Shopping Cart</DrawerTitle>
+              <DrawerTitle>{t('page.shoppingCart')}</DrawerTitle>
             </DrawerHeader>
             <div className="min-h-0 flex-1 overflow-hidden px-4 pb-4">
               <POSCart {...cartProps} />
@@ -2803,8 +2809,8 @@ export default function POSPage() {
       <Dialog open={!!errorMsg} onOpenChange={() => setErrorMsg(null)}>
         <POSDialogContent size="compact">
           <POSDialogHeader
-            title="Opération impossible"
-            description="Vérifiez les informations ci-dessous avant de réessayer."
+            title={t('errorDialog.title')}
+            description={t('errorDialog.description')}
             aside={
               <span className="flex size-11 items-center justify-center rounded-md bg-destructive/10 text-destructive">
                 <AlertTriangle className="size-5" />
@@ -2821,7 +2827,7 @@ export default function POSPage() {
           </POSDialogBody>
           <POSDialogFooter className="sm:justify-end">
             <POSPrimaryButton onClick={() => setErrorMsg(null)}>
-              Compris
+              {t('errorDialog.ok')}
             </POSPrimaryButton>
           </POSDialogFooter>
         </POSDialogContent>

@@ -17,13 +17,21 @@ the codebase instantiates ``Notification`` directly, which keeps:
 * **Tenant isolation** in one place. Audiences are always resolved *within the
   notification's company* (plus platform Super Admins, who are global by
   definition). A user never receives a row for another company's event.
+
+* **Language** in one place. The event helpers pass ``title`` / ``body`` as
+  callables; they are rendered at fan-out time once per language of the
+  audience (``User.language``), and each language group gets its own
+  ``Notification`` row. A plain string is stored as given, for everyone.
 """
 
 import logging
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Q
+from django.utils import translation
+from django.utils.translation import gettext as _, ngettext
 
 from apps.notifications.models import Notification, NotificationRecipient
 
@@ -128,7 +136,10 @@ class NotificationService:
                     created_by_id=actor_id, exclude_actor=exclude_actor,
                 )
             except Exception:  # pragma: no cover - defensive, never break callers
-                logger.exception('Notification fan-out failed: %s', title)
+                logger.exception(
+                    'Notification fan-out failed: %s',
+                    title if isinstance(title, str) else f'{category} {entity_type} {entity_id}',
+                )
 
         # Runs immediately when there is no open transaction (e.g. management
         # commands), or after COMMIT inside a request / lifecycle transaction.
@@ -152,27 +163,62 @@ class NotificationService:
 
         resolved_target = target_type or cls._infer_target_type(recipient_ids, role_names)
 
+        first = None
         with transaction.atomic():
-            notif = Notification.objects.create(
-                company_id=company_id, category=category, priority=priority,
-                title=title, body=body, target_type=resolved_target,
-                target_roles=list(role_names), link_url=link_url,
-                entity_type=entity_type, entity_id=str(entity_id or ''),
-                metadata=metadata, created_by_id=created_by_id,
-            )
-            rows = [
-                NotificationRecipient(
-                    notification=notif, user_id=uid, category=category,
-                    priority=priority, created_at=notif.created_at,
+            for language, group in cls._language_groups(user_ids, title, body):
+                notif = Notification.objects.create(
+                    company_id=company_id, category=category, priority=priority,
+                    title=cls._render(title, language),
+                    body=cls._render(body, language),
+                    target_type=resolved_target,
+                    target_roles=list(role_names), link_url=link_url,
+                    entity_type=entity_type, entity_id=str(entity_id or ''),
+                    metadata=metadata, created_by_id=created_by_id,
                 )
-                for uid in user_ids
-            ]
-            NotificationRecipient.objects.bulk_create(
-                rows, batch_size=1000, ignore_conflicts=True,
-            )
-        return notif
+                rows = [
+                    NotificationRecipient(
+                        notification=notif, user_id=uid, category=category,
+                        priority=priority, created_at=notif.created_at,
+                    )
+                    for uid in group
+                ]
+                NotificationRecipient.objects.bulk_create(
+                    rows, batch_size=1000, ignore_conflicts=True,
+                )
+                first = first or notif
+        return first
 
     # ── helpers ──────────────────────────────────────────────────────────────
+
+    @staticmethod
+    def _language_groups(user_ids, title, body):
+        """``[(language, [user ids])]``: one group per recipient language when
+        the copy is translatable (a callable), else a single group (``None``:
+        the text is stored exactly as the caller wrote it)."""
+        user_ids = sorted(user_ids)
+        if not (callable(title) or callable(body)):
+            return [(None, user_ids)]
+        languages = dict(
+            get_user_model().objects.filter(id__in=user_ids)
+            .values_list('id', 'language')
+        )
+        supported = {code for code, _name in settings.LANGUAGES}
+        groups = {}
+        for uid in user_ids:
+            language = languages.get(uid)
+            if language not in supported:
+                language = settings.LANGUAGE_CODE
+            groups.setdefault(language, []).append(uid)
+        return sorted(groups.items())
+
+    @staticmethod
+    def _render(value, language):
+        """Text of ``value`` for one audience language (callables are
+        evaluated under ``translation.override``; strings are kept as-is)."""
+        if not callable(value):
+            return value or ''
+        with translation.override(language):
+            return str(value())
 
     @staticmethod
     def _to_ids(recipients):
@@ -197,6 +243,7 @@ class NotificationService:
     # ══════════════════════════════════════════════════════════════════════════
     # Event convenience methods — the ONLY place each event's audience, category,
     # priority and copy is defined. Signals (signals.py) call straight into these.
+    # Copy is passed as lambdas so it is rendered in each recipient's language.
     # ══════════════════════════════════════════════════════════════════════════
 
     # ── orders ──────────────────────────────────────────────────────────────
@@ -208,9 +255,10 @@ class NotificationService:
             priority=Priority.NORMAL,
             role_names=AUDIENCE_MANAGEMENT + AUDIENCE_OPERATIONS,
             target_type=TargetType.MULTI_ROLE,
-            title=f'New order imported · {order.order_number}',
-            body=(f'Order {order.order_number} was imported from WooCommerce '
-                  f'and needs confirmation.'),
+            title=lambda: _('New order imported · %(number)s') % {'number': order.order_number},
+            body=lambda: _(
+                'Order %(number)s was imported from WooCommerce and needs confirmation.'
+            ) % {'number': order.order_number},
             link_url='/dashboard/orders', entity_type='order',
             entity_id=order.id, exclude_actor=False,
         )
@@ -233,9 +281,12 @@ class NotificationService:
             company=order.company_id, category=Category.ORDER,
             priority=Priority.NORMAL,
             recipients=recipients, target_type=TargetType.USER,
-            title=f'Commande au point de vente · {order.order_number}',
-            body=(f'La commande {order.order_number} attend la validation '
-                  f'au point de vente {channel.name}.'),
+            title=lambda: _('Order at the point of sale · %(number)s') % {
+                'number': order.order_number,
+            },
+            body=lambda: _(
+                'Order %(number)s is waiting for validation at the %(channel)s point of sale.'
+            ) % {'number': order.order_number, 'channel': channel.name},
             link_url='/dashboard/pos', entity_type='order',
             entity_id=order.id, created_by=actor, exclude_actor=True,
         )
@@ -249,8 +300,10 @@ class NotificationService:
             # is an oversight account and should not receive routine progress
             # events. Management-targeted events still include them by default.
             include_platform_admins=False,
-            title=f'Order confirmed · {order.order_number}',
-            body=f'Order {order.order_number} is confirmed and ready for packaging.',
+            title=lambda: _('Order confirmed · %(number)s') % {'number': order.order_number},
+            body=lambda: _(
+                'Order %(number)s is confirmed and ready for packaging.'
+            ) % {'number': order.order_number},
             link_url='/dashboard/orders', entity_type='order',
             entity_id=order.id, created_by=actor,
         )
@@ -261,8 +314,10 @@ class NotificationService:
             company=order.company_id, category=Category.ORDER,
             priority=Priority.LOW,
             role_names=AUDIENCE_MANAGEMENT + AUDIENCE_OPERATIONS,
-            title=f'Order delayed · {order.order_number}',
-            body=f'Order {order.order_number} was marked as delayed.',
+            title=lambda: _('Order delayed · %(number)s') % {'number': order.order_number},
+            body=lambda: _('Order %(number)s was marked as delayed.') % {
+                'number': order.order_number,
+            },
             link_url='/dashboard/orders', entity_type='order',
             entity_id=order.id, created_by=actor,
         )
@@ -273,9 +328,17 @@ class NotificationService:
             company=order.company_id, category=Category.ORDER,
             priority=Priority.HIGH,
             role_names=AUDIENCE_MANAGEMENT + AUDIENCE_OPERATIONS,
-            title=f'Order unreachable · {order.order_number}',
-            body=(f'Customer for order {order.order_number} did not answer after '
-                  f'{attempts or "the maximum"} attempts.'),
+            title=lambda: _('Order unreachable · %(number)s') % {'number': order.order_number},
+            body=lambda: (
+                ngettext(
+                    'Customer for order %(number)s did not answer after %(count)s attempt.',
+                    'Customer for order %(number)s did not answer after %(count)s attempts.',
+                    attempts,
+                ) % {'number': order.order_number, 'count': attempts}
+                if attempts else
+                _('Customer for order %(number)s did not answer after the maximum '
+                  'number of attempts.') % {'number': order.order_number}
+            ),
             link_url='/dashboard/orders', entity_type='order',
             entity_id=order.id, created_by=actor,
             metadata={'attempts': attempts} if attempts is not None else None,
@@ -286,8 +349,8 @@ class NotificationService:
         cls.notify(
             company=order.company_id, category=Category.ORDER,
             priority=Priority.NORMAL, role_names=AUDIENCE_MANAGEMENT,
-            title=f'Order cancelled · {order.order_number}',
-            body=f'Order {order.order_number} was cancelled.',
+            title=lambda: _('Order cancelled · %(number)s') % {'number': order.order_number},
+            body=lambda: _('Order %(number)s was cancelled.') % {'number': order.order_number},
             link_url='/dashboard/orders', entity_type='order',
             entity_id=order.id, created_by=actor,
         )
@@ -297,8 +360,10 @@ class NotificationService:
         cls.notify(
             company=order.company_id, category=Category.ORDER,
             priority=Priority.LOW, role_names=AUDIENCE_MANAGEMENT,
-            title=f'Order completed · {order.order_number}',
-            body=f'Order {order.order_number} reached its final state.',
+            title=lambda: _('Order completed · %(number)s') % {'number': order.order_number},
+            body=lambda: _('Order %(number)s reached its final state.') % {
+                'number': order.order_number,
+            },
             link_url='/dashboard/orders', entity_type='order',
             entity_id=order.id, created_by=actor,
         )
@@ -308,9 +373,12 @@ class NotificationService:
         cls.notify(
             company=order.company_id, category=Category.ORDER,
             priority=Priority.HIGH, role_names=AUDIENCE_MANAGEMENT,
-            title=f'Manual status override · {order.order_number}',
-            body=(f'The status of order {order.order_number} was changed '
-                  f'manually.'),
+            title=lambda: _('Manual status override · %(number)s') % {
+                'number': order.order_number,
+            },
+            body=lambda: _('The status of order %(number)s was changed manually.') % {
+                'number': order.order_number,
+            },
             link_url='/dashboard/orders', entity_type='order',
             entity_id=order.id, created_by=actor,
         )
@@ -318,13 +386,19 @@ class NotificationService:
     @classmethod
     def order_return_created(cls, order, actor=None, is_exchange=False):
         category = Category.EXCHANGE if is_exchange else Category.RETURN
-        label = 'Exchange' if is_exchange else 'Return'
+        number = {'number': order.order_number}
+        if is_exchange:
+            title = lambda: _('Exchange created · %(number)s') % number  # noqa: E731
+            body = lambda: _('An exchange was recorded for order %(number)s.') % number  # noqa: E731
+        else:
+            title = lambda: _('Return created · %(number)s') % number  # noqa: E731
+            body = lambda: _('A return was recorded for order %(number)s.') % number  # noqa: E731
         cls.notify(
             company=order.company_id, category=category,
             priority=Priority.NORMAL,
             role_names=AUDIENCE_OPERATIONS + AUDIENCE_MANAGEMENT,
-            title=f'{label} created · {order.order_number}',
-            body=f'A {label.lower()} was recorded for order {order.order_number}.',
+            title=title,
+            body=body,
             link_url='/dashboard/orders', entity_type='order',
             entity_id=order.id, created_by=actor,
         )
@@ -336,9 +410,13 @@ class NotificationService:
         cls.notify(
             company=order.company_id, category=Category.SYNC,
             priority=Priority.HIGH, role_names=AUDIENCE_MANAGEMENT,
-            title=f'WooCommerce sync failed · {order.order_number}',
-            body=(f'Syncing order {order.order_number} to WooCommerce failed. '
-                  f'A manual retry may be required.'),
+            title=lambda: _('WooCommerce sync failed · %(number)s') % {
+                'number': order.order_number,
+            },
+            body=lambda: _(
+                'Syncing order %(number)s to WooCommerce failed. '
+                'A manual retry may be required.'
+            ) % {'number': order.order_number},
             link_url='/dashboard/orders', entity_type='order',
             entity_id=order.id, created_by=actor, exclude_actor=False,
         )
@@ -348,8 +426,12 @@ class NotificationService:
         cls.notify(
             company=order.company_id, category=Category.SYNC,
             priority=Priority.NORMAL, role_names=AUDIENCE_MANAGEMENT,
-            title=f'WooCommerce sync recovered · {order.order_number}',
-            body=f'Order {order.order_number} synced to WooCommerce successfully.',
+            title=lambda: _('WooCommerce sync recovered · %(number)s') % {
+                'number': order.order_number,
+            },
+            body=lambda: _('Order %(number)s synced to WooCommerce successfully.') % {
+                'number': order.order_number,
+            },
             link_url='/dashboard/orders', entity_type='order',
             entity_id=order.id, created_by=actor, exclude_actor=False,
         )
@@ -360,9 +442,11 @@ class NotificationService:
         cls.notify(
             company=company, category=Category.SYNC, priority=Priority.HIGH,
             role_names=AUDIENCE_MANAGEMENT,
-            title=title or 'Product mapping required',
-            body=body or ('A WooCommerce product could not be matched to a local '
-                          'product and needs manual mapping.'),
+            title=title or (lambda: _('Product mapping required')),
+            body=body or (lambda: _(
+                'A WooCommerce product could not be matched to a local '
+                'product and needs manual mapping.'
+            )),
             link_url='/dashboard/products', entity_type='product',
             entity_id=entity_id, created_by=actor, exclude_actor=False,
         )
@@ -375,16 +459,27 @@ class NotificationService:
         product = inventory.product
         product_name = getattr(product, 'name', f'#{inventory.product_id}')
         channel_name = getattr(inventory.sales_channel, 'name', f'#{inventory.sales_channel_id}')
+        params = {
+            'product': product_name, 'channel': channel_name,
+            'quantity': inventory.quantity,
+        }
         if out_of_stock:
-            priority, label = Priority.URGENT, 'out of stock'
+            priority = Priority.URGENT
+            title = lambda: _('Product out of stock · %(product)s') % params  # noqa: E731
+            body = lambda: _(  # noqa: E731
+                '%(product)s is out of stock on %(channel)s (quantity: %(quantity)s).'
+            ) % params
         else:
-            priority, label = Priority.HIGH, 'low on stock'
+            priority = Priority.HIGH
+            title = lambda: _('Product low on stock · %(product)s') % params  # noqa: E731
+            body = lambda: _(  # noqa: E731
+                '%(product)s is low on stock on %(channel)s (quantity: %(quantity)s).'
+            ) % params
         cls.notify(
             company=company_id, category=Category.STOCK, priority=priority,
             role_names=AUDIENCE_MANAGEMENT,
-            title=f'Product {label} · {product_name}',
-            body=(f'{product_name} is {label} on {channel_name} '
-                  f'(quantity: {inventory.quantity}).'),
+            title=title,
+            body=body,
             link_url='/dashboard/inventory', entity_type='inventory',
             entity_id=inventory.id, exclude_actor=False,
             metadata={
@@ -401,8 +496,8 @@ class NotificationService:
         cls.notify(
             company=setting.company_id, category=Category.SYSTEM,
             priority=Priority.NORMAL, role_names=AUDIENCE_ADMIN,
-            title='System settings updated',
-            body='Order management system settings were changed.',
+            title=lambda: _('System settings updated'),
+            body=lambda: _('Order management system settings were changed.'),
             link_url='/dashboard/settings', entity_type='setting',
             entity_id=setting.id, created_by=actor,
         )

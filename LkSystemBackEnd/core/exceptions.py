@@ -7,6 +7,7 @@ import logging
 from collections import Counter
 
 from django.db.models.deletion import ProtectedError, RestrictedError
+from django.utils.translation import gettext as _
 from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import exception_handler
@@ -35,12 +36,13 @@ def _protected_delete_response(exc):
         f"{n} {model._meta.verbose_name if n == 1 else model._meta.verbose_name_plural}"
         for model, n in counts.items()
     ]
-    summary = ', '.join(str(p) for p in parts) or 'related records'
+    summary = ', '.join(str(p) for p in parts) or _('related records')
     return Response(
         {
             'detail': (
-                "This record can't be deleted because other data still depends "
-                f"on it ({summary}). Remove or reassign them first."
+                _("This record can't be deleted because other data still depends "
+                  "on it (%(summary)s). Remove or reassign them first.")
+                % {'summary': summary}
             ),
         },
         status=status.HTTP_409_CONFLICT,

@@ -1,5 +1,6 @@
 import { memo, useState } from 'react';
 import { Minus, Package, Plus, Trash2 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { getMediaUrl } from '@/utils/helpers';
 import { getEffectivePrice, fmtTND } from './types';
@@ -20,6 +21,7 @@ export const POSCartItem = memo(function POSCartItem({
   getPrice,
   readOnly = false,
 }: POSCartItemProps) {
+  const { t } = useTranslation('posUi');
   const [imageFailed, setImageFailed] = useState(false);
   const originalPrice = getEffectivePrice(line.product);
   const unitPrice = getPrice ? getPrice(line.product) : originalPrice;
@@ -72,7 +74,7 @@ export const POSCartItem = memo(function POSCartItem({
             size="icon-xs"
             className="size-6 shrink-0 text-muted-foreground/60 transition-colors hover:text-destructive group-hover:text-destructive"
             onClick={() => onRemove(line.product.id)}
-            aria-label={`Retirer ${line.product.name} du panier`}
+            aria-label={t('cartItem.remove', { name: line.product.name })}
           >
             <Trash2 className="size-3.5" />
           </Button>
@@ -91,7 +93,7 @@ export const POSCartItem = memo(function POSCartItem({
               size="icon-xs"
               className="size-7 rounded-full"
               onClick={() => onQty(line.product.id, -1)}
-              aria-label={`Diminuer la quantité de ${line.product.name}`}
+              aria-label={t('cartItem.decrease', { name: line.product.name })}
             >
               <Minus className="size-3" />
             </Button>
@@ -103,7 +105,7 @@ export const POSCartItem = memo(function POSCartItem({
               size="icon-xs"
               className="size-7 rounded-full"
               onClick={() => onQty(line.product.id, 1)}
-              aria-label={`Augmenter la quantité de ${line.product.name}`}
+              aria-label={t('cartItem.increase', { name: line.product.name })}
             >
               <Plus className="size-3" />
             </Button>
@@ -111,7 +113,9 @@ export const POSCartItem = memo(function POSCartItem({
         )}
 
         <div className="min-w-0 text-right">
-          <p className="text-[10px] text-muted-foreground">Total ligne</p>
+          <p className="text-[10px] text-muted-foreground">
+            {t('cartItem.lineTotal')}
+          </p>
           <p
             className={`text-sm font-bold tabular-nums leading-tight ${hasDiscount ? 'text-rose-600' : ''}`}
           >

@@ -85,6 +85,10 @@ import { salesChannelService } from '@/services/salesChannel.service';
 import { toast } from 'sonner';
 import { productService } from '@/services/product.service';
 import { useDebounce } from '@/hooks/useDebounce';
+import { useTranslation } from 'react-i18next';
+import { Trans } from '@/i18n/Trans';
+import i18n from '@/i18n';
+import { formatDate, formatDateTime } from '@/i18n/format';
 import type {
   SalesChannelInventory,
   InventoryMovement,
@@ -97,7 +101,7 @@ import type {
 
 // ─── Helper ─────────────────────────────────────────────────────────────────
 const extractErrorMessage = (error: unknown): string => {
-  const defaultMsg = 'An error occurred. Please try again.';
+  const defaultMsg = i18n.t('inventory:errors.generic');
   if (!error || typeof error !== 'object') return defaultMsg;
   const err = error as { response?: { data?: unknown }; message?: string };
   if (err.response?.data) {
@@ -114,20 +118,48 @@ const extractErrorMessage = (error: unknown): string => {
         return typeof messages === 'string' ? [`${name}: ${messages}`] : [];
       });
       if (fieldErrors.length > 0)
-        return 'Validation errors:\n\n' + fieldErrors.join('\n');
+        return i18n.t('inventory:errors.validation', {
+          errors: fieldErrors.join('\n'),
+        });
       const d = data as { detail?: string; message?: string };
       return d.detail ?? d.message ?? defaultMsg;
     }
     if (typeof data === 'string') return data;
   }
   if (err.message?.includes('Network Error'))
-    return 'Network error. Please check your connection.';
+    return i18n.t('inventory:errors.network');
   if (err.message?.includes('timeout'))
-    return 'Request timeout. Please try again.';
+    return i18n.t('inventory:errors.timeout');
   return err.message ?? defaultMsg;
 };
 
 // ─── Movement type badges ───────────────────────────────────────────────────
+// Translation keys per movement type (translated when rendered, so the label
+// follows a language switch). Unknown types fall back to the raw code.
+const MOVEMENT_TYPE_LABEL_KEYS = {
+  PURCHASE: 'inventory:movementTypes.PURCHASE',
+  SALE: 'inventory:movementTypes.SALE',
+  TRANSFER_IN: 'inventory:movementTypes.TRANSFER_IN',
+  TRANSFER_OUT: 'inventory:movementTypes.TRANSFER_OUT',
+  ADJUSTMENT_IN: 'inventory:movementTypes.ADJUSTMENT_IN',
+  ADJUSTMENT_OUT: 'inventory:movementTypes.ADJUSTMENT_OUT',
+  RETURN_IN: 'inventory:movementTypes.RETURN_IN',
+  RETURN_OUT: 'inventory:movementTypes.RETURN_OUT',
+  DAMAGE: 'inventory:movementTypes.DAMAGE',
+  INITIAL: 'inventory:movementTypes.INITIAL',
+  SENT_TO_FACTORY: 'inventory:movementTypes.SENT_TO_FACTORY',
+  PRODUCTION_IN: 'inventory:movementTypes.PRODUCTION_IN',
+  RESERVATION: 'inventory:movementTypes.RESERVATION',
+  RELEASE: 'inventory:movementTypes.RELEASE',
+} as const satisfies Record<MovementType, string>;
+
+function movementTypeLabel(type: string): string {
+  if (Object.prototype.hasOwnProperty.call(MOVEMENT_TYPE_LABEL_KEYS, type)) {
+    return i18n.t(MOVEMENT_TYPE_LABEL_KEYS[type as MovementType]);
+  }
+  return type.split('_').join(' ');
+}
+
 function movementBadge(type: string) {
   const map: Record<
     string,
@@ -197,7 +229,7 @@ function movementBadge(type: string) {
   return (
     <Badge variant={m.variant} className="flex items-center w-fit text-xs">
       {m.icon}
-      {type.split('_').join(' ')}
+      {movementTypeLabel(type)}
     </Badge>
   );
 }
@@ -207,6 +239,7 @@ function movementBadge(type: string) {
 // unchanged (quantity_before == quantity_after) — so it is shown neutrally
 // (amber, with a lock icon) and never as a red stock-out.
 function MovementQuantity({ mov }: Readonly<{ mov: InventoryMovement }>) {
+  const { t } = useTranslation('inventory');
   if (mov.is_stock_in) {
     return <span className="font-semibold text-green-600">+{mov.quantity}</span>;
   }
@@ -219,8 +252,8 @@ function MovementQuantity({ mov }: Readonly<{ mov: InventoryMovement }>) {
       className="inline-flex items-center gap-1 font-semibold text-amber-600"
       title={
         reserved
-          ? 'Reserved — on-hand stock unchanged, available reduced'
-          : 'Released — on-hand stock unchanged, available restored'
+          ? t('quantityHint.reserved')
+          : t('quantityHint.released')
       }
     >
       {reserved ? <Lock className="h-3 w-3" /> : <Unlock className="h-3 w-3" />}
@@ -234,19 +267,19 @@ function statusBadge(status: string) {
     case 'COMPLETED':
       return (
         <Badge variant="default" className="flex items-center gap-1 w-fit">
-          <CheckCircle2 className="h-3 w-3" /> Completed
+          <CheckCircle2 className="h-3 w-3" /> {i18n.t('inventory:movementStatus.COMPLETED')}
         </Badge>
       );
     case 'PENDING':
       return (
         <Badge variant="secondary" className="flex items-center gap-1 w-fit">
-          <Clock className="h-3 w-3" /> Pending
+          <Clock className="h-3 w-3" /> {i18n.t('inventory:movementStatus.PENDING')}
         </Badge>
       );
     case 'CANCELLED':
       return (
         <Badge variant="destructive" className="flex items-center gap-1 w-fit">
-          <XCircle className="h-3 w-3" /> Cancelled
+          <XCircle className="h-3 w-3" /> {i18n.t('inventory:movementStatus.CANCELLED')}
         </Badge>
       );
     default:
@@ -262,7 +295,7 @@ function stockStatusBadge(inv: {
   if (inv.is_out_of_stock) {
     return (
       <Badge variant="destructive" className="text-xs">
-        Out of Stock
+        {i18n.t('inventory:stockStatus.out')}
       </Badge>
     );
   }
@@ -272,7 +305,7 @@ function stockStatusBadge(inv: {
         variant="secondary"
         className="text-xs bg-amber-100 text-amber-800"
       >
-        Low Stock
+        {i18n.t('inventory:stockStatus.low')}
       </Badge>
     );
   }
@@ -281,7 +314,7 @@ function stockStatusBadge(inv: {
       variant="outline"
       className="text-xs text-green-700 border-green-300"
     >
-      In Stock
+      {i18n.t('inventory:stockStatus.inStock')}
     </Badge>
   );
 }
@@ -372,21 +405,22 @@ function TabFilters({
   movementDateTo: string;
   setMovementDateTo: (v: string) => void;
 }>) {
+  const { t } = useTranslation(['inventory', 'common']);
   if (activeTab === 'inventory') {
     return (
       <div className="w-[160px]">
         <Label className="text-xs text-muted-foreground mb-1 block">
-          Stock status
+          {t('filters.stockStatus')}
         </Label>
         <Select value={stockFilter} onValueChange={setStockFilter}>
           <SelectTrigger>
-            <SelectValue placeholder="All" />
+            <SelectValue placeholder={t('common:states.all')} />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">All</SelectItem>
-            <SelectItem value="ok">In Stock</SelectItem>
-            <SelectItem value="low">Low Stock</SelectItem>
-            <SelectItem value="out">Out of Stock</SelectItem>
+            <SelectItem value="all">{t('common:states.all')}</SelectItem>
+            <SelectItem value="ok">{t('stockStatus.inStock')}</SelectItem>
+            <SelectItem value="low">{t('stockStatus.low')}</SelectItem>
+            <SelectItem value="out">{t('stockStatus.out')}</SelectItem>
           </SelectContent>
         </Select>
       </div>
@@ -397,54 +431,54 @@ function TabFilters({
       <>
         <div className="w-[160px]">
           <Label className="text-xs text-muted-foreground mb-1 block">
-            Type
+            {t('common:fields.type')}
           </Label>
           <Select
             value={movementTypeFilter}
             onValueChange={setMovementTypeFilter}
           >
             <SelectTrigger>
-              <SelectValue placeholder="All types" />
+              <SelectValue placeholder={t('filters.allTypes')} />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">All types</SelectItem>
-              <SelectItem value="PURCHASE">Purchase</SelectItem>
-              <SelectItem value="SALE">Sale</SelectItem>
-              <SelectItem value="TRANSFER_IN">Transfer In</SelectItem>
-              <SelectItem value="TRANSFER_OUT">Transfer Out</SelectItem>
-              <SelectItem value="ADJUSTMENT_IN">Adjustment In</SelectItem>
-              <SelectItem value="ADJUSTMENT_OUT">Adjustment Out</SelectItem>
-              <SelectItem value="RETURN_IN">Return In</SelectItem>
-              <SelectItem value="RETURN_OUT">Return Out</SelectItem>
-              <SelectItem value="DAMAGE">Damage</SelectItem>
-              <SelectItem value="INITIAL">Initial</SelectItem>
-              <SelectItem value="RESERVATION">Reserved</SelectItem>
-              <SelectItem value="RELEASE">Released</SelectItem>
+              <SelectItem value="all">{t('filters.allTypes')}</SelectItem>
+              <SelectItem value="PURCHASE">{t('movementTypes.PURCHASE')}</SelectItem>
+              <SelectItem value="SALE">{t('movementTypes.SALE')}</SelectItem>
+              <SelectItem value="TRANSFER_IN">{t('movementTypes.TRANSFER_IN')}</SelectItem>
+              <SelectItem value="TRANSFER_OUT">{t('movementTypes.TRANSFER_OUT')}</SelectItem>
+              <SelectItem value="ADJUSTMENT_IN">{t('movementTypes.ADJUSTMENT_IN')}</SelectItem>
+              <SelectItem value="ADJUSTMENT_OUT">{t('movementTypes.ADJUSTMENT_OUT')}</SelectItem>
+              <SelectItem value="RETURN_IN">{t('movementTypes.RETURN_IN')}</SelectItem>
+              <SelectItem value="RETURN_OUT">{t('movementTypes.RETURN_OUT')}</SelectItem>
+              <SelectItem value="DAMAGE">{t('movementTypes.DAMAGE')}</SelectItem>
+              <SelectItem value="INITIAL">{t('movementTypes.INITIAL')}</SelectItem>
+              <SelectItem value="RESERVATION">{t('movementTypes.RESERVATION')}</SelectItem>
+              <SelectItem value="RELEASE">{t('movementTypes.RELEASE')}</SelectItem>
             </SelectContent>
           </Select>
         </div>
         <div className="w-[150px]">
           <Label className="text-xs text-muted-foreground mb-1 block">
-            Status
+            {t('common:fields.status')}
           </Label>
           <Select
             value={movementStatusFilter}
             onValueChange={setMovementStatusFilter}
           >
             <SelectTrigger>
-              <SelectValue placeholder="All" />
+              <SelectValue placeholder={t('common:states.all')} />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">All</SelectItem>
-              <SelectItem value="COMPLETED">Completed</SelectItem>
-              <SelectItem value="PENDING">Pending</SelectItem>
-              <SelectItem value="CANCELLED">Cancelled</SelectItem>
+              <SelectItem value="all">{t('common:states.all')}</SelectItem>
+              <SelectItem value="COMPLETED">{t('movementStatus.COMPLETED')}</SelectItem>
+              <SelectItem value="PENDING">{t('movementStatus.PENDING')}</SelectItem>
+              <SelectItem value="CANCELLED">{t('movementStatus.CANCELLED')}</SelectItem>
             </SelectContent>
           </Select>
         </div>
         <div className="w-[150px]">
           <Label className="text-xs text-muted-foreground mb-1 block">
-            From date
+            {t('filters.fromDate')}
           </Label>
           <Input
             type="date"
@@ -454,7 +488,7 @@ function TabFilters({
         </div>
         <div className="w-[150px]">
           <Label className="text-xs text-muted-foreground mb-1 block">
-            To date
+            {t('filters.toDate')}
           </Label>
           <Input
             type="date"
@@ -480,79 +514,80 @@ function InventoryDetailContent({
   onTransfer: (i: SalesChannelInventory) => void;
   onEdit: (i: SalesChannelInventory) => void;
 }>) {
+  const { t } = useTranslation(['inventory', 'common']);
   return (
     <>
       <div className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm mt-2">
         <div>
-          <span className="text-muted-foreground block text-xs">Product</span>
+          <span className="text-muted-foreground block text-xs">{t('fields.product')}</span>
           <p className="font-medium">{inv.product_name}</p>
         </div>
         <div>
-          <span className="text-muted-foreground block text-xs">Barcode</span>
+          <span className="text-muted-foreground block text-xs">{t('fields.barcode')}</span>
           <p className="font-mono">{inv.product_barcode}</p>
         </div>
         <div>
-          <span className="text-muted-foreground block text-xs">Channel</span>
+          <span className="text-muted-foreground block text-xs">{t('fields.channel')}</span>
           <p className="font-medium">{inv.sales_channel_name}</p>
         </div>
         <div>
           <span className="text-muted-foreground block text-xs">
-            Channel Code
+            {t('fields.channelCode')}
           </span>
           <p className="font-mono">{inv.sales_channel_code || '\u2014'}</p>
         </div>
         <div>
-          <span className="text-muted-foreground block text-xs">Quantity</span>
+          <span className="text-muted-foreground block text-xs">{t('common:fields.quantity')}</span>
           <p className="font-semibold text-lg">{inv.quantity}</p>
         </div>
         <div>
-          <span className="text-muted-foreground block text-xs">Reserved</span>
+          <span className="text-muted-foreground block text-xs">{t('fields.reserved')}</span>
           <p>{inv.reserved_quantity}</p>
         </div>
         <div>
-          <span className="text-muted-foreground block text-xs">Available</span>
+          <span className="text-muted-foreground block text-xs">{t('fields.available')}</span>
           <p className="text-green-600 font-semibold">
             {inv.available_quantity}
           </p>
         </div>
         <div>
-          <span className="text-muted-foreground block text-xs">Min Qty</span>
+          <span className="text-muted-foreground block text-xs">{t('fields.minQty')}</span>
           <p>{inv.minimum_quantity}</p>
         </div>
         <div>
-          <span className="text-muted-foreground block text-xs">Max Qty</span>
+          <span className="text-muted-foreground block text-xs">{t('fields.maxQty')}</span>
           <p>{inv.maximum_quantity ?? '\u2014'}</p>
         </div>
         <div>
           <span className="text-muted-foreground block text-xs">
-            Bin Location
+            {t('fields.binLocation')}
           </span>
           <p>{inv.bin_location || '\u2014'}</p>
         </div>
         <div>
-          <span className="text-muted-foreground block text-xs">Company</span>
+          <span className="text-muted-foreground block text-xs">{t('common:fields.company')}</span>
           <p>{inv.company_name}</p>
         </div>
         <div>
           <span className="text-muted-foreground block text-xs">
-            Last Counted
+            {t('fields.lastCounted')}
           </span>
           <p>
             {inv.last_counted_at
-              ? new Date(inv.last_counted_at).toLocaleString()
+              ? formatDateTime(inv.last_counted_at)
               : '\u2014'}
           </p>
         </div>
       </div>
       <DialogFooter className="mt-4 gap-2">
         <Button size="sm" variant="outline" onClick={() => onAdjust(inv)}>
-          <PackagePlus className="h-4 w-4 mr-1" /> Adjust
+          <PackagePlus className="h-4 w-4 mr-1" /> {t('detail.adjust')}
         </Button>
         <Button size="sm" variant="outline" onClick={() => onTransfer(inv)}>
-          <ArrowRightLeft className="h-4 w-4 mr-1" /> Transfer
+          <ArrowRightLeft className="h-4 w-4 mr-1" /> {t('detail.transfer')}
         </Button>
         <Button size="sm" variant="outline" onClick={() => onEdit(inv)}>
-          <Pencil className="h-4 w-4 mr-1" /> Edit
+          <Pencil className="h-4 w-4 mr-1" /> {t('common:actions.edit')}
         </Button>
       </DialogFooter>
     </>
@@ -567,59 +602,60 @@ function MovementDetailContent({
   mov: InventoryMovement;
   onComplete: (m: InventoryMovement) => void;
 }>) {
+  const { t } = useTranslation(['inventory', 'common']);
   return (
     <>
       <div className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm mt-2">
         <div>
-          <span className="text-muted-foreground block text-xs">Reference</span>
+          <span className="text-muted-foreground block text-xs">{t('common:fields.reference')}</span>
           <p className="font-mono">{mov.reference_number}</p>
         </div>
         <div>
-          <span className="text-muted-foreground block text-xs">Type</span>
+          <span className="text-muted-foreground block text-xs">{t('common:fields.type')}</span>
           <div className="mt-1">{movementBadge(mov.movement_type)}</div>
         </div>
         <div>
-          <span className="text-muted-foreground block text-xs">Product</span>
+          <span className="text-muted-foreground block text-xs">{t('fields.product')}</span>
           <p className="font-medium">{mov.product_name}</p>
         </div>
         <div>
-          <span className="text-muted-foreground block text-xs">Barcode</span>
+          <span className="text-muted-foreground block text-xs">{t('fields.barcode')}</span>
           <p className="font-mono">{mov.product_barcode}</p>
         </div>
         <div>
-          <span className="text-muted-foreground block text-xs">Channel</span>
+          <span className="text-muted-foreground block text-xs">{t('fields.channel')}</span>
           <p>{mov.sales_channel_name}</p>
         </div>
         {mov.destination_channel_name && (
           <div>
             <span className="text-muted-foreground block text-xs">
-              Destination
+              {t('fields.destination')}
             </span>
             <p>{mov.destination_channel_name}</p>
           </div>
         )}
         <div>
-          <span className="text-muted-foreground block text-xs">Quantity</span>
+          <span className="text-muted-foreground block text-xs">{t('common:fields.quantity')}</span>
           <p>
             <MovementQuantity mov={mov} />
           </p>
         </div>
         <div>
-          <span className="text-muted-foreground block text-xs">Status</span>
+          <span className="text-muted-foreground block text-xs">{t('common:fields.status')}</span>
           <div className="mt-1">{statusBadge(mov.status)}</div>
         </div>
         <div>
-          <span className="text-muted-foreground block text-xs">Before</span>
+          <span className="text-muted-foreground block text-xs">{t('fields.before')}</span>
           <p className="font-mono">{mov.quantity_before}</p>
         </div>
         <div>
-          <span className="text-muted-foreground block text-xs">After</span>
+          <span className="text-muted-foreground block text-xs">{t('fields.after')}</span>
           <p className="font-mono">{mov.quantity_after}</p>
         </div>
         {mov.unit_cost && (
           <div>
             <span className="text-muted-foreground block text-xs">
-              Unit Cost
+              {t('fields.unitCost')}
             </span>
             <p>{mov.unit_cost}</p>
           </div>
@@ -627,34 +663,34 @@ function MovementDetailContent({
         {mov.total_cost && (
           <div>
             <span className="text-muted-foreground block text-xs">
-              Total Cost
+              {t('fields.totalCost')}
             </span>
             <p>{mov.total_cost}</p>
           </div>
         )}
         <div>
-          <span className="text-muted-foreground block text-xs">Created</span>
-          <p>{new Date(mov.created_at).toLocaleString()}</p>
+          <span className="text-muted-foreground block text-xs">{t('common:fields.createdAt')}</span>
+          <p>{formatDateTime(mov.created_at)}</p>
         </div>
         {mov.completed_at && (
           <div>
             <span className="text-muted-foreground block text-xs">
-              Completed
+              {t('fields.completedAt')}
             </span>
-            <p>{new Date(mov.completed_at).toLocaleString()}</p>
+            <p>{formatDateTime(mov.completed_at)}</p>
           </div>
         )}
         {mov.created_by_name && (
           <div>
             <span className="text-muted-foreground block text-xs">
-              Created By
+              {t('fields.createdBy')}
             </span>
             <p>{mov.created_by_name}</p>
           </div>
         )}
         {mov.notes && (
           <div className="col-span-2">
-            <span className="text-muted-foreground block text-xs">Notes</span>
+            <span className="text-muted-foreground block text-xs">{t('common:fields.notes')}</span>
             <p className="mt-1 bg-muted p-2 rounded text-xs">{mov.notes}</p>
           </div>
         )}
@@ -662,7 +698,7 @@ function MovementDetailContent({
       {mov.status === 'PENDING' && (
         <DialogFooter className="mt-4">
           <Button size="sm" onClick={() => onComplete(mov)}>
-            <CheckCircle2 className="h-4 w-4 mr-1" /> Complete This Movement
+            <CheckCircle2 className="h-4 w-4 mr-1" /> {t('detail.completeMovement')}
           </Button>
         </DialogFooter>
       )}
@@ -687,9 +723,9 @@ function SearchableProductSelect({
   products,
   value,
   onChange,
-  placeholder = 'Search by product name or barcode...',
+  placeholder,
   disabled = false,
-  emptyMessage = 'No product found',
+  emptyMessage,
   autoFocus = false,
 }: {
   products: ProductListItem[];
@@ -700,6 +736,7 @@ function SearchableProductSelect({
   emptyMessage?: string;
   autoFocus?: boolean;
 }) {
+  const { t } = useTranslation('inventory');
   const [query, setQuery] = useState('');
   const [focused, setFocused] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -775,13 +812,13 @@ function SearchableProductSelect({
           onChange={e => setQuery(e.target.value)}
           onFocus={() => setFocused(true)}
           onKeyDown={handleSearchKeyDown}
-          placeholder={placeholder}
+          placeholder={placeholder ?? t('productSelect.placeholder')}
           disabled={disabled}
         />
       </div>
       {!disabled && (
         <p className="text-[11px] text-muted-foreground">
-          Scan a barcode in this field, or type a product name. Enter selects an exact barcode.
+          {t('productSelect.hint')}
         </p>
       )}
 
@@ -790,7 +827,7 @@ function SearchableProductSelect({
           <div className="min-w-0">
             <p className="truncate text-sm font-medium">{selected.name}</p>
             <p className="mt-0.5 truncate text-xs text-muted-foreground">
-              <span className="font-mono">{selected.barcode || 'No barcode'}</span>
+              <span className="font-mono">{selected.barcode || t('fields.noBarcode')}</span>
               {selected.brand_name ? ` · ${selected.brand_name}` : ''}
             </p>
           </div>
@@ -806,7 +843,7 @@ function SearchableProductSelect({
               window.setTimeout(() => inputRef.current?.focus(), 0);
             }}
           >
-            Change
+            {t('productSelect.change')}
           </Button>
         </div>
       )}
@@ -815,7 +852,7 @@ function SearchableProductSelect({
       <div className="max-h-48 overflow-y-auto rounded-md border bg-background">
         {filtered.length === 0 ? (
           <div className="px-3 py-6 text-center text-sm text-muted-foreground">
-            {emptyMessage}
+            {emptyMessage ?? t('productSelect.empty')}
           </div>
         ) : (
           filtered.map(product => {
@@ -832,13 +869,13 @@ function SearchableProductSelect({
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium">{product.name}</p>
                   <p className="truncate text-xs text-muted-foreground">
-                    <span className="font-mono">{product.barcode || 'No barcode'}</span>
+                    <span className="font-mono">{product.barcode || t('fields.noBarcode')}</span>
                     {product.brand_name ? ` · ${product.brand_name}` : ''}
                   </p>
                 </div>
                 {isSelected && (
                   <Badge variant="secondary" className="shrink-0">
-                    Selected
+                    {t('productSelect.selected')}
                   </Badge>
                 )}
               </button>
@@ -906,14 +943,15 @@ function ProductThumb({
 
 // Canonical product taxonomy (matches Product.ProductType on the backend), used
 // by the inventory report tabs.
-const PRODUCT_TYPE_META: { key: ProductType; label: string }[] = [
-  { key: 'resell_product', label: 'Resell Product' },
-  { key: 'pack', label: 'Pack' },
-  { key: 'component', label: 'Component' },
-  { key: 'packaging_item', label: 'Packaging Item' },
-];
+const PRODUCT_TYPE_META = [
+  { key: 'resell_product', labelKey: 'productTypes.resell_product' },
+  { key: 'pack', labelKey: 'productTypes.pack' },
+  { key: 'component', labelKey: 'productTypes.component' },
+  { key: 'packaging_item', labelKey: 'productTypes.packaging_item' },
+] as const satisfies readonly { key: ProductType; labelKey: string }[];
 
 export default function InventoryPage() {
+  const { t } = useTranslation(['inventory', 'common']);
   // ── Data ────────────────────────────────────────────────────────────────
   const [inventories, setInventories] = useState<SalesChannelInventory[]>([]);
   const [movements, setMovements] = useState<InventoryMovement[]>([]);
@@ -989,6 +1027,7 @@ export default function InventoryPage() {
   const [addProductSearch, setAddProductSearch] = useState('');
   const [addScanOpen, setAddScanOpen] = useState(false);
   const [addScanFeedback, setAddScanFeedback] = useState('');
+  const [addScanError, setAddScanError] = useState(false);
   // Server-side picker results for the Add-Stock dialog. Filtering a
   // client-side ``products`` array missed anything past the first page;
   // hitting the paginated search endpoint always reflects what the user's
@@ -1264,7 +1303,7 @@ export default function InventoryPage() {
     const byType = [...byTypeMap.entries()]
       .map(([type, v]) => ({
         type,
-        label: PRODUCT_TYPE_META.find(t => t.key === type)?.label ?? 'Other',
+        label: t(PRODUCT_TYPE_META.find(meta => meta.key === type)?.labelKey ?? 'productTypes.other'),
         total: v.total,
         rows: [...v.rows.values()].sort(
           (a, b) => b.qty - a.qty || a.product_name.localeCompare(b.product_name),
@@ -1275,7 +1314,7 @@ export default function InventoryPage() {
       .map(([name, qty]) => ({ name, total: qty }))
       .sort((a, b) => b.total - a.total);
     return { total, lines: movs.length, byType, byChannel };
-  }, [movements, stockOutDate, stockOutChannelId, productTypeById]);
+  }, [movements, stockOutDate, stockOutChannelId, productTypeById, t]);
 
   const selectedAddProduct = useMemo(
     () => products.find(p => String(p.id) === addForm.product) || null,
@@ -1399,7 +1438,7 @@ export default function InventoryPage() {
           const available = inventory?.available_quantity ?? 0;
           return {
             id: item.product_id,
-            name: component?.name || `Component #${item.product_id}`,
+            name: component?.name || t('packs.componentFallback', { id: item.product_id }),
             barcode: component?.barcode || '',
             required,
             available,
@@ -1431,7 +1470,7 @@ export default function InventoryPage() {
           )
         );
       });
-  }, [channelFilter, channels, inventories, products, searchQuery]);
+  }, [channelFilter, channels, inventories, products, searchQuery, t]);
 
   // ── Stats ───────────────────────────────────────────────────────────────
   const totalProducts = useMemo(
@@ -1512,7 +1551,7 @@ export default function InventoryPage() {
     try {
       const product = await findProductRecordByBarcode(clean);
       if (!product) {
-        setInventoryBarcodeFeedback(`No product found for barcode ${clean}`);
+        setInventoryBarcodeFeedback(t('barcodeLookup.notFound', { barcode: clean }));
         return;
       }
 
@@ -1521,7 +1560,7 @@ export default function InventoryPage() {
       setChannelFilter('all');
       setActiveTab('inventory');
       setInventoryBarcodeQuery('');
-      setInventoryBarcodeFeedback(`Opened inventory for ${product.name}`);
+      setInventoryBarcodeFeedback(t('barcodeLookup.opened', { name: product.name }));
     } catch (err) {
       setInventoryBarcodeFeedback(extractErrorMessage(err));
     } finally {
@@ -1573,11 +1612,11 @@ export default function InventoryPage() {
   const applyBulkAllResellProducts = () => {
     const quantity = Number(bulkAllQuantity);
     if (!Number.isFinite(quantity) || quantity <= 0) {
-      toast.error('Enter a positive quantity for all resale products.');
+      toast.error(t('bulk.positiveQty'));
       return;
     }
     if (resellProducts.length === 0) {
-      toast.error('No resale products are available in this workspace.');
+      toast.error(t('bulk.noResale'));
       return;
     }
 
@@ -1601,7 +1640,7 @@ export default function InventoryPage() {
       const manualRows = rows.filter(row => !resellIds.has(row.product));
       return [...resellRows, ...manualRows];
     });
-    toast.success(`Prepared ${resellProducts.length} resale product row(s).`);
+    toast.success(t('bulk.prepared', { count: resellProducts.length }));
   };
   const bulkSearchResults = useMemo(() => {
     const q = bulkSearch.trim().toLowerCase();
@@ -1629,7 +1668,7 @@ export default function InventoryPage() {
   const saveBulk = async () => {
     const channelId = Number(bulkChannel);
     if (!channelId) {
-      toast.error('Pick a sales channel for the batch.');
+      toast.error(t('bulk.pickChannel'));
       return;
     }
     const items = bulkRows
@@ -1648,14 +1687,14 @@ export default function InventoryPage() {
         ...(r.bin_location.trim() ? { bin_location: r.bin_location.trim() } : {}),
       }));
     if (items.length === 0) {
-      toast.error('Add at least one product and set its quantity.');
+      toast.error(t('bulk.addAtLeastOne'));
       return;
     }
     setBulkSaving(true);
     try {
       const res = await storeInventoryService.bulkUpsert(items);
       toast.success(
-        `Saved ${res.total} row(s): ${res.created} added, ${res.updated} updated.`,
+        t('bulk.saved', { count: res.total, created: res.created, updated: res.updated }),
       );
       setBulkDialog(false);
       await fetchData();
@@ -1694,7 +1733,7 @@ export default function InventoryPage() {
     setBulkDeleting(true);
     try {
       const res = await storeInventoryService.bulkDelete([...selectedInvIds]);
-      toast.success(`Deleted ${res.deleted} inventory row(s).`);
+      toast.success(t('bulk.deleted', { count: res.deleted }));
       setSelectedInvIds(new Set());
       await fetchData();
     } catch (err) {
@@ -1732,14 +1771,18 @@ export default function InventoryPage() {
       bin_location: '',
     });
     setAddProductSearch(`${product.name}${product.barcode ? ` ${product.barcode}` : ''}`);
-    setAddScanFeedback(`Selected ${product.name}`);
+    setAddScanFeedback(t('add.selectedFeedback', { name: product.name }));
+    setAddScanError(false);
     setAddDialog(true);
   };
 
   const selectProductForAdd = (product: ProductListItem, feedback?: string) => {
     setAddForm(prev => ({ ...prev, product: String(product.id) }));
     setAddProductSearch(`${product.name}${product.barcode ? ` ${product.barcode}` : ''}`);
-    if (feedback) setAddScanFeedback(feedback);
+    if (feedback) {
+      setAddScanFeedback(feedback);
+      setAddScanError(false);
+    }
   };
 
   const findProductByBarcode = async (barcode: string) => {
@@ -1748,11 +1791,12 @@ export default function InventoryPage() {
 
     const product = await findProductRecordByBarcode(clean);
     if (product) {
-      selectProductForAdd(product, `Selected ${product.name}`);
+      selectProductForAdd(product, t('add.selectedFeedback', { name: product.name }));
       return;
     }
 
-    setAddScanFeedback(`No product found for barcode ${clean}`);
+    setAddScanFeedback(t('barcodeLookup.notFound', { barcode: clean }));
+    setAddScanError(true);
   };
 
   const handleAddBarcodeSubmit = async () => {
@@ -1779,9 +1823,7 @@ export default function InventoryPage() {
               ? `Stock added from quick add. Bin: ${addForm.bin_location || 'unchanged'}`
               : 'Stock added from quick add.',
         });
-        showSuccess(
-          `Stock added to existing record. New quantity: ${result.new_quantity}.`
-        );
+        showSuccess(t('add.addedToExisting', { qty: result.new_quantity }));
       } else {
         await storeInventoryService.createStoreInventory({
           sales_channel: salesChannelId,
@@ -1793,7 +1835,7 @@ export default function InventoryPage() {
             : null,
           bin_location: addForm.bin_location,
         });
-        showSuccess('Inventory record created successfully.');
+        showSuccess(t('add.created'));
       }
       setAddDialog(false);
       await fetchData();
@@ -1825,7 +1867,10 @@ export default function InventoryPage() {
       });
       setAdjustDialog(false);
       showSuccess(
-        `Stock adjusted. New quantity: ${result.new_quantity}. Ref: ${result.movement_reference}`
+        t('adjust.success', {
+          qty: result.new_quantity,
+          reference: result.movement_reference,
+        })
       );
       await fetchData();
     } catch (err) {
@@ -1860,7 +1905,7 @@ export default function InventoryPage() {
         bin_location: editForm.bin_location,
       });
       setEditDialog(false);
-      showSuccess('Inventory settings updated successfully.');
+      showSuccess(t('edit.success'));
       await fetchData();
     } catch (err) {
       showError(extractErrorMessage(err));
@@ -1881,7 +1926,7 @@ export default function InventoryPage() {
       await storeInventoryService.deleteStoreInventory(deleteTarget.id);
       setDeleteDialog(false);
       showSuccess(
-        `Inventory record for "${deleteTarget.product_name}" removed.`
+        t('delete.success', { name: deleteTarget.product_name })
       );
       await fetchData();
     } catch (err) {
@@ -1933,15 +1978,15 @@ export default function InventoryPage() {
     )
       return;
     if (transferForm.source_channel === transferForm.destination_channel) {
-      showError('Source and destination channels must be different.');
+      showError(t('transfer.sameChannel'));
       return;
     }
     if (!transferSelectedInventory) {
-      showError('Selected product has no available stock in the source channel.');
+      showError(t('transfer.noStock'));
       return;
     }
     if (Number(transferForm.quantity) > transferSelectedInventory.available_quantity) {
-      showError('Transfer quantity is higher than available stock.');
+      showError(t('transfer.overAvailable'));
       return;
     }
     setActionLoading(true);
@@ -1954,11 +1999,13 @@ export default function InventoryPage() {
         notes: transferForm.notes,
       });
       setTransferDialog(false);
-      const inRef = result.transfer_in_reference
-        ? ' | In: ' + result.transfer_in_reference
-        : '';
       showSuccess(
-        'Transfer created! Out: ' + result.transfer_out_reference + inRef
+        result.transfer_in_reference
+          ? t('transfer.createdWithIn', {
+              outRef: result.transfer_out_reference,
+              inRef: result.transfer_in_reference,
+            })
+          : t('transfer.created', { outRef: result.transfer_out_reference })
       );
       await fetchData();
     } catch (err) {
@@ -2000,7 +2047,7 @@ export default function InventoryPage() {
         notes: movementForm.notes,
       });
       setMovementDialog(false);
-      showSuccess(`Movement recorded: ${result.reference_number}`);
+      showSuccess(t('movementForm.success', { reference: result.reference_number }));
       await fetchData();
     } catch (err) {
       showError(extractErrorMessage(err));
@@ -2024,7 +2071,7 @@ export default function InventoryPage() {
         completeNotes || undefined
       );
       setCompleteDialog(false);
-      showSuccess(`Movement ${completeTarget.reference_number} completed.`);
+      showSuccess(t('complete.success', { reference: completeTarget.reference_number }));
       await fetchData();
     } catch (err) {
       showError(extractErrorMessage(err));
@@ -2048,7 +2095,7 @@ export default function InventoryPage() {
         <AlertTriangle className="h-10 w-10 text-destructive" />
         <p className="text-destructive text-sm">{error}</p>
         <Button variant="outline" onClick={fetchData}>
-          <RefreshCw className="h-4 w-4 mr-2" /> Retry
+          <RefreshCw className="h-4 w-4 mr-2" /> {t('common:actions.retry')}
         </Button>
       </div>
     );
@@ -2059,27 +2106,27 @@ export default function InventoryPage() {
       {/* ── Header ─────────────────────────────────────────────────────── */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Inventory Management</h1>
+          <h1 className="text-2xl font-bold tracking-tight">{t('header.title')}</h1>
           <p className="text-muted-foreground text-sm">
-            Control stock levels, adjust quantities, and transfer between channels
+            {t('header.subtitle')}
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           <Button size="sm" onClick={openAddDialog}>
-            <Plus className="h-4 w-4 mr-1.5" /> Add Stock
+            <Plus className="h-4 w-4 mr-1.5" /> {t('header.addStock')}
           </Button>
           <Button size="sm" variant="outline" onClick={openBulkDialog}>
-            <PackagePlus className="h-4 w-4 mr-1.5" /> Bulk Add
+            <PackagePlus className="h-4 w-4 mr-1.5" /> {t('header.bulkAdd')}
           </Button>
           <Button
             size="sm"
             variant="outline"
             onClick={() => openTransferDialog()}
           >
-            <ArrowRightLeft className="h-4 w-4 mr-1.5" /> Transfer
+            <ArrowRightLeft className="h-4 w-4 mr-1.5" /> {t('header.transfer')}
           </Button>
           <Button size="sm" variant="outline" onClick={openMovementDialog}>
-            <ArrowUpDown className="h-4 w-4 mr-1.5" /> Record Movement
+            <ArrowUpDown className="h-4 w-4 mr-1.5" /> {t('header.recordMovement')}
           </Button>
           <Button variant="ghost" size="sm" onClick={fetchData}>
             <RefreshCw className="h-4 w-4" />
@@ -2094,7 +2141,7 @@ export default function InventoryPage() {
                 <Package className="h-5 w-5 text-primary" />
               </div>
               <div>
-                <p className="text-sm text-muted-foreground">Total SKUs</p>
+                <p className="text-sm text-muted-foreground">{t('stats.totalSkus')}</p>
                 <p className="text-2xl font-semibold">{totalProducts}</p>
               </div>
             </Card>
@@ -2103,7 +2150,7 @@ export default function InventoryPage() {
                 <BarChart3 className="h-5 w-5 text-blue-500" />
               </div>
               <div>
-                <p className="text-sm text-muted-foreground">Total Quantity</p>
+                <p className="text-sm text-muted-foreground">{t('stats.totalQuantity')}</p>
                 <p className="text-2xl font-semibold">
                   {totalQty.toLocaleString()}
                 </p>
@@ -2120,7 +2167,7 @@ export default function InventoryPage() {
                 <AlertTriangle className="h-5 w-5 text-amber-500" />
               </div>
               <div>
-                <p className="text-sm text-muted-foreground">Low Stock Items</p>
+                <p className="text-sm text-muted-foreground">{t('stats.lowStockItems')}</p>
                 <p className="text-2xl font-semibold">{lowStock.length}</p>
               </div>
             </Card>
@@ -2135,7 +2182,7 @@ export default function InventoryPage() {
                 <XCircle className="h-5 w-5 text-red-500" />
               </div>
               <div>
-                <p className="text-sm text-muted-foreground">Out of Stock</p>
+                <p className="text-sm text-muted-foreground">{t('stats.outOfStock')}</p>
                 <p className="text-2xl font-semibold">{outOfStock}</p>
               </div>
             </Card>
@@ -2144,9 +2191,9 @@ export default function InventoryPage() {
           <Card className="p-4">
             <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
               <div className="min-w-0">
-                <p className="text-sm font-semibold">Barcode stock lookup</p>
+                <p className="text-sm font-semibold">{t('barcodeLookup.title')}</p>
                 <p className="text-xs text-muted-foreground">
-                  Scan a product barcode to open its stock in every active sales point.
+                  {t('barcodeLookup.description')}
                 </p>
               </div>
               <div className="flex w-full flex-col gap-2 sm:flex-row lg:max-w-2xl">
@@ -2158,7 +2205,7 @@ export default function InventoryPage() {
                     value={inventoryBarcodeQuery}
                     onChange={e => setInventoryBarcodeQuery(e.target.value)}
                     onKeyDown={handleInventoryBarcodeKeyDown}
-                    placeholder="Scan barcode here..."
+                    placeholder={t('barcodeLookup.placeholder')}
                     disabled={inventoryBarcodeLoading}
                   />
                 </div>
@@ -2172,7 +2219,7 @@ export default function InventoryPage() {
                   ) : (
                     <Eye className="h-4 w-4 mr-1.5" />
                   )}
-                  Show Stock
+                  {t('barcodeLookup.showStock')}
                 </Button>
               </div>
             </div>
@@ -2193,25 +2240,25 @@ export default function InventoryPage() {
         <div className="-mx-1 overflow-x-auto px-1 pb-1">
           <TabsList className="w-max">
             <TabsTrigger value="inventory">
-              <Package className="h-4 w-4 mr-1.5" /> Stock Levels
+              <Package className="h-4 w-4 mr-1.5" /> {t('tabs.stockLevels')}
             </TabsTrigger>
             <TabsTrigger value="packs">
-              <PackageCheck className="h-4 w-4 mr-1.5" /> Pack Availability (
-              {packAvailabilityRows.length})
+              <PackageCheck className="h-4 w-4 mr-1.5" />{' '}
+              {t('tabs.packs', { total: packAvailabilityRows.length })}
             </TabsTrigger>
             <TabsTrigger value="movements">
-              <ArrowUpDown className="h-4 w-4 mr-1.5" /> Movements (
-              {summary?.total_movements ?? movements.length})
+              <ArrowUpDown className="h-4 w-4 mr-1.5" />{' '}
+              {t('tabs.movements', { total: summary?.total_movements ?? movements.length })}
             </TabsTrigger>
             <TabsTrigger value="low-stock">
-              <AlertTriangle className="h-4 w-4 mr-1.5" /> Low Stock (
-              {lowStock.length})
+              <AlertTriangle className="h-4 w-4 mr-1.5" />{' '}
+              {t('tabs.lowStock', { total: lowStock.length })}
             </TabsTrigger>
             <TabsTrigger value="daily-out">
-              <TrendingDown className="h-4 w-4 mr-1.5" /> Daily Stock Out
+              <TrendingDown className="h-4 w-4 mr-1.5" /> {t('tabs.dailyOut')}
             </TabsTrigger>
             <TabsTrigger value="demand">
-              <BarChart3 className="h-4 w-4 mr-1.5" /> Order Demand
+              <BarChart3 className="h-4 w-4 mr-1.5" /> {t('tabs.demand')}
             </TabsTrigger>
           </TabsList>
         </div>
@@ -2220,12 +2267,12 @@ export default function InventoryPage() {
         <div className="flex flex-wrap items-end gap-3 mt-4">
           <div className="flex-1 min-w-[200px] max-w-sm">
             <Label className="text-xs text-muted-foreground mb-1 block">
-              Search
+              {t('common:actions.search')}
             </Label>
             <div className="relative">
               <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
               <Input
-                placeholder="Product, channel, barcode…"
+                placeholder={t('filters.searchPlaceholder')}
                 className="pl-9"
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
@@ -2235,14 +2282,14 @@ export default function InventoryPage() {
 
           <div className="w-[180px]">
             <Label className="text-xs text-muted-foreground mb-1 block">
-              Channel
+              {t('fields.channel')}
             </Label>
             <Select value={channelFilter} onValueChange={setChannelFilter}>
               <SelectTrigger>
-                <SelectValue placeholder="All channels" />
+                <SelectValue placeholder={t('filters.allChannels')} />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All channels</SelectItem>
+                <SelectItem value="all">{t('filters.allChannels')}</SelectItem>
                 {channels.map(ch => (
                   <SelectItem key={ch.id} value={String(ch.id)}>
                     {ch.name}
@@ -2284,7 +2331,7 @@ export default function InventoryPage() {
                 setMovementStatusFilter('all');
               }}
             >
-              <Filter className="h-4 w-4 mr-1" /> Clear
+              <Filter className="h-4 w-4 mr-1" /> {t('filters.clear')}
             </Button>
           )}
         </div>
@@ -2294,7 +2341,7 @@ export default function InventoryPage() {
           {selectedInvIds.size > 0 && (
             <div className="flex items-center justify-between rounded-md border bg-muted/40 px-3 py-2">
               <span className="text-sm font-medium">
-                {selectedInvIds.size} selected
+                {t('stockTable.selected', { count: selectedInvIds.size })}
               </span>
               <div className="flex gap-2">
                 <Button
@@ -2302,7 +2349,7 @@ export default function InventoryPage() {
                   variant="ghost"
                   onClick={() => setSelectedInvIds(new Set())}
                 >
-                  Clear
+                  {t('stockTable.clear')}
                 </Button>
                 <Button
                   size="sm"
@@ -2315,7 +2362,7 @@ export default function InventoryPage() {
                   ) : (
                     <Trash2 className="h-4 w-4 mr-1.5" />
                   )}
-                  Delete selected
+                  {t('stockTable.deleteSelected')}
                 </Button>
               </div>
             </div>
@@ -2328,7 +2375,7 @@ export default function InventoryPage() {
                     <input
                       type="checkbox"
                       className="h-4 w-4 cursor-pointer align-middle"
-                      aria-label="Select all on this page"
+                      aria-label={t('stockTable.selectAllPage')}
                       checked={
                         paginatedInventories.length > 0 &&
                         paginatedInventories.every(i => selectedInvIds.has(i.id))
@@ -2344,13 +2391,13 @@ export default function InventoryPage() {
                       }}
                     />
                   </TableHead>
-                  <TableHead>Product</TableHead>
-                  <TableHead>Channel</TableHead>
-                  <TableHead className="text-right">Qty</TableHead>
-                  <TableHead className="text-right">Reserved</TableHead>
-                  <TableHead className="text-right">Available</TableHead>
-                  <TableHead>Bin</TableHead>
-                  <TableHead>Status</TableHead>
+                  <TableHead>{t('fields.product')}</TableHead>
+                  <TableHead>{t('fields.channel')}</TableHead>
+                  <TableHead className="text-right">{t('fields.qty')}</TableHead>
+                  <TableHead className="text-right">{t('fields.reserved')}</TableHead>
+                  <TableHead className="text-right">{t('fields.available')}</TableHead>
+                  <TableHead>{t('fields.bin')}</TableHead>
+                  <TableHead>{t('common:fields.status')}</TableHead>
                   <TableHead className="w-10" />
                 </TableRow>
               </TableHeader>
@@ -2361,8 +2408,8 @@ export default function InventoryPage() {
                       {searchQuery || channelFilter !== 'all' || stockFilter !== 'all' ? (
                         <div className="flex flex-col items-center gap-2 text-muted-foreground">
                           <Filter className="h-10 w-10 opacity-30" />
-                          <p className="text-sm font-medium">No items match the current filters</p>
-                          <p className="text-xs">Try adjusting or clearing your filters</p>
+                          <p className="text-sm font-medium">{t('stockTable.noMatch')}</p>
+                          <p className="text-xs">{t('stockTable.noMatchHint')}</p>
                           <Button
                             size="sm"
                             variant="outline"
@@ -2373,20 +2420,20 @@ export default function InventoryPage() {
                               setStockFilter('all');
                             }}
                           >
-                            <Filter className="h-4 w-4 mr-1" /> Clear filters
+                            <Filter className="h-4 w-4 mr-1" /> {t('common:actions.clearFilters')}
                           </Button>
                         </div>
                       ) : (
                         <div className="flex flex-col items-center gap-2 text-muted-foreground">
                           <Package className="h-10 w-10 opacity-30" />
-                          <p className="text-sm">No inventory records found</p>
+                          <p className="text-sm">{t('stockTable.empty')}</p>
                           <Button
                             size="sm"
                             variant="outline"
                             className="mt-1"
                             onClick={openAddDialog}
                           >
-                            <Plus className="h-4 w-4 mr-1" /> Add your first stock record
+                            <Plus className="h-4 w-4 mr-1" /> {t('stockTable.addFirst')}
                           </Button>
                         </div>
                       )}
@@ -2405,7 +2452,7 @@ export default function InventoryPage() {
                           className="h-4 w-4 cursor-pointer align-middle"
                           checked={selectedInvIds.has(inv.id)}
                           onChange={() => toggleInvSelected(inv.id)}
-                          aria-label={`Select ${inv.product_name}`}
+                          aria-label={t('stockTable.selectRow', { name: inv.product_name })}
                         />
                       </TableCell>
                       <TableCell>
@@ -2451,36 +2498,35 @@ export default function InventoryPage() {
                             </Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end">
-                            <DropdownMenuLabel>Actions</DropdownMenuLabel>
+                            <DropdownMenuLabel>{t('common:fields.actions')}</DropdownMenuLabel>
                             <DropdownMenuSeparator />
                             <DropdownMenuItem
                               onClick={() => setViewInventory(inv)}
                             >
-                              <Eye className="h-4 w-4 mr-2" /> View Details
+                              <Eye className="h-4 w-4 mr-2" /> {t('rowActions.viewDetails')}
                             </DropdownMenuItem>
                             <DropdownMenuItem
                               onClick={() => openAdjustDialog(inv)}
                             >
-                              <PackagePlus className="h-4 w-4 mr-2" /> Adjust
-                              Stock
+                              <PackagePlus className="h-4 w-4 mr-2" /> {t('rowActions.adjustStock')}
                             </DropdownMenuItem>
                             <DropdownMenuItem
                               onClick={() => openEditDialog(inv)}
                             >
-                              <Pencil className="h-4 w-4 mr-2" /> Edit Settings
+                              <Pencil className="h-4 w-4 mr-2" /> {t('rowActions.editSettings')}
                             </DropdownMenuItem>
                             <DropdownMenuItem
                               onClick={() => openTransferDialog(inv)}
                             >
                               <ArrowRightLeft className="h-4 w-4 mr-2" />{' '}
-                              Transfer
+                              {t('rowActions.transfer')}
                             </DropdownMenuItem>
                             <DropdownMenuSeparator />
                             <DropdownMenuItem
                               className="text-destructive"
                               onClick={() => openDeleteDialog(inv)}
                             >
-                              <Trash2 className="h-4 w-4 mr-2" /> Delete Record
+                              <Trash2 className="h-4 w-4 mr-2" /> {t('rowActions.deleteRecord')}
                             </DropdownMenuItem>
                           </DropdownMenuContent>
                         </DropdownMenu>
@@ -2496,19 +2542,20 @@ export default function InventoryPage() {
             {filteredInventories.length > 0 && (
               <div className="flex flex-col gap-3 border-t px-3 py-3 text-xs sm:flex-row sm:items-center sm:justify-between">
                 <div className="text-muted-foreground tabular-nums">
-                  Showing{' '}
-                  <span className="font-medium text-foreground">
-                    {(safeInventoryPage - 1) * inventoryPageSize + 1}
-                    –
-                    {Math.min(safeInventoryPage * inventoryPageSize, filteredInventories.length)}
-                  </span>{' '}
-                  of{' '}
-                  <span className="font-medium text-foreground">{filteredInventories.length}</span>{' '}
-                  rows
+                  <Trans
+                    t={t}
+                    i18nKey="pagination.showingRows"
+                    values={{
+                      from: (safeInventoryPage - 1) * inventoryPageSize + 1,
+                      to: Math.min(safeInventoryPage * inventoryPageSize, filteredInventories.length),
+                      total: filteredInventories.length,
+                    }}
+                    components={{ b: <span className="font-medium text-foreground" /> }}
+                  />
                 </div>
                 <div className="flex flex-wrap items-center gap-3">
                   <div className="flex items-center gap-1.5">
-                    <Label className="text-xs text-muted-foreground">Rows per page</Label>
+                    <Label className="text-xs text-muted-foreground">{t('common:pagination.rowsPerPage')}</Label>
                     <Select
                       value={String(inventoryPageSize)}
                       onValueChange={v => setInventoryPageSize(Number(v))}
@@ -2531,11 +2578,15 @@ export default function InventoryPage() {
                       disabled={safeInventoryPage <= 1}
                       onClick={() => setInventoryPage(p => Math.max(1, p - 1))}
                     >
-                      ‹ Prev
+                      {t('pagination.prev')}
                     </Button>
                     <span className="px-2 tabular-nums text-muted-foreground">
-                      Page <span className="font-medium text-foreground">{safeInventoryPage}</span> /{' '}
-                      {inventoryTotalPages}
+                      <Trans
+                        t={t}
+                        i18nKey="pagination.page"
+                        values={{ page: safeInventoryPage, pages: inventoryTotalPages }}
+                        components={{ b: <span className="font-medium text-foreground" /> }}
+                      />
                     </span>
                     <Button
                       size="sm"
@@ -2544,7 +2595,7 @@ export default function InventoryPage() {
                       disabled={safeInventoryPage >= inventoryTotalPages}
                       onClick={() => setInventoryPage(p => Math.min(inventoryTotalPages, p + 1))}
                     >
-                      Next ›
+                      {t('pagination.next')}
                     </Button>
                   </div>
                 </div>
@@ -2560,23 +2611,23 @@ export default function InventoryPage() {
               <div>
                 <h3 className="text-sm font-semibold flex items-center gap-2">
                   <PackageCheck className="h-4 w-4 text-primary" />
-                  Pack availability from component stock
+                  {t('packs.title')}
                 </h3>
                 <p className="text-xs text-muted-foreground">
-                  Packs are sellable products, but availability is calculated from their component stock in each sales channel.
+                  {t('packs.description')}
                 </p>
               </div>
               <Badge variant="secondary">
-                {packAvailabilityRows.length} pack row{packAvailabilityRows.length === 1 ? '' : 's'}
+                {t('packs.rows', { count: packAvailabilityRows.length })}
               </Badge>
             </div>
 
             {packAvailabilityRows.length === 0 ? (
               <div className="mt-6 flex flex-col items-center gap-2 rounded-md border border-dashed py-10 text-center text-muted-foreground">
                 <PackageCheck className="h-10 w-10 opacity-30" />
-                <p className="text-sm font-medium">No pack availability rows found</p>
+                <p className="text-sm font-medium">{t('packs.empty')}</p>
                 <p className="max-w-md text-xs">
-                  Create pack products with components, or adjust the current search/channel filters.
+                  {t('packs.emptyHint')}
                 </p>
               </div>
             ) : (
@@ -2587,9 +2638,9 @@ export default function InventoryPage() {
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <p className="font-medium text-sm truncate">{row.pack.name}</p>
-                          <Badge variant="outline">Pack</Badge>
+                          <Badge variant="outline">{t('packs.pack')}</Badge>
                           {row.hasProblem && (
-                            <Badge variant="destructive">Stock warning</Badge>
+                            <Badge variant="destructive">{t('packs.stockWarning')}</Badge>
                           )}
                         </div>
                         <p className="mt-1 text-xs text-muted-foreground">
@@ -2598,14 +2649,14 @@ export default function InventoryPage() {
                       </div>
                       <div className="text-right">
                         <p className="text-xl font-bold tabular-nums">{row.availablePacks}</p>
-                        <p className="text-[11px] text-muted-foreground">packs available</p>
+                        <p className="text-[11px] text-muted-foreground">{t('packs.packsAvailable')}</p>
                       </div>
                     </div>
 
                     <div className="mt-3 space-y-2">
                       {row.components.length === 0 ? (
                         <p className="text-xs text-destructive">
-                          No components configured for this pack.
+                          {t('packs.noComponents')}
                         </p>
                       ) : (
                         row.components.map(component => (
@@ -2616,11 +2667,12 @@ export default function InventoryPage() {
                             <div className="min-w-0">
                               <p className="truncate font-medium">{component.name}</p>
                               <p className="text-muted-foreground">
-                                Need {component.required} / pack{component.barcode ? ` · ${component.barcode}` : ''}
+                                {t('packs.needPerPack', { required: component.required })}
+                                {component.barcode ? ` · ${component.barcode}` : ''}
                               </p>
                             </div>
                             <Badge variant={component.missing || component.available < component.required ? 'destructive' : 'secondary'}>
-                              {component.available} available
+                              {t('packs.componentAvailable', { available: component.available })}
                             </Badge>
                           </div>
                         ))
@@ -2628,7 +2680,7 @@ export default function InventoryPage() {
                     </div>
 
                     <p className="mt-3 text-xs text-muted-foreground">
-                      {row.pack.name}: {row.availablePacks} packs available based on component stock.
+                      {t('packs.summary', { name: row.pack.name, count: row.availablePacks })}
                     </p>
                   </div>
                 ))}
@@ -2643,14 +2695,14 @@ export default function InventoryPage() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Reference</TableHead>
-                  <TableHead>Product</TableHead>
-                  <TableHead>Order / Source</TableHead>
-                  <TableHead>Channel</TableHead>
-                  <TableHead>Type</TableHead>
-                  <TableHead className="text-right">Qty</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Date</TableHead>
+                  <TableHead>{t('common:fields.reference')}</TableHead>
+                  <TableHead>{t('fields.product')}</TableHead>
+                  <TableHead>{t('movements.orderSource')}</TableHead>
+                  <TableHead>{t('fields.channel')}</TableHead>
+                  <TableHead>{t('common:fields.type')}</TableHead>
+                  <TableHead className="text-right">{t('fields.qty')}</TableHead>
+                  <TableHead>{t('common:fields.status')}</TableHead>
+                  <TableHead>{t('common:fields.date')}</TableHead>
                   <TableHead className="w-10" />
                 </TableRow>
               </TableHeader>
@@ -2660,14 +2712,14 @@ export default function InventoryPage() {
                     <TableCell colSpan={9} className="text-center py-12">
                       <div className="flex flex-col items-center gap-2 text-muted-foreground">
                         <ArrowUpDown className="h-10 w-10 opacity-30" />
-                        <p className="text-sm">No movements found</p>
+                        <p className="text-sm">{t('movements.empty')}</p>
                         <Button
                           size="sm"
                           variant="outline"
                           className="mt-1"
                           onClick={openMovementDialog}
                         >
-                          <Plus className="h-4 w-4 mr-1" /> Record a movement
+                          <Plus className="h-4 w-4 mr-1" /> {t('movements.recordFirst')}
                         </Button>
                       </div>
                     </TableCell>
@@ -2715,7 +2767,7 @@ export default function InventoryPage() {
                       </TableCell>
                       <TableCell>{statusBadge(mov.status)}</TableCell>
                       <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
-                        {new Date(mov.created_at).toLocaleDateString()}
+                        {formatDate(mov.created_at)}
                       </TableCell>
                       <TableCell>
                         <DropdownMenu>
@@ -2732,14 +2784,14 @@ export default function InventoryPage() {
                             <DropdownMenuItem
                               onClick={() => setViewMovement(mov)}
                             >
-                              <Eye className="h-4 w-4 mr-2" /> View Details
+                              <Eye className="h-4 w-4 mr-2" /> {t('rowActions.viewDetails')}
                             </DropdownMenuItem>
                             {mov.status === 'PENDING' && (
                               <DropdownMenuItem
                                 onClick={() => openCompleteDialog(mov)}
                               >
                                 <CheckCircle2 className="h-4 w-4 mr-2" />{' '}
-                                Complete
+                                {t('rowActions.complete')}
                               </DropdownMenuItem>
                             )}
                           </DropdownMenuContent>
@@ -2755,19 +2807,20 @@ export default function InventoryPage() {
             {filteredMovements.length > 0 && (
               <div className="flex flex-col gap-3 border-t px-3 py-3 text-xs sm:flex-row sm:items-center sm:justify-between">
                 <div className="text-muted-foreground tabular-nums">
-                  Showing{' '}
-                  <span className="font-medium text-foreground">
-                    {(safeMovementPage - 1) * movementPageSize + 1}
-                    –
-                    {Math.min(safeMovementPage * movementPageSize, filteredMovements.length)}
-                  </span>{' '}
-                  of{' '}
-                  <span className="font-medium text-foreground">{filteredMovements.length}</span>{' '}
-                  movements
+                  <Trans
+                    t={t}
+                    i18nKey="pagination.showingMovements"
+                    values={{
+                      from: (safeMovementPage - 1) * movementPageSize + 1,
+                      to: Math.min(safeMovementPage * movementPageSize, filteredMovements.length),
+                      total: filteredMovements.length,
+                    }}
+                    components={{ b: <span className="font-medium text-foreground" /> }}
+                  />
                 </div>
                 <div className="flex flex-wrap items-center gap-3">
                   <div className="flex items-center gap-1.5">
-                    <Label className="text-xs text-muted-foreground">Rows per page</Label>
+                    <Label className="text-xs text-muted-foreground">{t('common:pagination.rowsPerPage')}</Label>
                     <Select
                       value={String(movementPageSize)}
                       onValueChange={v => setMovementPageSize(Number(v))}
@@ -2790,11 +2843,15 @@ export default function InventoryPage() {
                       disabled={safeMovementPage <= 1}
                       onClick={() => setMovementPage(p => Math.max(1, p - 1))}
                     >
-                      ‹ Prev
+                      {t('pagination.prev')}
                     </Button>
                     <span className="px-2 tabular-nums text-muted-foreground">
-                      Page <span className="font-medium text-foreground">{safeMovementPage}</span> /{' '}
-                      {movementTotalPages}
+                      <Trans
+                        t={t}
+                        i18nKey="pagination.page"
+                        values={{ page: safeMovementPage, pages: movementTotalPages }}
+                        components={{ b: <span className="font-medium text-foreground" /> }}
+                      />
                     </span>
                     <Button
                       size="sm"
@@ -2803,7 +2860,7 @@ export default function InventoryPage() {
                       disabled={safeMovementPage >= movementTotalPages}
                       onClick={() => setMovementPage(p => Math.min(movementTotalPages, p + 1))}
                     >
-                      Next ›
+                      {t('pagination.next')}
                     </Button>
                   </div>
                 </div>
@@ -2818,12 +2875,12 @@ export default function InventoryPage() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Product</TableHead>
-                  <TableHead>Channel</TableHead>
-                  <TableHead className="text-right">Qty</TableHead>
-                  <TableHead className="text-right">Min</TableHead>
-                  <TableHead className="text-right">Deficit</TableHead>
-                  <TableHead>Status</TableHead>
+                  <TableHead>{t('fields.product')}</TableHead>
+                  <TableHead>{t('fields.channel')}</TableHead>
+                  <TableHead className="text-right">{t('fields.qty')}</TableHead>
+                  <TableHead className="text-right">{t('fields.min')}</TableHead>
+                  <TableHead className="text-right">{t('lowStock.deficit')}</TableHead>
+                  <TableHead>{t('common:fields.status')}</TableHead>
                   <TableHead className="w-10" />
                 </TableRow>
               </TableHeader>
@@ -2833,7 +2890,7 @@ export default function InventoryPage() {
                     <TableCell colSpan={7} className="text-center py-12">
                       <div className="flex flex-col items-center gap-2 text-muted-foreground">
                         <CheckCircle2 className="h-10 w-10 text-green-500 opacity-50" />
-                        <p className="text-sm">All stock levels are healthy!</p>
+                        <p className="text-sm">{t('lowStock.healthy')}</p>
                       </div>
                     </TableCell>
                   </TableRow>
@@ -2870,7 +2927,7 @@ export default function InventoryPage() {
                           className="h-7 text-xs"
                           onClick={() => openAdjustDialog(inv)}
                         >
-                          <PackagePlus className="h-3 w-3 mr-1" /> Restock
+                          <PackagePlus className="h-3 w-3 mr-1" /> {t('lowStock.restock')}
                         </Button>
                       </TableCell>
                     </TableRow>
@@ -2885,7 +2942,7 @@ export default function InventoryPage() {
         <TabsContent value="daily-out" className="mt-4 space-y-4">
           <div className="flex flex-wrap items-end gap-3">
             <div>
-              <Label className="text-xs text-muted-foreground mb-1 block">Date</Label>
+              <Label className="text-xs text-muted-foreground mb-1 block">{t('common:fields.date')}</Label>
               <Input
                 type="date"
                 value={stockOutDate}
@@ -2895,7 +2952,7 @@ export default function InventoryPage() {
             </div>
             <div className="min-w-[200px]">
               <Label className="text-xs text-muted-foreground mb-1 block">
-                Sales channel
+                {t('fields.salesChannel')}
               </Label>
               <Select
                 value={stockOutChannelId}
@@ -2905,7 +2962,7 @@ export default function InventoryPage() {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">All channels</SelectItem>
+                  <SelectItem value="all">{t('filters.allChannels')}</SelectItem>
                   {channels.map(ch => (
                     <SelectItem key={ch.id} value={String(ch.id)}>
                       {ch.name}
@@ -2919,12 +2976,12 @@ export default function InventoryPage() {
           {/* Summary: grand total + per product-type totals */}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <Card className="p-4">
-              <p className="text-xs text-muted-foreground">Total out</p>
+              <p className="text-xs text-muted-foreground">{t('dailyOut.totalOut')}</p>
               <p className="text-2xl font-semibold tabular-nums text-red-600">
                 {dailyStockOut.total.toLocaleString()}
               </p>
               <p className="text-[11px] text-muted-foreground">
-                units · {dailyStockOut.lines} lines
+                {t('dailyOut.unitsLines', { count: dailyStockOut.lines })}
               </p>
             </Card>
             {dailyStockOut.byType.map(g => (
@@ -2933,7 +2990,7 @@ export default function InventoryPage() {
                 <p className="text-2xl font-semibold tabular-nums">
                   {g.total.toLocaleString()}
                 </p>
-                <p className="text-[11px] text-muted-foreground">units out</p>
+                <p className="text-[11px] text-muted-foreground">{t('dailyOut.unitsOut')}</p>
               </Card>
             ))}
           </div>
@@ -2941,10 +2998,11 @@ export default function InventoryPage() {
           {dailyStockOut.total === 0 ? (
             <Card className="p-10 text-center">
               <TrendingDown className="mx-auto h-10 w-10 text-muted-foreground/30" />
-              <p className="mt-3 text-sm font-medium">No stock went out</p>
+              <p className="mt-3 text-sm font-medium">{t('dailyOut.emptyTitle')}</p>
               <p className="mx-auto mt-1 max-w-sm text-xs text-muted-foreground">
-                Nothing left {stockOutChannelId === 'all' ? 'any channel' : 'this channel'} on{' '}
-                {stockOutDate || 'the selected date'}.
+                {t(stockOutChannelId === 'all' ? 'dailyOut.emptyAll' : 'dailyOut.emptyChannel', {
+                  date: stockOutDate ? formatDate(stockOutDate) : t('dailyOut.selectedDate'),
+                })}
               </p>
             </Card>
           ) : (
@@ -2955,18 +3013,20 @@ export default function InventoryPage() {
                   <div className="flex items-center justify-between border-b px-4 py-2.5">
                     <h3 className="text-sm font-semibold">{g.label}</h3>
                     <span className="text-xs text-muted-foreground">
-                      Total out:{' '}
-                      <span className="font-semibold tabular-nums text-foreground">
-                        {g.total.toLocaleString()}
-                      </span>
+                      <Trans
+                        t={t}
+                        i18nKey="dailyOut.totalOutValue"
+                        values={{ total: g.total.toLocaleString() }}
+                        components={{ b: <span className="font-semibold tabular-nums text-foreground" /> }}
+                      />
                     </span>
                   </div>
                   <Table>
                     <TableHeader>
                       <TableRow>
-                        <TableHead>Product</TableHead>
-                        <TableHead>Sales Channel</TableHead>
-                        <TableHead className="text-right">Qty Out</TableHead>
+                        <TableHead>{t('fields.product')}</TableHead>
+                        <TableHead>{t('fields.salesChannelTitle')}</TableHead>
+                        <TableHead className="text-right">{t('dailyOut.qtyOut')}</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -2999,13 +3059,13 @@ export default function InventoryPage() {
               {stockOutChannelId === 'all' && dailyStockOut.byChannel.length > 1 && (
                 <Card>
                   <div className="border-b px-4 py-2.5">
-                    <h3 className="text-sm font-semibold">By Sales Channel</h3>
+                    <h3 className="text-sm font-semibold">{t('dailyOut.byChannel')}</h3>
                   </div>
                   <Table>
                     <TableHeader>
                       <TableRow>
-                        <TableHead>Sales Channel</TableHead>
-                        <TableHead className="text-right">Qty Out</TableHead>
+                        <TableHead>{t('fields.salesChannelTitle')}</TableHead>
+                        <TableHead className="text-right">{t('dailyOut.qtyOut')}</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -3030,14 +3090,14 @@ export default function InventoryPage() {
           <div className="flex flex-wrap items-end gap-3">
             <div className="min-w-[200px]">
               <Label className="text-xs text-muted-foreground mb-1 block">
-                Sales channel
+                {t('fields.salesChannel')}
               </Label>
               <Select value={demandChannelId} onValueChange={setDemandChannelId}>
                 <SelectTrigger className="h-9">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">All channels</SelectItem>
+                  <SelectItem value="all">{t('filters.allChannels')}</SelectItem>
                   {channels.map(ch => (
                     <SelectItem key={ch.id} value={String(ch.id)}>
                       {ch.name}
@@ -3047,35 +3107,35 @@ export default function InventoryPage() {
               </Select>
             </div>
             <p className="pb-2 text-xs text-muted-foreground">
-              Stock needed to fulfil all <span className="font-medium">open</span>{' '}
-              orders (confirmed &amp; preparing). When an order is completed it
-              leaves this total — its consumption moves to the Daily Stock Out /
-              Movements history.
+              <Trans
+                t={t}
+                i18nKey="demand.explanation"
+                components={{ b: <span className="font-medium" /> }}
+              />
             </p>
           </div>
 
           {demandLoading ? (
             <Card className="p-10 text-center text-sm text-muted-foreground">
               <Loader2 className="mx-auto h-6 w-6 animate-spin opacity-50" />
-              <p className="mt-2">Calculating demand…</p>
+              <p className="mt-2">{t('demand.calculating')}</p>
             </Card>
           ) : !demand || demand.rows.length === 0 ? (
             <Card className="p-10 text-center">
               <CheckCircle2 className="mx-auto h-10 w-10 text-green-500 opacity-50" />
-              <p className="mt-3 text-sm font-medium">No open-order demand</p>
+              <p className="mt-3 text-sm font-medium">{t('demand.emptyTitle')}</p>
               <p className="mx-auto mt-1 max-w-sm text-xs text-muted-foreground">
-                There are no confirmed / preparing orders needing stock
-                {demandChannelId === 'all' ? '' : ' on this channel'}.
+                {t(demandChannelId === 'all' ? 'demand.emptyAll' : 'demand.emptyChannel')}
               </p>
             </Card>
           ) : (
             <>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 {[
-                  { label: 'Open orders', value: demand.totals.open_orders, red: false },
-                  { label: 'Products needed', value: demand.totals.products, red: false },
-                  { label: 'Short products', value: demand.totals.short_products, red: true },
-                  { label: 'Total shortfall', value: demand.totals.total_shortfall, red: true },
+                  { label: t('demand.openOrders'), value: demand.totals.open_orders, red: false },
+                  { label: t('demand.productsNeeded'), value: demand.totals.products, red: false },
+                  { label: t('demand.shortProducts'), value: demand.totals.short_products, red: true },
+                  { label: t('demand.totalShortfall'), value: demand.totals.total_shortfall, red: true },
                 ].map(c => (
                   <Card key={c.label} className="p-4">
                     <p className="text-xs text-muted-foreground">{c.label}</p>
@@ -3095,11 +3155,11 @@ export default function InventoryPage() {
                   <Table>
                     <TableHeader>
                       <TableRow>
-                        <TableHead>Product</TableHead>
-                        <TableHead className="text-right">In orders</TableHead>
-                        <TableHead className="text-right">Required</TableHead>
-                        <TableHead className="text-right">Available</TableHead>
-                        <TableHead className="text-right">Shortfall</TableHead>
+                        <TableHead>{t('fields.product')}</TableHead>
+                        <TableHead className="text-right">{t('demand.inOrders')}</TableHead>
+                        <TableHead className="text-right">{t('demand.required')}</TableHead>
+                        <TableHead className="text-right">{t('fields.available')}</TableHead>
+                        <TableHead className="text-right">{t('demand.shortfall')}</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -3131,7 +3191,7 @@ export default function InventoryPage() {
                             {r.shortfall > 0 ? (
                               <span className="text-red-600">-{r.shortfall}</span>
                             ) : (
-                              <span className="text-green-600">OK</span>
+                              <span className="text-green-600">{t('demand.ok')}</span>
                             )}
                           </TableCell>
                         </TableRow>
@@ -3155,9 +3215,9 @@ export default function InventoryPage() {
       >
         <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-4xl">
           <DialogHeader>
-            <DialogTitle>Product Stock Across Sales Points</DialogTitle>
+            <DialogTitle>{t('productLookup.title')}</DialogTitle>
             <DialogDescription>
-              Inventory result from barcode scan
+              {t('productLookup.description')}
             </DialogDescription>
           </DialogHeader>
           {viewProductInventory && (
@@ -3179,9 +3239,9 @@ export default function InventoryPage() {
                     {viewProductInventory.name}
                   </p>
                   <p className="text-xs text-muted-foreground">
-                    Barcode:{' '}
+                    {t('productLookup.barcode')}{' '}
                     <span className="font-mono">
-                      {viewProductInventory.barcode || 'No barcode'}
+                      {viewProductInventory.barcode || t('fields.noBarcode')}
                     </span>
                     {viewProductInventory.brand_name
                       ? ` · ${viewProductInventory.brand_name}`
@@ -3190,15 +3250,15 @@ export default function InventoryPage() {
                 </div>
                 <div className="grid grid-cols-3 gap-2 text-center sm:min-w-[300px]">
                   <div className="rounded-md border bg-background p-2">
-                    <p className="text-[11px] text-muted-foreground">Total</p>
+                    <p className="text-[11px] text-muted-foreground">{t('common:fields.total')}</p>
                     <p className="font-semibold">{productInventoryTotals.quantity}</p>
                   </div>
                   <div className="rounded-md border bg-background p-2">
-                    <p className="text-[11px] text-muted-foreground">Reserved</p>
+                    <p className="text-[11px] text-muted-foreground">{t('fields.reserved')}</p>
                     <p className="font-semibold">{productInventoryTotals.reserved}</p>
                   </div>
                   <div className="rounded-md border bg-background p-2">
-                    <p className="text-[11px] text-muted-foreground">Available</p>
+                    <p className="text-[11px] text-muted-foreground">{t('fields.available')}</p>
                     <p className="font-semibold text-emerald-600">
                       {productInventoryTotals.available}
                     </p>
@@ -3210,13 +3270,13 @@ export default function InventoryPage() {
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>Sales Point</TableHead>
-                      <TableHead>Type</TableHead>
-                      <TableHead className="text-right">Qty</TableHead>
-                      <TableHead className="text-right">Reserved</TableHead>
-                      <TableHead className="text-right">Available</TableHead>
-                      <TableHead>Bin</TableHead>
-                      <TableHead>Status</TableHead>
+                      <TableHead>{t('fields.salesPoint')}</TableHead>
+                      <TableHead>{t('common:fields.type')}</TableHead>
+                      <TableHead className="text-right">{t('fields.qty')}</TableHead>
+                      <TableHead className="text-right">{t('fields.reserved')}</TableHead>
+                      <TableHead className="text-right">{t('fields.available')}</TableHead>
+                      <TableHead>{t('fields.bin')}</TableHead>
+                      <TableHead>{t('common:fields.status')}</TableHead>
                       <TableHead className="w-10" />
                     </TableRow>
                   </TableHeader>
@@ -3226,7 +3286,7 @@ export default function InventoryPage() {
                         <TableCell>
                           <p className="text-sm font-medium">{channel.name}</p>
                           <p className="text-xs text-muted-foreground">
-                            {channel.code || channel.city || 'No code'}
+                            {channel.code || channel.city || t('productLookup.noCode')}
                           </p>
                         </TableCell>
                         <TableCell>
@@ -3251,7 +3311,7 @@ export default function InventoryPage() {
                             stockStatusBadge(inventory)
                           ) : (
                             <Badge variant="secondary" className="text-xs">
-                              No stock row
+                              {t('productLookup.noStockRow')}
                             </Badge>
                           )}
                         </TableCell>
@@ -3274,7 +3334,7 @@ export default function InventoryPage() {
                                     setViewInventory(inventory);
                                   }}
                                 >
-                                  <Eye className="h-4 w-4 mr-2" /> View Details
+                                  <Eye className="h-4 w-4 mr-2" /> {t('rowActions.viewDetails')}
                                 </DropdownMenuItem>
                                 <DropdownMenuItem
                                   onClick={() => {
@@ -3282,7 +3342,7 @@ export default function InventoryPage() {
                                     openAdjustDialog(inventory);
                                   }}
                                 >
-                                  <PackagePlus className="h-4 w-4 mr-2" /> Adjust Stock
+                                  <PackagePlus className="h-4 w-4 mr-2" /> {t('rowActions.adjustStock')}
                                 </DropdownMenuItem>
                                 <DropdownMenuItem
                                   onClick={() => {
@@ -3290,7 +3350,7 @@ export default function InventoryPage() {
                                     openTransferDialog(inventory);
                                   }}
                                 >
-                                  <ArrowRightLeft className="h-4 w-4 mr-2" /> Transfer
+                                  <ArrowRightLeft className="h-4 w-4 mr-2" /> {t('rowActions.transfer')}
                                 </DropdownMenuItem>
                               </DropdownMenuContent>
                             </DropdownMenu>
@@ -3305,7 +3365,7 @@ export default function InventoryPage() {
                                 )
                               }
                             >
-                              <Plus className="h-4 w-4 mr-1" /> Add
+                              <Plus className="h-4 w-4 mr-1" /> {t('common:actions.add')}
                             </Button>
                           )}
                         </TableCell>
@@ -3318,7 +3378,7 @@ export default function InventoryPage() {
           )}
           <DialogFooter>
             <Button variant="outline" onClick={() => setViewProductInventory(null)}>
-              Close
+              {t('common:actions.close')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -3331,9 +3391,9 @@ export default function InventoryPage() {
       >
         <DialogContent className="max-h-[90vh] overflow-y-auto max-w-lg">
           <DialogHeader>
-            <DialogTitle>Inventory Detail</DialogTitle>
+            <DialogTitle>{t('detail.inventoryTitle')}</DialogTitle>
             <DialogDescription>
-              Stock information for this product / channel pair
+              {t('detail.inventoryDescription')}
             </DialogDescription>
           </DialogHeader>
           {viewInventory && (
@@ -3360,9 +3420,9 @@ export default function InventoryPage() {
       <Dialog open={!!viewMovement} onOpenChange={() => setViewMovement(null)}>
         <DialogContent className="max-h-[90vh] overflow-y-auto max-w-lg">
           <DialogHeader>
-            <DialogTitle>Movement Detail</DialogTitle>
+            <DialogTitle>{t('detail.movementTitle')}</DialogTitle>
             <DialogDescription>
-              Reference: {viewMovement?.reference_number}
+              {t('detail.movementReference', { reference: viewMovement?.reference_number ?? '' })}
             </DialogDescription>
           </DialogHeader>
           {viewMovement && (
@@ -3382,20 +3442,19 @@ export default function InventoryPage() {
       <Dialog open={bulkDialog} onOpenChange={setBulkDialog}>
         <DialogContent className="flex max-h-[92vh] w-[calc(100vw-1.5rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
           <DialogHeader className="border-b p-4 sm:p-5">
-            <DialogTitle>Bulk add / update stock</DialogTitle>
+            <DialogTitle>{t('bulk.title')}</DialogTitle>
             <DialogDescription>
-              Pick a channel, scan or search products to add rows, then set each
-              quantity (and optional min / max / bin) and save them all at once.
+              {t('bulk.description')}
             </DialogDescription>
           </DialogHeader>
 
           <div className="flex-1 space-y-3 overflow-y-auto p-4 sm:p-5">
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <Label className="text-xs text-muted-foreground">Sales channel *</Label>
+                <Label className="text-xs text-muted-foreground">{t('bulk.salesChannelRequired')}</Label>
                 <Select value={bulkChannel} onValueChange={setBulkChannel}>
                   <SelectTrigger className="h-9">
-                    <SelectValue placeholder="Select a channel…" />
+                    <SelectValue placeholder={t('bulk.selectChannel')} />
                   </SelectTrigger>
                   <SelectContent>
                     {activeChannels.map(ch => (
@@ -3407,12 +3466,12 @@ export default function InventoryPage() {
                 </Select>
               </div>
               <div className="space-y-1.5">
-                <Label className="text-xs text-muted-foreground">Scan or search product</Label>
+                <Label className="text-xs text-muted-foreground">{t('bulk.scanOrSearch')}</Label>
                 <div className="relative">
                   <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
                   <Input
                     className="h-9 pl-9"
-                    placeholder="Barcode or name…"
+                    placeholder={t('bulk.searchPlaceholder')}
                     value={bulkSearch}
                     onChange={e => setBulkSearch(e.target.value)}
                     onKeyDown={e => {
@@ -3431,21 +3490,21 @@ export default function InventoryPage() {
               <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-sm font-semibold">Fast add for resale products</p>
-                    <Badge variant="secondary">{resellProducts.length} products</Badge>
+                    <p className="text-sm font-semibold">{t('bulk.fastAddTitle')}</p>
+                    <Badge variant="secondary">{t('bulk.productsCount', { count: resellProducts.length })}</Badge>
                   </div>
                   <p className="text-xs text-muted-foreground">
-                    Adds the same received quantity to every resale product in this workspace. Packs, components, and packaging items are ignored.
+                    {t('bulk.fastAddHint')}
                   </p>
                 </div>
                 <div className="grid gap-2 sm:grid-cols-[minmax(9rem,12rem)_auto]">
                   <div className="space-y-1">
-                    <Label className="text-[11px] text-muted-foreground">Qty to add to each</Label>
+                    <Label className="text-[11px] text-muted-foreground">{t('bulk.qtyEach')}</Label>
                     <Input
                       type="number"
                       min={1}
                       className="h-9"
-                      placeholder="e.g. 10"
+                      placeholder={t('bulk.qtyEachPlaceholder')}
                       value={bulkAllQuantity}
                       onChange={e => setBulkAllQuantity(e.target.value)}
                       onKeyDown={e => {
@@ -3463,7 +3522,7 @@ export default function InventoryPage() {
                     disabled={resellProducts.length === 0}
                   >
                     <PackagePlus className="h-4 w-4 mr-1.5" />
-                    All add
+                    {t('bulk.addToAll')}
                   </Button>
                 </div>
               </div>
@@ -3473,7 +3532,7 @@ export default function InventoryPage() {
               <div className="max-h-56 divide-y overflow-auto rounded-md border">
                 {bulkSearchResults.length === 0 ? (
                   <p className="p-3 text-xs text-muted-foreground">
-                    No products match “{bulkSearch.trim()}”.
+                    {t('bulk.noMatch', { query: bulkSearch.trim() })}
                   </p>
                 ) : (
                   bulkSearchResults.map(p => (
@@ -3499,7 +3558,7 @@ export default function InventoryPage() {
 
             {bulkRows.length === 0 ? (
               <div className="rounded-md border border-dashed p-6 text-center text-xs text-muted-foreground">
-                No products added yet — scan or search above to add them to the batch.
+                {t('bulk.emptyRows')}
               </div>
             ) : (
               <div className="space-y-2">
@@ -3523,7 +3582,7 @@ export default function InventoryPage() {
                                 : 'bg-muted text-muted-foreground'
                             }`}
                           >
-                            {current === null ? 'New' : `In stock: ${current}`}
+                            {current === null ? t('bulk.newRow') : t('bulk.inStock', { qty: current })}
                           </span>
                         )}
                         <Button
@@ -3537,7 +3596,7 @@ export default function InventoryPage() {
                       </div>
                       <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-12">
                         <div className="space-y-1 sm:col-span-3">
-                          <Label className="text-[11px] text-muted-foreground">Operation</Label>
+                          <Label className="text-[11px] text-muted-foreground">{t('bulk.operation')}</Label>
                           <Select
                             value={row.mode}
                             onValueChange={v => setBulkRow(i, { mode: v as BulkRow['mode'] })}
@@ -3546,14 +3605,14 @@ export default function InventoryPage() {
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                              <SelectItem value="add">Add (+)</SelectItem>
-                              <SelectItem value="subtract">Remove (−)</SelectItem>
-                              <SelectItem value="set">Set to</SelectItem>
+                              <SelectItem value="add">{t('bulk.modeAdd')}</SelectItem>
+                              <SelectItem value="subtract">{t('bulk.modeSubtract')}</SelectItem>
+                              <SelectItem value="set">{t('bulk.modeSet')}</SelectItem>
                             </SelectContent>
                           </Select>
                         </div>
                         <div className="space-y-1 sm:col-span-2">
-                          <Label className="text-[11px] text-muted-foreground">Qty *</Label>
+                          <Label className="text-[11px] text-muted-foreground">{t('bulk.qtyRequired')}</Label>
                           <Input
                             type="number" min={0} className="h-8"
                             value={row.quantity}
@@ -3562,7 +3621,7 @@ export default function InventoryPage() {
                           />
                         </div>
                         <div className="space-y-1 sm:col-span-2">
-                          <Label className="text-[11px] text-muted-foreground">Min</Label>
+                          <Label className="text-[11px] text-muted-foreground">{t('fields.min')}</Label>
                           <Input
                             type="number" min={0} className="h-8"
                             value={row.minimum_quantity}
@@ -3571,7 +3630,7 @@ export default function InventoryPage() {
                           />
                         </div>
                         <div className="space-y-1 sm:col-span-2">
-                          <Label className="text-[11px] text-muted-foreground">Max</Label>
+                          <Label className="text-[11px] text-muted-foreground">{t('fields.max')}</Label>
                           <Input
                             type="number" min={0} className="h-8"
                             value={row.maximum_quantity}
@@ -3580,7 +3639,7 @@ export default function InventoryPage() {
                           />
                         </div>
                         <div className="space-y-1 sm:col-span-3">
-                          <Label className="text-[11px] text-muted-foreground">Bin</Label>
+                          <Label className="text-[11px] text-muted-foreground">{t('fields.bin')}</Label>
                           <Input
                             className="h-8"
                             value={row.bin_location}
@@ -3591,12 +3650,14 @@ export default function InventoryPage() {
                       </div>
                       {bulkChannel && row.quantity !== '' && (
                         <p className="mt-1.5 text-xs text-muted-foreground">
-                          New on-hand:{' '}
-                          <span className="font-semibold tabular-nums text-foreground">
-                            {bulkRowResult(row)}
-                          </span>
+                          <Trans
+                            t={t}
+                            i18nKey="bulk.newOnHand"
+                            values={{ qty: bulkRowResult(row) }}
+                            components={{ b: <span className="font-semibold tabular-nums text-foreground" /> }}
+                          />
                           {row.mode !== 'set' && current !== null && (
-                            <span> (was {current})</span>
+                            <span> {t('bulk.was', { qty: current })}</span>
                           )}
                         </p>
                       )}
@@ -3609,7 +3670,7 @@ export default function InventoryPage() {
 
           <DialogFooter className="gap-2 border-t p-4 sm:p-5">
             <Button variant="outline" onClick={() => setBulkDialog(false)} disabled={bulkSaving}>
-              Cancel
+              {t('common:actions.cancel')}
             </Button>
             <Button onClick={saveBulk} disabled={bulkSaving || bulkRows.length === 0}>
               {bulkSaving ? (
@@ -3617,7 +3678,7 @@ export default function InventoryPage() {
               ) : (
                 <PackagePlus className="h-4 w-4 mr-1.5" />
               )}
-              Save {bulkRows.length || ''} row{bulkRows.length === 1 ? '' : 's'}
+              {t('bulk.save', { count: bulkRows.length })}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -3627,17 +3688,17 @@ export default function InventoryPage() {
         <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <PackagePlus className="h-5 w-5" /> Add Stock
+              <PackagePlus className="h-5 w-5" /> {t('add.title')}
             </DialogTitle>
             <DialogDescription>
-              Scan a barcode or search a product, then add the received stock quantity.
+              {t('add.description')}
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-5 mt-2">
             <div>
               <Label>
-                Sales Channel <span className="text-destructive">*</span>
+                {t('fields.salesChannelTitle')} <span className="text-destructive">*</span>
               </Label>
               <Select
                 value={addForm.sales_channel}
@@ -3646,7 +3707,7 @@ export default function InventoryPage() {
                 }
               >
                 <SelectTrigger className="mt-1">
-                  <SelectValue placeholder="Select channel" />
+                  <SelectValue placeholder={t('fields.selectChannel')} />
                 </SelectTrigger>
                 <SelectContent>
                   {activeChannels.map(ch => (
@@ -3660,7 +3721,7 @@ export default function InventoryPage() {
 
             <div className="space-y-2">
               <Label>
-                Product <span className="text-destructive">*</span>
+                {t('fields.product')} <span className="text-destructive">*</span>
               </Label>
               <div className="flex flex-col gap-2 sm:flex-row">
                 <div className="relative flex-1">
@@ -3678,7 +3739,7 @@ export default function InventoryPage() {
                         void handleAddBarcodeSubmit();
                       }
                     }}
-                    placeholder="Search product or scan barcode..."
+                    placeholder={t('add.searchPlaceholder')}
                   />
                 </div>
                 <Button
@@ -3688,14 +3749,14 @@ export default function InventoryPage() {
                   onClick={() => setAddScanOpen(true)}
                 >
                   <Camera className="h-4 w-4" />
-                  Scan
+                  {t('add.scan')}
                 </Button>
               </div>
 
               {addScanFeedback && (
                 <p
                   className={`text-xs ${
-                    addScanFeedback.startsWith('No product')
+                    addScanError
                       ? 'text-destructive'
                       : 'text-emerald-600'
                   }`}
@@ -3707,11 +3768,11 @@ export default function InventoryPage() {
               <div className="max-h-56 overflow-y-auto rounded-md border bg-background">
                 {addPickerLoading && filteredAddProducts.length === 0 ? (
                   <div className="px-3 py-6 text-center text-sm text-muted-foreground">
-                    Searching…
+                    {t('add.searching')}
                   </div>
                 ) : filteredAddProducts.length === 0 ? (
                   <div className="px-3 py-6 text-center text-sm text-muted-foreground">
-                    No product found. Try another name or scan the barcode.
+                    {t('add.noProduct')}
                   </div>
                 ) : (
                   filteredAddProducts.map(product => {
@@ -3729,14 +3790,14 @@ export default function InventoryPage() {
                           <p className="truncate text-sm font-medium">{product.name}</p>
                           <p className="truncate text-xs text-muted-foreground">
                             <span className="font-mono">
-                              {product.barcode || 'No barcode'}
+                              {product.barcode || t('fields.noBarcode')}
                             </span>
                             {product.brand_name ? ` · ${product.brand_name}` : ''}
                           </p>
                         </div>
                         {isSelected && (
                           <Badge variant="secondary" className="shrink-0">
-                            Selected
+                            {t('productSelect.selected')}
                           </Badge>
                         )}
                       </button>
@@ -3754,7 +3815,7 @@ export default function InventoryPage() {
                       </p>
                       <p className="truncate text-xs text-muted-foreground">
                         <span className="font-mono">
-                          {selectedAddProduct.barcode || 'No barcode'}
+                          {selectedAddProduct.barcode || t('fields.noBarcode')}
                         </span>
                         {selectedAddProduct.brand_name
                           ? ` · ${selectedAddProduct.brand_name}`
@@ -3763,8 +3824,8 @@ export default function InventoryPage() {
                     </div>
                     <Badge variant={addExistingInventory ? 'default' : 'outline'}>
                       {addExistingInventory
-                        ? `Current stock ${addExistingInventory.quantity}`
-                        : 'New stock record'}
+                        ? t('add.currentStock', { qty: addExistingInventory.quantity })
+                        : t('add.newRecord')}
                     </Badge>
                   </div>
                 </div>
@@ -3774,13 +3835,13 @@ export default function InventoryPage() {
             <div className="grid gap-3 sm:grid-cols-3">
               <div>
                 <Label>
-                  Quantity to add <span className="text-destructive">*</span>
+                  {t('add.quantityToAdd')} <span className="text-destructive">*</span>
                 </Label>
                 <Input
                   type="number"
                   min="1"
                   className="mt-1"
-                  placeholder="e.g. 24"
+                  placeholder={t('add.quantityPlaceholder')}
                   value={addForm.quantity}
                   onChange={e =>
                     setAddForm({ ...addForm, quantity: e.target.value })
@@ -3788,7 +3849,7 @@ export default function InventoryPage() {
                 />
               </div>
               <div>
-                <Label>Min Quantity</Label>
+                <Label>{t('add.minQuantity')}</Label>
                 <Input
                   type="number"
                   min="0"
@@ -3800,12 +3861,12 @@ export default function InventoryPage() {
                 />
               </div>
               <div>
-                <Label>Max Quantity</Label>
+                <Label>{t('add.maxQuantity')}</Label>
                 <Input
                   type="number"
                   min="0"
                   className="mt-1"
-                  placeholder="Optional"
+                  placeholder={t('common:states.optional')}
                   value={addForm.maximum_quantity}
                   onChange={e =>
                     setAddForm({ ...addForm, maximum_quantity: e.target.value })
@@ -3815,10 +3876,10 @@ export default function InventoryPage() {
             </div>
 
             <div>
-              <Label>Bin Location</Label>
+              <Label>{t('fields.binLocation')}</Label>
               <Input
                 className="mt-1"
-                placeholder="e.g. A1-B2"
+                placeholder={t('fields.binPlaceholder')}
                 value={addForm.bin_location}
                 onChange={e =>
                   setAddForm({ ...addForm, bin_location: e.target.value })
@@ -3826,8 +3887,7 @@ export default function InventoryPage() {
               />
               {addExistingInventory && addForm.bin_location && (
                 <p className="mt-1 text-xs text-muted-foreground">
-                  This quick add increases stock. Bin settings can still be edited from
-                  the inventory row.
+                  {t('add.binHint')}
                 </p>
               )}
             </div>
@@ -3835,7 +3895,7 @@ export default function InventoryPage() {
 
           <DialogFooter className="mt-4">
             <Button variant="outline" onClick={() => setAddDialog(false)}>
-              Cancel
+              {t('common:actions.cancel')}
             </Button>
             <Button
               onClick={handleAddInventory}
@@ -3852,7 +3912,7 @@ export default function InventoryPage() {
               ) : (
                 <PackagePlus className="h-4 w-4 mr-1" />
               )}
-              {addExistingInventory ? 'Add to Stock' : 'Create Stock'}
+              {addExistingInventory ? t('add.addToStock') : t('add.createStock')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -3868,7 +3928,7 @@ export default function InventoryPage() {
         feedbackMessage={addScanFeedback || null}
         feedbackType={
           addScanFeedback
-            ? addScanFeedback.startsWith('No product')
+            ? addScanError
               ? 'error'
               : 'success'
             : null
@@ -3880,7 +3940,7 @@ export default function InventoryPage() {
         <DialogContent className="max-h-[90vh] overflow-y-auto max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <PackagePlus className="h-5 w-5" /> Adjust Stock
+              <PackagePlus className="h-5 w-5" /> {t('adjust.title')}
             </DialogTitle>
             <DialogDescription>
               {adjustTarget
@@ -3892,14 +3952,14 @@ export default function InventoryPage() {
             <div className="space-y-4 mt-2">
               <div className="flex items-center justify-between p-3 bg-muted rounded-lg">
                 <span className="text-sm text-muted-foreground">
-                  Current Quantity
+                  {t('adjust.currentQuantity')}
                 </span>
                 <span className="text-2xl font-bold">
                   {adjustTarget.quantity}
                 </span>
               </div>
               <div>
-                <Label>Adjustment Type</Label>
+                <Label>{t('adjust.type')}</Label>
                 <Select
                   value={adjustForm.movement_type}
                   onValueChange={v =>
@@ -3915,14 +3975,12 @@ export default function InventoryPage() {
                   <SelectContent>
                     <SelectItem value="ADJUSTMENT_IN">
                       <span className="flex items-center gap-2">
-                        <PackagePlus className="h-4 w-4 text-green-600" /> Add
-                        Stock (In)
+                        <PackagePlus className="h-4 w-4 text-green-600" /> {t('adjust.in')}
                       </span>
                     </SelectItem>
                     <SelectItem value="ADJUSTMENT_OUT">
                       <span className="flex items-center gap-2">
-                        <PackageMinus className="h-4 w-4 text-red-600" /> Remove
-                        Stock (Out)
+                        <PackageMinus className="h-4 w-4 text-red-600" /> {t('adjust.out')}
                       </span>
                     </SelectItem>
                   </SelectContent>
@@ -3930,13 +3988,13 @@ export default function InventoryPage() {
               </div>
               <div>
                 <Label>
-                  Quantity <span className="text-destructive">*</span>
+                  {t('common:fields.quantity')} <span className="text-destructive">*</span>
                 </Label>
                 <Input
                   type="number"
                   min="1"
                   className="mt-1"
-                  placeholder="Enter quantity to adjust"
+                  placeholder={t('adjust.placeholder')}
                   value={adjustForm.quantity_change}
                   onChange={e =>
                     setAdjustForm({
@@ -3947,25 +4005,30 @@ export default function InventoryPage() {
                 />
                 {adjustForm.quantity_change && (
                   <p className="text-xs text-muted-foreground mt-1">
-                    New quantity will be:{' '}
-                    <span className="font-semibold">
-                      {adjustForm.movement_type === 'ADJUSTMENT_IN'
-                        ? adjustTarget.quantity +
-                          Number(adjustForm.quantity_change)
-                        : Math.max(
-                            0,
-                            adjustTarget.quantity -
+                    <Trans
+                      t={t}
+                      i18nKey="adjust.newQuantity"
+                      values={{
+                        qty:
+                          adjustForm.movement_type === 'ADJUSTMENT_IN'
+                            ? adjustTarget.quantity +
                               Number(adjustForm.quantity_change)
-                          )}
-                    </span>
+                            : Math.max(
+                                0,
+                                adjustTarget.quantity -
+                                  Number(adjustForm.quantity_change)
+                              ),
+                      }}
+                      components={{ b: <span className="font-semibold" /> }}
+                    />
                   </p>
                 )}
               </div>
               <div>
-                <Label>Notes</Label>
+                <Label>{t('common:fields.notes')}</Label>
                 <Textarea
                   className="mt-1"
-                  placeholder="Reason for adjustment (optional)"
+                  placeholder={t('adjust.notesPlaceholder')}
                   rows={2}
                   value={adjustForm.notes}
                   onChange={e =>
@@ -3977,7 +4040,7 @@ export default function InventoryPage() {
           )}
           <DialogFooter className="mt-4">
             <Button variant="outline" onClick={() => setAdjustDialog(false)}>
-              Cancel
+              {t('common:actions.cancel')}
             </Button>
             <Button
               onClick={handleAdjustStock}
@@ -3992,7 +4055,7 @@ export default function InventoryPage() {
               ) : (
                 <CheckCircle2 className="h-4 w-4 mr-1" />
               )}
-              Apply Adjustment
+              {t('adjust.apply')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -4003,7 +4066,7 @@ export default function InventoryPage() {
         <DialogContent className="max-h-[90vh] overflow-y-auto max-w-sm">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <Pencil className="h-5 w-5" /> Edit Inventory Settings
+              <Pencil className="h-5 w-5" /> {t('edit.title')}
             </DialogTitle>
             <DialogDescription>
               {editTarget
@@ -4013,7 +4076,7 @@ export default function InventoryPage() {
           </DialogHeader>
           <div className="space-y-4 mt-2">
             <div>
-              <Label>Minimum Quantity (reorder point)</Label>
+              <Label>{t('edit.minQuantity')}</Label>
               <Input
                 type="number"
                 min="0"
@@ -4025,12 +4088,12 @@ export default function InventoryPage() {
               />
             </div>
             <div>
-              <Label>Maximum Quantity</Label>
+              <Label>{t('edit.maxQuantity')}</Label>
               <Input
                 type="number"
                 min="0"
                 className="mt-1"
-                placeholder="Optional"
+                placeholder={t('common:states.optional')}
                 value={editForm.maximum_quantity}
                 onChange={e =>
                   setEditForm({ ...editForm, maximum_quantity: e.target.value })
@@ -4038,10 +4101,10 @@ export default function InventoryPage() {
               />
             </div>
             <div>
-              <Label>Bin Location</Label>
+              <Label>{t('fields.binLocation')}</Label>
               <Input
                 className="mt-1"
-                placeholder="e.g. A1-B2"
+                placeholder={t('fields.binPlaceholder')}
                 value={editForm.bin_location}
                 onChange={e =>
                   setEditForm({ ...editForm, bin_location: e.target.value })
@@ -4051,7 +4114,7 @@ export default function InventoryPage() {
           </div>
           <DialogFooter className="mt-4">
             <Button variant="outline" onClick={() => setEditDialog(false)}>
-              Cancel
+              {t('common:actions.cancel')}
             </Button>
             <Button onClick={handleEditInventory} disabled={actionLoading}>
               {actionLoading ? (
@@ -4059,7 +4122,7 @@ export default function InventoryPage() {
               ) : (
                 <CheckCircle2 className="h-4 w-4 mr-1" />
               )}
-              Save Changes
+              {t('common:actions.saveChanges')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -4069,28 +4132,29 @@ export default function InventoryPage() {
       <AlertDialog open={deleteDialog} onOpenChange={setDeleteDialog}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete Inventory Record?</AlertDialogTitle>
+            <AlertDialogTitle>{t('delete.title')}</AlertDialogTitle>
             <AlertDialogDescription>
-              This will permanently remove the stock record for{' '}
-              <span className="font-semibold">
-                {deleteTarget?.product_name}
-              </span>{' '}
-              from{' '}
-              <span className="font-semibold">
-                {deleteTarget?.sales_channel_name}
-              </span>
-              .
+              <Trans
+                t={t}
+                i18nKey="delete.body"
+                values={{
+                  product: deleteTarget?.product_name ?? '',
+                  channel: deleteTarget?.sales_channel_name ?? '',
+                }}
+                components={{ b: <span className="font-semibold" /> }}
+              />
               <br />
               <br />
-              Current quantity:{' '}
-              <span className="font-mono font-semibold">
-                {deleteTarget?.quantity}
-              </span>
-              . This action cannot be undone.
+              <Trans
+                t={t}
+                i18nKey="delete.currentQuantity"
+                values={{ qty: deleteTarget?.quantity ?? '' }}
+                components={{ qty: <span className="font-mono font-semibold" /> }}
+              />
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{t('common:actions.cancel')}</AlertDialogCancel>
             <AlertDialogAction
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
               onClick={handleDeleteInventory}
@@ -4100,7 +4164,7 @@ export default function InventoryPage() {
               ) : (
                 <Trash2 className="h-4 w-4 mr-1" />
               )}
-              Delete
+              {t('common:actions.delete')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -4111,17 +4175,17 @@ export default function InventoryPage() {
         <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <ArrowRightLeft className="h-5 w-5" /> Transfer Stock
+              <ArrowRightLeft className="h-5 w-5" /> {t('transfer.title')}
             </DialogTitle>
             <DialogDescription>
-              Move stock from one channel to another
+              {t('transfer.description')}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 mt-2">
             <div className="grid gap-3 sm:grid-cols-[1fr_auto_1fr] sm:items-end">
             <div>
               <Label>
-                Source Channel <span className="text-destructive">*</span>
+                {t('transfer.source')} <span className="text-destructive">*</span>
               </Label>
               <Select
                 value={transferForm.source_channel}
@@ -4139,7 +4203,7 @@ export default function InventoryPage() {
                 }
               >
                 <SelectTrigger className="mt-1">
-                  <SelectValue placeholder="From channel" />
+                  <SelectValue placeholder={t('transfer.fromChannel')} />
                 </SelectTrigger>
                 <SelectContent>
                   {channels
@@ -4158,7 +4222,7 @@ export default function InventoryPage() {
                 variant="outline"
                 size="icon"
                 className="mt-1 h-10 w-10 rounded-full"
-                title="Switch source and destination"
+                title={t('transfer.swap')}
                 disabled={
                   !transferForm.source_channel ||
                   !transferForm.destination_channel
@@ -4170,7 +4234,7 @@ export default function InventoryPage() {
             </div>
             <div>
               <Label>
-                Destination Channel <span className="text-destructive">*</span>
+                {t('transfer.destination')} <span className="text-destructive">*</span>
               </Label>
               <Select
                 value={transferForm.destination_channel}
@@ -4179,7 +4243,7 @@ export default function InventoryPage() {
                 }
               >
                 <SelectTrigger className="mt-1">
-                  <SelectValue placeholder="To channel" />
+                  <SelectValue placeholder={t('transfer.toChannel')} />
                 </SelectTrigger>
                 <SelectContent>
                   {channels
@@ -4199,7 +4263,7 @@ export default function InventoryPage() {
             </div>
             <div>
               <Label>
-                Product <span className="text-destructive">*</span>
+                {t('fields.product')} <span className="text-destructive">*</span>
               </Label>
               <div className="mt-1">
                 <SearchableProductSelect
@@ -4215,31 +4279,31 @@ export default function InventoryPage() {
                   disabled={!transferForm.source_channel}
                   placeholder={
                     transferForm.source_channel
-                      ? 'Scan barcode or search products available in source...'
-                      : 'Select a source channel first'
+                      ? t('transfer.searchPlaceholder')
+                      : t('transfer.selectSourceFirst')
                   }
-                  emptyMessage="No available stock found in this source channel"
+                  emptyMessage={t('transfer.emptyInSource')}
                   autoFocus={transferDialog && Boolean(transferForm.source_channel)}
                 />
               </div>
               {transferForm.source_channel && transferProductOptions.length === 0 && (
                 <p className="mt-2 text-xs text-muted-foreground">
-                  This source channel has no products with available stock.
+                  {t('transfer.noProductsInSource')}
                 </p>
               )}
             </div>
             {transferSelectedInventory && (
               <div className="grid gap-2 rounded-md border bg-muted/30 p-3 sm:grid-cols-3">
                 <div>
-                  <p className="text-xs text-muted-foreground">Current stock</p>
+                  <p className="text-xs text-muted-foreground">{t('transfer.currentStock')}</p>
                   <p className="text-lg font-semibold">{transferSelectedInventory.quantity}</p>
                 </div>
                 <div>
-                  <p className="text-xs text-muted-foreground">Reserved</p>
+                  <p className="text-xs text-muted-foreground">{t('fields.reserved')}</p>
                   <p className="text-lg font-semibold">{transferSelectedInventory.reserved_quantity}</p>
                 </div>
                 <div>
-                  <p className="text-xs text-muted-foreground">Available</p>
+                  <p className="text-xs text-muted-foreground">{t('fields.available')}</p>
                   <p className="text-lg font-semibold text-emerald-600">
                     {transferSelectedInventory.available_quantity}
                   </p>
@@ -4248,19 +4312,19 @@ export default function InventoryPage() {
             )}
             {transferForm.product && transferForm.source_channel && !transferSelectedInventory && (
               <p className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-                The selected product has no available stock in the source channel. Choose another product or source channel.
+                {t('transfer.noStockWarning')}
               </p>
             )}
             <div className="grid gap-3 sm:grid-cols-[180px_1fr]">
             <div>
               <Label>
-                Quantity <span className="text-destructive">*</span>
+                {t('common:fields.quantity')} <span className="text-destructive">*</span>
               </Label>
               <Input
                 type="number"
                 min="1"
                 className="mt-1"
-                placeholder="Quantity to transfer"
+                placeholder={t('transfer.quantityPlaceholder')}
                 value={transferForm.quantity}
                 onChange={e =>
                   setTransferForm({ ...transferForm, quantity: e.target.value })
@@ -4270,15 +4334,15 @@ export default function InventoryPage() {
                 Number(transferForm.quantity || 0) >
                   transferSelectedInventory.available_quantity && (
                   <p className="mt-1 text-xs text-destructive">
-                    Quantity is higher than available stock.
+                    {t('transfer.tooMuch')}
                   </p>
                 )}
             </div>
             <div>
-              <Label>Notes</Label>
+              <Label>{t('common:fields.notes')}</Label>
               <Textarea
                 className="mt-1"
-                placeholder="Optional notes"
+                placeholder={t('fields.notesPlaceholder')}
                 rows={2}
                 value={transferForm.notes}
                 onChange={e =>
@@ -4290,7 +4354,7 @@ export default function InventoryPage() {
           </div>
           <DialogFooter className="mt-4">
             <Button variant="outline" onClick={() => setTransferDialog(false)}>
-              Cancel
+              {t('common:actions.cancel')}
             </Button>
             <Button
               onClick={handleTransfer}
@@ -4312,7 +4376,7 @@ export default function InventoryPage() {
               ) : (
                 <ArrowRightLeft className="h-4 w-4 mr-1" />
               )}
-              Transfer
+              {t('transfer.submit')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -4323,16 +4387,16 @@ export default function InventoryPage() {
         <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <ArrowUpDown className="h-5 w-5" /> Record Movement
+              <ArrowUpDown className="h-5 w-5" /> {t('movementForm.title')}
             </DialogTitle>
             <DialogDescription>
-              Manually record a stock movement (purchase, sale, damage, etc.)
+              {t('movementForm.description')}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 mt-2">
             <div>
               <Label>
-                Sales Channel <span className="text-destructive">*</span>
+                {t('fields.salesChannelTitle')} <span className="text-destructive">*</span>
               </Label>
               <Select
                 value={movementForm.sales_channel}
@@ -4341,7 +4405,7 @@ export default function InventoryPage() {
                 }
               >
                 <SelectTrigger className="mt-1">
-                  <SelectValue placeholder="Select channel" />
+                  <SelectValue placeholder={t('fields.selectChannel')} />
                 </SelectTrigger>
                 <SelectContent>
                   {channels
@@ -4356,7 +4420,7 @@ export default function InventoryPage() {
             </div>
             <div>
               <Label>
-                Product <span className="text-destructive">*</span>
+                {t('fields.product')} <span className="text-destructive">*</span>
               </Label>
               <div className="mt-1">
                 <SearchableProductSelect
@@ -4370,7 +4434,7 @@ export default function InventoryPage() {
             </div>
             <div>
               <Label>
-                Movement Type <span className="text-destructive">*</span>
+                {t('movementForm.type')} <span className="text-destructive">*</span>
               </Label>
               <Select
                 value={movementForm.movement_type}
@@ -4385,25 +4449,25 @@ export default function InventoryPage() {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="PURCHASE">Purchase / Receipt</SelectItem>
-                  <SelectItem value="SALE">Sale</SelectItem>
-                  <SelectItem value="RETURN_IN">Customer Return</SelectItem>
-                  <SelectItem value="RETURN_OUT">Return to Supplier</SelectItem>
+                  <SelectItem value="PURCHASE">{t('movementForm.types.PURCHASE')}</SelectItem>
+                  <SelectItem value="SALE">{t('movementForm.types.SALE')}</SelectItem>
+                  <SelectItem value="RETURN_IN">{t('movementForm.types.RETURN_IN')}</SelectItem>
+                  <SelectItem value="RETURN_OUT">{t('movementForm.types.RETURN_OUT')}</SelectItem>
                   <SelectItem value="ADJUSTMENT_IN">
-                    Adjustment (Add)
+                    {t('movementForm.types.ADJUSTMENT_IN')}
                   </SelectItem>
                   <SelectItem value="ADJUSTMENT_OUT">
-                    Adjustment (Remove)
+                    {t('movementForm.types.ADJUSTMENT_OUT')}
                   </SelectItem>
-                  <SelectItem value="DAMAGE">Damage / Expired</SelectItem>
-                  <SelectItem value="INITIAL">Initial Stock</SelectItem>
+                  <SelectItem value="DAMAGE">{t('movementForm.types.DAMAGE')}</SelectItem>
+                  <SelectItem value="INITIAL">{t('movementForm.types.INITIAL')}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <Label>
-                  Quantity <span className="text-destructive">*</span>
+                  {t('common:fields.quantity')} <span className="text-destructive">*</span>
                 </Label>
                 <Input
                   type="number"
@@ -4419,13 +4483,13 @@ export default function InventoryPage() {
                 />
               </div>
               <div>
-                <Label>Unit Cost</Label>
+                <Label>{t('fields.unitCost')}</Label>
                 <Input
                   type="number"
                   min="0"
                   step="0.01"
                   className="mt-1"
-                  placeholder="Optional"
+                  placeholder={t('common:states.optional')}
                   value={movementForm.unit_cost}
                   onChange={e =>
                     setMovementForm({
@@ -4437,10 +4501,10 @@ export default function InventoryPage() {
               </div>
             </div>
             <div>
-              <Label>Notes</Label>
+              <Label>{t('common:fields.notes')}</Label>
               <Textarea
                 className="mt-1"
-                placeholder="Optional notes"
+                placeholder={t('fields.notesPlaceholder')}
                 rows={2}
                 value={movementForm.notes}
                 onChange={e =>
@@ -4451,7 +4515,7 @@ export default function InventoryPage() {
           </div>
           <DialogFooter className="mt-4">
             <Button variant="outline" onClick={() => setMovementDialog(false)}>
-              Cancel
+              {t('common:actions.cancel')}
             </Button>
             <Button
               onClick={handleRecordMovement}
@@ -4467,7 +4531,7 @@ export default function InventoryPage() {
               ) : (
                 <ArrowUpDown className="h-4 w-4 mr-1" />
               )}
-              Record
+              {t('movementForm.submit')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -4478,39 +4542,39 @@ export default function InventoryPage() {
         <DialogContent className="max-h-[90vh] overflow-y-auto max-w-sm">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <CheckCircle2 className="h-5 w-5 text-green-600" /> Complete
-              Movement
+              <CheckCircle2 className="h-5 w-5 text-green-600" /> {t('complete.title')}
             </DialogTitle>
             <DialogDescription>
-              Mark{' '}
-              <span className="font-mono">
-                {completeTarget?.reference_number}
-              </span>{' '}
-              as completed?
+              <Trans
+                t={t}
+                i18nKey="complete.description"
+                values={{ reference: completeTarget?.reference_number ?? '' }}
+                components={{ ref: <span className="font-mono" /> }}
+              />
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3 mt-2">
             {completeTarget && (
               <div className="p-3 bg-muted rounded-lg text-sm space-y-1">
                 <p>
-                  <span className="text-muted-foreground">Product:</span>{' '}
+                  <span className="text-muted-foreground">{t('complete.product')}</span>{' '}
                   {completeTarget.product_name}
                 </p>
                 <p>
-                  <span className="text-muted-foreground">Type:</span>{' '}
-                  {completeTarget.movement_type.split('_').join(' ')}
+                  <span className="text-muted-foreground">{t('complete.type')}</span>{' '}
+                  {movementTypeLabel(completeTarget.movement_type)}
                 </p>
                 <p>
-                  <span className="text-muted-foreground">Quantity:</span>{' '}
+                  <span className="text-muted-foreground">{t('complete.quantity')}</span>{' '}
                   {completeTarget.quantity}
                 </p>
               </div>
             )}
             <div>
-              <Label>Completion Notes</Label>
+              <Label>{t('complete.notes')}</Label>
               <Textarea
                 className="mt-1"
-                placeholder="Optional notes"
+                placeholder={t('fields.notesPlaceholder')}
                 rows={2}
                 value={completeNotes}
                 onChange={e => setCompleteNotes(e.target.value)}
@@ -4519,7 +4583,7 @@ export default function InventoryPage() {
           </div>
           <DialogFooter className="mt-4">
             <Button variant="outline" onClick={() => setCompleteDialog(false)}>
-              Cancel
+              {t('common:actions.cancel')}
             </Button>
             <Button onClick={handleCompleteMovement} disabled={actionLoading}>
               {actionLoading ? (
@@ -4527,7 +4591,7 @@ export default function InventoryPage() {
               ) : (
                 <CheckCircle2 className="h-4 w-4 mr-1" />
               )}
-              Complete
+              {t('complete.submit')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -4538,12 +4602,12 @@ export default function InventoryPage() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle className="flex items-center gap-2 text-green-600">
-              <CheckCircle2 className="h-5 w-5" /> Success
+              <CheckCircle2 className="h-5 w-5" /> {t('feedback.success')}
             </AlertDialogTitle>
             <AlertDialogDescription>{successMessage}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogAction>OK</AlertDialogAction>
+            <AlertDialogAction>{t('feedback.ok')}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -4553,14 +4617,14 @@ export default function InventoryPage() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle className="flex items-center gap-2 text-destructive">
-              <XCircle className="h-5 w-5" /> Error
+              <XCircle className="h-5 w-5" /> {t('feedback.error')}
             </AlertDialogTitle>
             <AlertDialogDescription className="whitespace-pre-line">
               {errorMessage}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogAction>OK</AlertDialogAction>
+            <AlertDialogAction>{t('feedback.ok')}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

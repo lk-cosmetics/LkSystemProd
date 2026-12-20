@@ -12,6 +12,8 @@ import {
   Trash2,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { useTranslation } from 'react-i18next';
+import { Trans } from '@/i18n/Trans';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -54,16 +56,14 @@ import {
   type InvoiceSettings,
 } from '@/services/order.service';
 import type { Company, OrderDetail } from '@/types';
+import { formatDate } from '@/i18n/format';
 import { buildPaginationItems } from './orderQueue';
 
 const PAGE_SIZE = 20;
 
-const formatDate = (value: string) =>
-  new Intl.DateTimeFormat('fr-TN', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  }).format(new Date(value));
+/** Invoice dates in the interface language (Tunis time). */
+const formatInvoiceDate = (value: string) =>
+  formatDate(value, { day: '2-digit', month: 'short', year: 'numeric' });
 
 const formatMoney = (currency: string, value: string) =>
   new Intl.NumberFormat('fr-TN', {
@@ -72,13 +72,19 @@ const formatMoney = (currency: string, value: string) =>
     minimumFractionDigits: 3,
   }).format(Number(value) || 0);
 
-function apiError(error: unknown, fallback: string) {
+/** The server's ``detail`` message (already in the user's language), if any. */
+function apiDetail(error: unknown): string | undefined {
   return (
     error as { response?: { data?: { detail?: string } } }
-  ).response?.data?.detail ?? fallback;
+  ).response?.data?.detail;
+}
+
+function apiError(error: unknown, fallback: string) {
+  return apiDetail(error) ?? fallback;
 }
 
 export default function InvoicesPage() {
+  const { t } = useTranslation(['invoices', 'common']);
   const user = useAuthStore(state => state.user);
   const canEditNumbers = hasPermission(user, 'edit_invoice_numbers');
   const companyCache = useRef(new Map<number, Company>());
@@ -89,7 +95,9 @@ export default function InvoicesPage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [openingId, setOpeningId] = useState<number | null>(null);
-  const [error, setError] = useState('');
+  // ``null`` = no error; ``detail`` = the server message, or ``null`` to show
+  // the generic text (translated at render, so it follows a language switch).
+  const [error, setError] = useState<{ detail: string | null } | null>(null);
 
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -116,7 +124,7 @@ export default function InvoicesPage() {
 
   const loadInvoices = useCallback(async (quiet = false) => {
     quiet ? setRefreshing(true) : setLoading(true);
-    setError('');
+    setError(null);
     try {
       const [list, nextSettings] = await Promise.all([
         orderService.getInvoices({
@@ -133,7 +141,7 @@ export default function InvoicesPage() {
       setCount(list.count);
       setSettings(nextSettings);
     } catch (loadError) {
-      setError(apiError(loadError, 'Could not load invoices.'));
+      setError({ detail: apiDetail(loadError) ?? null });
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -168,7 +176,7 @@ export default function InvoicesPage() {
       setSelectedCompany(company);
       setPreviewOpen(true);
     } catch (openError) {
-      toast.error(apiError(openError, 'Could not open this invoice.'));
+      toast.error(apiError(openError, t('errors.open')));
     } finally {
       setOpeningId(null);
     }
@@ -179,7 +187,7 @@ export default function InvoicesPage() {
     const updated = await orderService.updateInvoice(selectedOrder.id, payload);
     setSelectedOrder(updated);
     await loadInvoices(true);
-    toast.success(`Invoice ${updated.invoice_number} updated.`);
+    toast.success(t('toasts.updated', { number: updated.invoice_number }));
   };
 
   const confirmDeleteInvoice = async () => {
@@ -189,11 +197,11 @@ export default function InvoicesPage() {
       // Deletes only the invoice (clears it from the registry); the order is
       // never touched. ``id`` is the order id behind the invoice.
       await orderService.deleteInvoice(deleteTarget.id);
-      toast.success(`Invoice ${deleteTarget.invoice_number} deleted. The order was kept.`);
+      toast.success(t('toasts.deleted', { number: deleteTarget.invoice_number }));
       setDeleteTarget(null);
       await loadInvoices(true);
     } catch (deleteError) {
-      toast.error(apiError(deleteError, 'Could not delete this invoice.'));
+      toast.error(apiError(deleteError, t('errors.delete')));
     } finally {
       setDeleting(false);
     }
@@ -220,11 +228,11 @@ export default function InvoicesPage() {
         <div>
           <div className="mb-1 flex items-center gap-2 text-sm font-medium text-primary">
             <FileText className="size-4" />
-            Billing registry
+            {t('page.eyebrow')}
           </div>
-          <h1 className="text-2xl font-bold tracking-tight">Invoices</h1>
+          <h1 className="text-2xl font-bold tracking-tight">{t('page.title')}</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Search, review, print, and manage invoice numbers generated from orders.
+            {t('page.subtitle')}
           </p>
         </div>
         <Button
@@ -234,7 +242,7 @@ export default function InvoicesPage() {
           disabled={loading || refreshing}
         >
           <RefreshCw className={`size-4 ${refreshing ? 'animate-spin' : ''}`} />
-          Refresh
+          {t('common:actions.refresh')}
         </Button>
       </div>
 
@@ -242,28 +250,28 @@ export default function InvoicesPage() {
         <Card className="gap-3 py-5">
           <CardHeader className="px-5">
             <CardTitle className="text-sm font-medium text-muted-foreground">
-              Next available invoice number
+              {t('stats.nextNumber')}
             </CardTitle>
           </CardHeader>
           <CardContent className="px-5">
             <p className="font-mono text-2xl font-bold tracking-tight">
-              {settings?.next_invoice_number ?? 'Not available'}
+              {settings?.next_invoice_number ?? t('stats.notAvailable')}
             </p>
             <p className="mt-1 text-xs text-muted-foreground">
-              Assigned only when an authorized user creates an invoice for an order.
+              {t('stats.nextNumberHint')}
             </p>
           </CardContent>
         </Card>
         <Card className="gap-3 py-5">
           <CardHeader className="px-5">
             <CardTitle className="text-sm font-medium text-muted-foreground">
-              Matching invoices
+              {t('stats.matching')}
             </CardTitle>
           </CardHeader>
           <CardContent className="px-5">
             <p className="text-2xl font-bold tracking-tight">{count}</p>
             <p className="mt-1 text-xs text-muted-foreground">
-              Results in the current company and brand workspace.
+              {t('stats.matchingHint')}
             </p>
           </CardContent>
         </Card>
@@ -273,7 +281,7 @@ export default function InvoicesPage() {
         <CardHeader className="px-5">
           <CardTitle className="flex items-center gap-2 text-base">
             <SlidersHorizontal className="size-4" />
-            Search and filters
+            {t('filters.title')}
           </CardTitle>
         </CardHeader>
         <CardContent className="grid gap-3 px-5 md:grid-cols-2 xl:grid-cols-[minmax(260px,1fr)_170px_170px_220px_auto]">
@@ -282,12 +290,12 @@ export default function InvoicesPage() {
             <Input
               value={search}
               onChange={event => setSearch(event.target.value)}
-              placeholder="Name, invoice, client, or phone"
+              placeholder={t('filters.searchPlaceholder')}
               className="pl-9"
             />
           </div>
           <div>
-            <Label htmlFor="invoice-date-from" className="sr-only">From date</Label>
+            <Label htmlFor="invoice-date-from" className="sr-only">{t('filters.dateFrom')}</Label>
             <Input
               id="invoice-date-from"
               type="date"
@@ -299,7 +307,7 @@ export default function InvoicesPage() {
             />
           </div>
           <div>
-            <Label htmlFor="invoice-date-to" className="sr-only">To date</Label>
+            <Label htmlFor="invoice-date-to" className="sr-only">{t('filters.dateTo')}</Label>
             <Input
               id="invoice-date-to"
               type="date"
@@ -317,27 +325,27 @@ export default function InvoicesPage() {
               setPage(1);
             }}
           >
-            <SelectTrigger aria-label="Sort invoices">
+            <SelectTrigger aria-label={t('filters.sortLabel')}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="-date">Newest date first</SelectItem>
-              <SelectItem value="date">Oldest date first</SelectItem>
-              <SelectItem value="-invoice_number">Highest invoice first</SelectItem>
-              <SelectItem value="invoice_number">Lowest invoice first</SelectItem>
-              <SelectItem value="-total">Highest total first</SelectItem>
-              <SelectItem value="total">Lowest total first</SelectItem>
-              <SelectItem value="client">Client A to Z</SelectItem>
+              <SelectItem value="-date">{t('sort.newest')}</SelectItem>
+              <SelectItem value="date">{t('sort.oldest')}</SelectItem>
+              <SelectItem value="-invoice_number">{t('sort.highestNumber')}</SelectItem>
+              <SelectItem value="invoice_number">{t('sort.lowestNumber')}</SelectItem>
+              <SelectItem value="-total">{t('sort.highestTotal')}</SelectItem>
+              <SelectItem value="total">{t('sort.lowestTotal')}</SelectItem>
+              <SelectItem value="client">{t('sort.clientAZ')}</SelectItem>
             </SelectContent>
           </Select>
-          <Button variant="ghost" onClick={clearFilters}>Clear</Button>
+          <Button variant="ghost" onClick={clearFilters}>{t('filters.clear')}</Button>
         </CardContent>
       </Card>
 
       {error ? (
         <Card className="items-center gap-3 border-destructive/40 p-8 text-center">
-          <p className="font-medium text-destructive">{error}</p>
-          <Button variant="outline" onClick={() => void loadInvoices()}>Try again</Button>
+          <p className="font-medium text-destructive">{error.detail ?? t('errors.load')}</p>
+          <Button variant="outline" onClick={() => void loadInvoices()}>{t('common:actions.retry')}</Button>
         </Card>
       ) : (
         <Card className="gap-0 overflow-hidden py-0">
@@ -345,13 +353,13 @@ export default function InvoicesPage() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Invoice</TableHead>
-                  <TableHead>Client</TableHead>
-                  <TableHead>Order</TableHead>
-                  <TableHead>Company / Brand</TableHead>
-                  <TableHead>Date</TableHead>
-                  <TableHead className="text-right">Total</TableHead>
-                  <TableHead className="w-32 text-right">Actions</TableHead>
+                  <TableHead>{t('table.invoice')}</TableHead>
+                  <TableHead>{t('table.client')}</TableHead>
+                  <TableHead>{t('table.order')}</TableHead>
+                  <TableHead>{t('table.companyBrand')}</TableHead>
+                  <TableHead>{t('common:fields.date')}</TableHead>
+                  <TableHead className="text-right">{t('common:fields.total')}</TableHead>
+                  <TableHead className="w-32 text-right">{t('common:fields.actions')}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -368,8 +376,8 @@ export default function InvoicesPage() {
                       <p className="font-mono font-semibold">{row.invoice_number}</p>
                     </TableCell>
                     <TableCell>
-                      <p className="font-medium">{row.client_name || 'Walk-in customer'}</p>
-                      <p className="text-xs text-muted-foreground">{row.phone || 'No phone'}</p>
+                      <p className="font-medium">{row.client_name || t('table.walkIn')}</p>
+                      <p className="text-xs text-muted-foreground">{row.phone || t('table.noPhone')}</p>
                     </TableCell>
                     <TableCell className="font-mono text-xs">{row.order_number}</TableCell>
                     <TableCell>
@@ -379,7 +387,7 @@ export default function InvoicesPage() {
                     <TableCell>
                       <div className="flex items-center gap-1.5 whitespace-nowrap text-sm">
                         <CalendarDays className="size-3.5 text-muted-foreground" />
-                        {formatDate(row.invoice_date)}
+                        {formatInvoiceDate(row.invoice_date)}
                       </div>
                     </TableCell>
                     <TableCell className="text-right font-semibold tabular-nums">
@@ -397,7 +405,7 @@ export default function InvoicesPage() {
                           {openingId === row.id
                             ? <Loader2 className="size-3.5 animate-spin" />
                             : <Eye className="size-3.5" />}
-                          View
+                          {t('table.view')}
                         </Button>
                         {canEditNumbers && (
                           <Button
@@ -405,8 +413,8 @@ export default function InvoicesPage() {
                             variant="ghost"
                             className="size-8 text-destructive hover:bg-destructive/10 hover:text-destructive"
                             onClick={() => setDeleteTarget(row)}
-                            title="Delete invoice (keeps the order)"
-                            aria-label={`Delete invoice ${row.invoice_number}`}
+                            title={t('table.deleteTitle')}
+                            aria-label={t('table.deleteLabel', { number: row.invoice_number })}
                           >
                             <Trash2 className="size-4" />
                           </Button>
@@ -442,12 +450,12 @@ export default function InvoicesPage() {
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <p className="font-mono font-semibold">{row.invoice_number}</p>
-                    <p className="mt-1 truncate text-sm font-medium">{row.client_name || 'Walk-in customer'}</p>
+                    <p className="mt-1 truncate text-sm font-medium">{row.client_name || t('table.walkIn')}</p>
                     <p className="text-xs text-muted-foreground">{row.phone || row.order_number}</p>
                   </div>
                   <div className="text-right">
                     <p className="font-semibold tabular-nums">{formatMoney(row.currency, row.total)}</p>
-                    <p className="mt-1 text-xs text-muted-foreground">{formatDate(row.invoice_date)}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">{formatInvoiceDate(row.invoice_date)}</p>
                   </div>
                 </div>
                 <div className="mt-3 flex items-center justify-between">
@@ -465,8 +473,8 @@ export default function InvoicesPage() {
                           event.stopPropagation();
                           setDeleteTarget(row);
                         }}
-                        title="Delete invoice (keeps the order)"
-                        aria-label={`Delete invoice ${row.invoice_number}`}
+                        title={t('table.deleteTitle')}
+                        aria-label={t('table.deleteLabel', { number: row.invoice_number })}
                       >
                         <Trash2 className="size-4" />
                       </Button>
@@ -480,9 +488,9 @@ export default function InvoicesPage() {
           {!loading && rows.length === 0 && (
             <div className="p-12 text-center">
               <FileText className="mx-auto mb-3 size-10 text-muted-foreground" />
-              <p className="font-medium">No invoices found</p>
+              <p className="font-medium">{t('empty.title')}</p>
               <p className="mt-1 text-sm text-muted-foreground">
-                Create an invoice from the selected order’s detail popup.
+                {t('empty.hint')}
               </p>
             </div>
           )}
@@ -492,8 +500,13 @@ export default function InvoicesPage() {
       {!loading && !error && count > 0 && (
         <div className="flex flex-col gap-3 text-sm lg:flex-row lg:items-center lg:justify-between">
           <span className="text-muted-foreground">
-            Showing {(page - 1) * PAGE_SIZE + 1}-{Math.min(page * PAGE_SIZE, count)} of {count}
-            {' · '}Page {page} of {totalPages}
+            {t('common:pagination.showing', {
+              from: (page - 1) * PAGE_SIZE + 1,
+              to: Math.min(page * PAGE_SIZE, count),
+              total: count,
+            })}
+            {' · '}
+            {t('common:pagination.pageOf', { page, pages: totalPages })}
           </span>
           <div className="flex flex-wrap items-center gap-1.5">
             <Button
@@ -503,7 +516,7 @@ export default function InvoicesPage() {
               onClick={() => setPage(current => Math.max(1, current - 1))}
             >
               <ChevronLeft className="size-4" />
-              Previous
+              {t('common:actions.previous')}
             </Button>
             {paginationItems.map(item => (
               typeof item === 'number' ? (
@@ -527,7 +540,7 @@ export default function InvoicesPage() {
               disabled={page >= totalPages || refreshing}
               onClick={() => setPage(current => Math.min(totalPages, current + 1))}
             >
-              Next
+              {t('common:actions.next')}
               <ChevronRight className="size-4" />
             </Button>
             <div className="ml-1 flex items-center gap-1 border-l pl-2">
@@ -541,9 +554,9 @@ export default function InvoicesPage() {
                   if (event.key === 'Enter') goToPage();
                 }}
                 className="h-8 w-16 text-center text-xs"
-                aria-label={`Page number between 1 and ${totalPages}`}
+                aria-label={t('pagination.pageNumberLabel', { pages: totalPages })}
               />
-              <Button size="sm" variant="outline" className="h-8" onClick={goToPage}>Go</Button>
+              <Button size="sm" variant="outline" className="h-8" onClick={goToPage}>{t('pagination.go')}</Button>
             </div>
           </div>
         </div>
@@ -565,23 +578,26 @@ export default function InvoicesPage() {
           <AlertDialogHeader>
             <AlertDialogTitle className="flex items-center gap-2">
               <Trash2 className="size-5 text-destructive" />
-              Delete invoice {deleteTarget?.invoice_number}?
+              {t('delete.title', { number: deleteTarget?.invoice_number ?? '' })}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              This removes the invoice from the billing registry and frees its
-              number. The order <strong>{deleteTarget?.order_number}</strong> is
-              not affected — only its invoice is deleted. This can&apos;t be undone.
+              <Trans
+                ns="invoices"
+                i18nKey="delete.description"
+                values={{ order: deleteTarget?.order_number ?? '' }}
+                components={{ b: <strong /> }}
+              />
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
+            <AlertDialogCancel disabled={deleting}>{t('common:actions.cancel')}</AlertDialogCancel>
             <AlertDialogAction
               onClick={event => { event.preventDefault(); void confirmDeleteInvoice(); }}
               disabled={deleting}
               className="bg-destructive hover:bg-destructive/90 gap-2"
             >
               {deleting && <Loader2 className="size-4 animate-spin" />}
-              Delete invoice
+              {t('delete.confirm')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

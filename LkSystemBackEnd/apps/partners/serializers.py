@@ -1,3 +1,4 @@
+from django.utils.translation import gettext as _
 from decimal import Decimal
 
 from rest_framework import serializers
@@ -61,7 +62,7 @@ class PartnerSerializer(serializers.ModelSerializer):
 
     def validate_rs_rate(self, value):
         if value is not None and not (Decimal('0') <= value <= Decimal('100')):
-            raise serializers.ValidationError('A rate must be between 0 and 100 %.')
+            raise serializers.ValidationError(_('A rate must be between 0 and 100 %.'))
         return value
 
     def validate(self, attrs):
@@ -69,13 +70,13 @@ class PartnerSerializer(serializers.ModelSerializer):
         name = attrs.get('name', getattr(self.instance, 'name', ''))
         brand = attrs.get('brand')
         if brand is not None and company_id and brand.company_id != company_id:
-            raise serializers.ValidationError({'brand': 'This brand belongs to another company.'})
+            raise serializers.ValidationError({'brand': _('This brand belongs to another company.')})
         if company_id and name:
             clash = Partner.objects.filter(company_id=company_id, name__iexact=name.strip())
             if self.instance:
                 clash = clash.exclude(pk=self.instance.pk)
             if clash.exists():
-                raise serializers.ValidationError({'name': 'A partner with this name already exists.'})
+                raise serializers.ValidationError({'name': _('A partner with this name already exists.')})
         if 'name' in attrs:
             attrs['name'] = attrs['name'].strip()
         return attrs

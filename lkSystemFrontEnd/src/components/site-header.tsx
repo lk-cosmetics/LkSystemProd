@@ -1,10 +1,15 @@
 import { useState } from 'react';
 import { Bell, Loader2 } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
+import { formatDate } from '@/i18n/format';
+import type enNav from '@/i18n/locales/en/nav';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Separator } from '@/components/ui/separator';
 import { SidebarTrigger } from '@/components/ui/sidebar';
+import { LanguageHeaderMenu } from '@/components/LanguageMenu';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -20,69 +25,73 @@ import {
 } from '@/hooks/queries/useNotifications';
 import type { NotificationItem } from '@/services/notification.service';
 
-/** Human-readable header titles, keyed by the path relative to /dashboard. */
-const PAGE_TITLES: Record<string, string> = {
-  '': 'Dashboard',
-  users: 'Users',
-  'users/add': 'Add User',
-  'add-user': 'Add User',
-  roles: 'Roles',
-  companies: 'Companies',
-  'add-company': 'Add Company',
-  brands: 'Brands',
-  'sales-channels': 'Sales Channels',
-  products: 'Products',
-  inventory: 'Inventory',
-  manufacturing: 'Manufacturing',
-  categories: 'Categories',
-  promotions: 'Promotions',
-  orders: 'Orders',
-  invoices: 'Invoices',
-  clients: 'Clients',
-  partners: 'Partners',
-  purchases: 'Purchases',
-  wholesale: 'Wholesale',
-  pos: 'Point of Sale',
-  notifications: 'Notifications',
-  settings: 'Settings',
+type PageKey = keyof typeof enNav.pages;
+type HeaderT = TFunction<['nav', 'common']>;
+
+/** Header titles (keys of `nav:pages`), keyed by the path relative to /dashboard. */
+const PAGE_TITLES: Record<string, PageKey> = {
+  '': 'dashboard',
+  users: 'users',
+  'users/add': 'addUser',
+  'add-user': 'addUser',
+  roles: 'roles',
+  companies: 'companies',
+  'add-company': 'addCompany',
+  brands: 'brands',
+  'sales-channels': 'salesChannels',
+  products: 'products',
+  inventory: 'inventory',
+  manufacturing: 'manufacturing',
+  categories: 'categories',
+  promotions: 'promotions',
+  orders: 'orders',
+  'my-orders': 'myOrders',
+  invoices: 'invoices',
+  clients: 'clients',
+  partners: 'partners',
+  purchases: 'purchases',
+  wholesale: 'wholesale',
+  pos: 'pos',
+  notifications: 'notifications',
+  settings: 'settings',
 };
 
 /** Derive the current page title from the route so the header reflects
  *  where the user actually is (previously hardcoded to "Documents"). */
-function usePageTitle(): string {
+function usePageTitle(t: HeaderT): string {
   const { pathname } = useLocation();
   const rel = pathname.replace(/^\/dashboard\/?/, '').replace(/\/$/, '');
-  if (rel === '') return PAGE_TITLES[''];
-  if (PAGE_TITLES[rel]) return PAGE_TITLES[rel];
+  if (PAGE_TITLES[rel]) return t(`pages.${PAGE_TITLES[rel]}`);
 
   const [first, second, third] = rel.split('/');
-  if (first === 'users' && second && third === 'edit') return 'Edit User';
-  if (first === 'users' && second) return 'User Details';
+  if (first === 'users' && second && third === 'edit') return t('pages.editUser');
+  if (first === 'users' && second) return t('pages.userDetails');
 
-  return (
-    PAGE_TITLES[first] ??
-    first.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
-  );
+  const known = PAGE_TITLES[first];
+  return known
+    ? t(`pages.${known}`)
+    : first.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 }
 
 /** Dependency-free relative time ("just now", "5m ago", "3d ago", or a date). */
-function formatRelativeTime(iso: string): string {
+function formatRelativeTime(iso: string, t: HeaderT): string {
   const then = new Date(iso).getTime();
   if (Number.isNaN(then)) return '';
   const sec = Math.round((Date.now() - then) / 1000);
-  if (sec < 60) return 'just now';
+  if (sec < 60) return t('header.justNow');
   const min = Math.round(sec / 60);
-  if (min < 60) return `${min}m ago`;
+  if (min < 60) return t('header.minutesAgo', { count: min });
   const hr = Math.round(min / 60);
-  if (hr < 24) return `${hr}h ago`;
+  if (hr < 24) return t('header.hoursAgo', { count: hr });
   const day = Math.round(hr / 24);
-  if (day < 7) return `${day}d ago`;
-  return new Date(iso).toLocaleDateString();
+  if (day < 7) return t('header.daysAgo', { count: day });
+  return formatDate(iso);
 }
 
 export function SiteHeader() {
+  const { t } = useTranslation(['nav', 'common']);
   const navigate = useNavigate();
-  const pageTitle = usePageTitle();
+  const pageTitle = usePageTitle(t);
   const [open, setOpen] = useState(false);
 
   const { data: unreadCount = 0 } = useUnreadCount();
@@ -112,6 +121,8 @@ export function SiteHeader() {
         />
         <h1 className="text-base font-medium">{pageTitle}</h1>
         <div className="ml-auto flex items-center gap-2">
+          {/* Interface language (saved on the account) */}
+          <LanguageHeaderMenu />
           {/* Notification Dropdown */}
           <DropdownMenu open={open} onOpenChange={setOpen}>
             <DropdownMenuTrigger asChild>
@@ -125,7 +136,7 @@ export function SiteHeader() {
                     {unreadCount > 99 ? '99+' : unreadCount}
                   </Badge>
                 )}
-                <span className="sr-only">Notifications</span>
+                <span className="sr-only">{t('common:userMenu.notifications')}</span>
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent
@@ -133,10 +144,10 @@ export function SiteHeader() {
               className="w-80 max-h-[400px] overflow-hidden flex flex-col"
             >
               <DropdownMenuLabel className="flex items-center justify-between border-b bg-l-bg-1 dark:bg-d-bg-1">
-                <span>Notifications</span>
+                <span>{t('common:userMenu.notifications')}</span>
                 {unreadCount > 0 && (
                   <Badge variant="secondary" className="ml-auto">
-                    {unreadCount} new
+                    {t('header.newCount', { count: unreadCount })}
                   </Badge>
                 )}
               </DropdownMenuLabel>
@@ -144,7 +155,7 @@ export function SiteHeader() {
                 {isLoading ? (
                   <div className="flex items-center justify-center gap-2 p-6 text-sm text-l-text-3 dark:text-d-text-3">
                     <Loader2 className="size-4 animate-spin" />
-                    Loading…
+                    {t('common:states.loading')}
                   </div>
                 ) : notifications.length > 0 ? (
                   <>
@@ -172,7 +183,7 @@ export function SiteHeader() {
                           )}
                         </div>
                         <span className="text-xs text-l-text-3 dark:text-d-text-3">
-                          {formatRelativeTime(notification.created_at)}
+                          {formatRelativeTime(notification.created_at, t)}
                         </span>
                       </DropdownMenuItem>
                     ))}
@@ -182,13 +193,13 @@ export function SiteHeader() {
                       className="text-center justify-center text-sm text-primary cursor-pointer"
                     >
                       <Link to="/dashboard/notifications">
-                        View all notifications
+                        {t('header.viewAll')}
                       </Link>
                     </DropdownMenuItem>
                   </>
                 ) : (
                   <div className="p-4 text-center text-sm text-l-text-3 dark:text-d-text-3">
-                    No notifications
+                    {t('header.empty')}
                   </div>
                 )}
               </div>

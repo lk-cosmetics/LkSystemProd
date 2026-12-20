@@ -1,0 +1,180 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: LkSystem\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-20 20:51+0000\n"
+"PO-Revision-Date: 2026-12-20 22:00+0100\n"
+"Last-Translator: LK System\n"
+"Language-Team: French\n"
+"Language: fr\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+#: services.py
+#, python-format
+msgid "New order imported · %(number)s"
+msgstr "Nouvelle commande importée · %(number)s"
+
+#: services.py
+#, python-format
+msgid "Order %(number)s was imported from WooCommerce and needs confirmation."
+msgstr "La commande %(number)s a été importée depuis WooCommerce et doit être confirmée."
+
+#: services.py
+#, python-format
+msgid "Order at the point of sale · %(number)s"
+msgstr "Commande au point de vente · %(number)s"
+
+#: services.py
+#, python-format
+msgid "Order %(number)s is waiting for validation at the %(channel)s point of sale."
+msgstr "La commande %(number)s attend la validation au point de vente %(channel)s."
+
+#: services.py
+#, python-format
+msgid "Order confirmed · %(number)s"
+msgstr "Commande confirmée · %(number)s"
+
+#: services.py
+#, python-format
+msgid "Order %(number)s is confirmed and ready for packaging."
+msgstr "La commande %(number)s est confirmée et prête pour l'emballage."
+
+#: services.py
+#, python-format
+msgid "Order delayed · %(number)s"
+msgstr "Commande reportée · %(number)s"
+
+#: services.py
+#, python-format
+msgid "Order %(number)s was marked as delayed."
+msgstr "La commande %(number)s a été marquée comme reportée."
+
+#: services.py
+#, python-format
+msgid "Order unreachable · %(number)s"
+msgstr "Client injoignable · %(number)s"
+
+#: services.py
+#, python-format
+msgid "Customer for order %(number)s did not answer after %(count)s attempt."
+msgid_plural "Customer for order %(number)s did not answer after %(count)s attempts."
+msgstr[0] "Le client de la commande %(number)s n'a pas répondu après %(count)s tentative."
+msgstr[1] "Le client de la commande %(number)s n'a pas répondu après %(count)s tentatives."
+
+#: services.py
+#, python-format
+msgid "Customer for order %(number)s did not answer after the maximum number of attempts."
+msgstr "Le client de la commande %(number)s n'a pas répondu après le nombre maximal de tentatives."
+
+#: services.py
+#, python-format
+msgid "Order cancelled · %(number)s"
+msgstr "Commande annulée · %(number)s"
+
+#: services.py
+#, python-format
+msgid "Order %(number)s was cancelled."
+msgstr "La commande %(number)s a été annulée."
+
+#: services.py
+#, python-format
+msgid "Order completed · %(number)s"
+msgstr "Commande terminée · %(number)s"
+
+#: services.py
+#, python-format
+msgid "Order %(number)s reached its final state."
+msgstr "La commande %(number)s a atteint son état final."
+
+#: services.py
+#, python-format
+msgid "Manual status override · %(number)s"
+msgstr "Changement manuel de statut · %(number)s"
+
+#: services.py
+#, python-format
+msgid "The status of order %(number)s was changed manually."
+msgstr "Le statut de la commande %(number)s a été modifié manuellement."
+
+#: services.py
+#, python-format
+msgid "Exchange created · %(number)s"
+msgstr "Échange créé · %(number)s"
+
+#: services.py
+#, python-format
+msgid "An exchange was recorded for order %(number)s."
+msgstr "Un échange a été enregistré pour la commande %(number)s."
+
+#: services.py
+#, python-format
+msgid "Return created · %(number)s"
+msgstr "Retour créé · %(number)s"
+
+#: services.py
+#, python-format
+msgid "A return was recorded for order %(number)s."
+msgstr "Un retour a été enregistré pour la commande %(number)s."
+
+#: services.py
+#, python-format
+msgid "WooCommerce sync failed · %(number)s"
+msgstr "Échec de la synchronisation WooCommerce · %(number)s"
+
+#: services.py
+#, python-format
+msgid "Syncing order %(number)s to WooCommerce failed. A manual retry may be required."
+msgstr "La synchronisation de la commande %(number)s avec WooCommerce a échoué. Une nouvelle tentative manuelle peut être nécessaire."
+
+#: services.py
+#, python-format
+msgid "WooCommerce sync recovered · %(number)s"
+msgstr "Synchronisation WooCommerce rétablie · %(number)s"
+
+#: services.py
+#, python-format
+msgid "Order %(number)s synced to WooCommerce successfully."
+msgstr "La commande %(number)s a été synchronisée avec WooCommerce."
+
+#: services.py
+msgid "Product mapping required"
+msgstr "Association de produit requise"
+
+#: services.py
+msgid "A WooCommerce product could not be matched to a local product and needs manual mapping."
+msgstr "Un produit WooCommerce n'a pas pu être associé à un produit local et doit être associé manuellement."
+
+#: services.py
+#, python-format
+msgid "Product out of stock · %(product)s"
+msgstr "Produit en rupture de stock · %(product)s"
+
+#: services.py
+#, python-format
+msgid "%(product)s is out of stock on %(channel)s (quantity: %(quantity)s)."
+msgstr "%(product)s est en rupture de stock sur %(channel)s (quantité : %(quantity)s)."
+
+#: services.py
+#, python-format
+msgid "Product low on stock · %(product)s"
+msgstr "Stock faible · %(product)s"
+
+#: services.py
+#, python-format
+msgid "%(product)s is low on stock on %(channel)s (quantity: %(quantity)s)."
+msgstr "Le stock de %(product)s est faible sur %(channel)s (quantité : %(quantity)s)."
+
+#: services.py
+msgid "System settings updated"
+msgstr "Paramètres système mis à jour"
+
+#: services.py
+msgid "Order management system settings were changed."
+msgstr "Les paramètres de gestion des commandes ont été modifiés."
+
+#: views.py
+msgid "Not found."
+msgstr "Introuvable."

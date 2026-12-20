@@ -23,6 +23,7 @@ import {
   X, SlidersHorizontal, AlertTriangle, Phone, ShieldAlert, Plus, Ban,
   User, ChevronRight, ChevronLeft, ChevronDown, Users, Eye, PackageCheck,
 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
@@ -50,10 +51,13 @@ import { orderService } from '@/services/order.service';
 import { salesChannelService } from '@/services/salesChannel.service';
 import { useAuthStore } from '@/store/authStore';
 import { hasPermission } from '@/hooks/useAuth';
+import i18n from '@/i18n';
+import { formatDate } from '@/i18n/format';
 import {
   NEWEST_FIRST_ORDERING,
   ORDERING_PRESETS,
   buildPaginationItems,
+  bulkResultMessage,
   defaultOrderingForFlow,
   getPrimarySort,
   isAbortError,
@@ -97,11 +101,13 @@ import { OrderStatusBadge, SyncStatusBadge } from './components/orderStatusBadge
 const PAGE_SIZE = 20;
 const SEARCH_DEBOUNCE_MS = 300;
 
-const SOURCE_LABELS: Record<string, string> = {
-  WOOCOMMERCE: 'WooCommerce',
-  POS: 'POS',
-  MANUAL: 'Manual',
-};
+// Label maps hold translation keys; they are translated at render
+// (`labelOf(map, code)` falls back to the raw code for an unknown value).
+const SOURCE_LABELS = {
+  WOOCOMMERCE: 'orders:source.woocommerce',
+  POS: 'orders:source.pos',
+  MANUAL: 'orders:source.manual',
+} as const;
 
 const SOURCE_STYLES: Record<string, string> = {
   WOOCOMMERCE: 'bg-indigo-500/10 text-indigo-800 dark:text-indigo-300',
@@ -118,12 +124,12 @@ const ORDER_SOURCE_STYLES: Record<string, string> = {
   other: 'bg-slate-500/10 text-slate-700 dark:text-slate-300',
 };
 
-const PAYMENT_LABELS: Record<string, string> = {
-  UNPAID: 'Unpaid',
-  PAID: 'Paid',
-  PARTIAL: 'Partial',
-  REFUNDED: 'Refunded',
-};
+const PAYMENT_LABELS = {
+  UNPAID: 'orders:payment.unpaid',
+  PAID: 'orders:payment.paid',
+  PARTIAL: 'orders:payment.partial',
+  REFUNDED: 'orders:payment.refunded',
+} as const;
 
 const PAYMENT_STYLES: Record<string, string> = {
   PAID: 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-300',
@@ -132,23 +138,38 @@ const PAYMENT_STYLES: Record<string, string> = {
   REFUNDED: 'bg-purple-500/10 text-purple-800 dark:text-purple-300',
 };
 
-const PRIORITY_LABELS: Record<string, string> = { high: 'High', medium: 'Medium', low: 'Low' };
+const PRIORITY_LABELS = {
+  high: 'orders:priority.high',
+  medium: 'orders:priority.medium',
+  low: 'orders:priority.low',
+} as const;
 
 // Column names used in the "Sorted by …" heading for column sorts.
-const COLUMN_LABELS: Record<string, string> = {
-  lifecycle_priority: 'next action',
-  order_number: 'order number',
-  billing_last_name: 'customer',
-  client__points: 'client points',
-  sales_channel__name: 'channel',
-  source: 'source',
-  status: 'status',
-  payment_status: 'payment',
-  total: 'total',
-  created_at: 'date',
-  updated_at: 'last update',
-  delay_date: 'call-back date',
-};
+const COLUMN_LABELS = {
+  lifecycle_priority: 'orders:sort.columns.nextAction',
+  order_number: 'orders:sort.columns.orderNumber',
+  billing_last_name: 'orders:sort.columns.customer',
+  client__points: 'orders:sort.columns.clientPoints',
+  sales_channel__name: 'orders:sort.columns.channel',
+  source: 'orders:sort.columns.source',
+  status: 'orders:sort.columns.status',
+  payment_status: 'orders:sort.columns.payment',
+  total: 'orders:sort.columns.total',
+  created_at: 'orders:sort.columns.date',
+  updated_at: 'orders:sort.columns.lastUpdate',
+  delay_date: 'orders:sort.columns.callBackDate',
+} as const;
+
+type LabelKey =
+  | (typeof SOURCE_LABELS)[keyof typeof SOURCE_LABELS]
+  | (typeof PAYMENT_LABELS)[keyof typeof PAYMENT_LABELS]
+  | (typeof PRIORITY_LABELS)[keyof typeof PRIORITY_LABELS]
+  | (typeof COLUMN_LABELS)[keyof typeof COLUMN_LABELS];
+
+/** Translated label of a code from one of the maps above (raw code if unknown). */
+function labelOf(map: Readonly<Record<string, LabelKey>>, code: string): string {
+  return Object.prototype.hasOwnProperty.call(map, code) ? i18n.t(map[code]) : code;
+}
 
 type OrderFlowTab =
   | 'all'
@@ -161,19 +182,24 @@ type OrderFlowTab =
   | 'returned'
   | 'canceled';
 
+type FlowTabKey =
+  | 'all' | 'new' | 'notAnswered' | 'delayed' | 'confirmed'
+  | 'packaging' | 'done' | 'returned' | 'canceled';
+
 // The tabs ARE the canonical lifecycle (plus "All"). Each tab maps 1:1 to a
 // status value, so the tab filter (?status=…), the count (by_status) and the
-// row chip always agree.
-const FLOW_TABS: Array<{ value: OrderFlowTab; label: string; statuses: OrderStatus[] }> = [
-  { value: 'all', label: 'All', statuses: [] },
-  { value: 'new', label: 'New', statuses: ['new'] },
-  { value: 'not_answered', label: 'No answer', statuses: ['not_answered'] },
-  { value: 'delayed', label: 'Delayed', statuses: ['delayed'] },
-  { value: 'confirmed', label: 'Confirmed', statuses: ['confirmed'] },
-  { value: 'packaging', label: 'Packaging', statuses: ['packaging'] },
-  { value: 'done', label: 'Done', statuses: ['done'] },
-  { value: 'returned', label: 'Returned', statuses: ['returned'] },
-  { value: 'canceled', label: 'Canceled', statuses: ['canceled'] },
+// row chip always agree. `key` names the tab label (tabs.*) and the list
+// title (listTitle.*) in the translations.
+const FLOW_TABS: Array<{ value: OrderFlowTab; key: FlowTabKey; statuses: OrderStatus[] }> = [
+  { value: 'all', key: 'all', statuses: [] },
+  { value: 'new', key: 'new', statuses: ['new'] },
+  { value: 'not_answered', key: 'notAnswered', statuses: ['not_answered'] },
+  { value: 'delayed', key: 'delayed', statuses: ['delayed'] },
+  { value: 'confirmed', key: 'confirmed', statuses: ['confirmed'] },
+  { value: 'packaging', key: 'packaging', statuses: ['packaging'] },
+  { value: 'done', key: 'done', statuses: ['done'] },
+  { value: 'returned', key: 'returned', statuses: ['returned'] },
+  { value: 'canceled', key: 'canceled', statuses: ['canceled'] },
 ];
 
 const FILTER_LABEL = 'text-xs font-medium text-muted-foreground';
@@ -244,16 +270,18 @@ function SortableHead({
 function SourceBadge({ source }: Readonly<{ source: string }>) {
   return (
     <Badge variant="outline" className={`border-transparent text-xs ${SOURCE_STYLES[source] ?? ''}`}>
-      {SOURCE_LABELS[source] ?? source}
+      {labelOf(SOURCE_LABELS, source)}
     </Badge>
   );
 }
 
 function OrderSourceBadge({ source, label }: Readonly<{ source: string; label?: string }>) {
+  const { t } = useTranslation('orders');
   if (!source) return null;
   return (
     <Badge variant="outline" className={`border-transparent text-[10px] ${ORDER_SOURCE_STYLES[source] ?? ORDER_SOURCE_STYLES.other}`}>
-      {label || source}
+      {/* Instagram, WhatsApp… are brand names; only "other" is a word. */}
+      {source === 'other' ? t('orderSource.other') : (label || source)}
     </Badge>
   );
 }
@@ -261,12 +289,13 @@ function OrderSourceBadge({ source, label }: Readonly<{ source: string; label?: 
 function PaymentBadge({ status }: Readonly<{ status: string }>) {
   return (
     <Badge variant="outline" className={`border-transparent text-xs ${PAYMENT_STYLES[status] ?? ''}`}>
-      {PAYMENT_LABELS[status] ?? status}
+      {labelOf(PAYMENT_LABELS, status)}
     </Badge>
   );
 }
 
 function FilterPill({ label, onRemove }: Readonly<{ label: string; onRemove: () => void }>) {
+  const { t } = useTranslation('orders');
   return (
     <span className="inline-flex h-7 max-w-full items-center gap-1 rounded-full border bg-muted/40 pl-2.5 pr-1 text-xs">
       <span className="truncate">{label}</span>
@@ -274,7 +303,7 @@ function FilterPill({ label, onRemove }: Readonly<{ label: string; onRemove: () 
         type="button"
         onClick={onRemove}
         className="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-        aria-label={`Remove filter ${label}`}
+        aria-label={t('filters.removeFilter', { label })}
       >
         <X className="size-3" />
       </button>
@@ -284,15 +313,26 @@ function FilterPill({ label, onRemove }: Readonly<{ label: string; onRemove: () 
 
 const fmtCurrency = (currency: string, value: string) => `${currency} ${value}`;
 
-const fmtDate = (d: string) =>
-  new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+const fmtDate = (d: string) => formatDate(d, { day: '2-digit', month: 'short', year: 'numeric' });
 
-const fmtShortDate = (d: string) =>
-  new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
+const fmtShortDate = (d: string) => formatDate(d, { day: '2-digit', month: 'short' });
 
 /** Call-back date line for delayed orders ("Call back 12 Dec"). */
 function callBackLabel(order: OrderListItem) {
-  return order.status === 'delayed' && order.delay_date ? `Call back ${fmtShortDate(order.delay_date)}` : null;
+  return order.status === 'delayed' && order.delay_date
+    ? i18n.t('orders:callBack', { date: fmtShortDate(order.delay_date) })
+    : null;
+}
+
+/** "3 created, 1 updated, 2 errors." — the error part only when there are errors. */
+function syncSummary(created: number, updated: number, errors: number) {
+  const parts = {
+    created: i18n.t('orders:sync.created', { count: created }),
+    updated: i18n.t('orders:sync.updated', { count: updated }),
+  };
+  return errors
+    ? i18n.t('orders:sync.summaryWithErrors', { ...parts, errors: i18n.t('orders:sync.errors', { count: errors }) })
+    : i18n.t('orders:sync.summary', parts);
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════ */
@@ -333,6 +373,8 @@ function KpiCard({ title, value, unit, accent = false, icon }: Readonly<{
 /* ═══════════════════════════════════════════════════════════════════════════ */
 
 export default function OrdersPage() {
+  const { t } = useTranslation(['orders', 'common']);
+
   /* ── list state ─── */
   const [orders, setOrders] = useState<OrderListItem[]>([]);
   const [summary, setSummary] = useState<OrderSummary | null>(null);
@@ -442,8 +484,8 @@ export default function OrdersPage() {
 
   // Debounce the search box so typing doesn't fire a request per keystroke.
   useEffect(() => {
-    const t = window.setTimeout(() => setSearch(searchInput.trim()), SEARCH_DEBOUNCE_MS);
-    return () => window.clearTimeout(t);
+    const timer = window.setTimeout(() => setSearch(searchInput.trim()), SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
   }, [searchInput]);
 
   // Any filter / search / sort / tab change goes back to page 1 — adjusted
@@ -462,25 +504,25 @@ export default function OrdersPage() {
   const clearSearch = useCallback(() => { setSearchInput(''); setSearch(''); }, []);
   const activeFilters: Array<{ key: string; label: string; clear: () => void }> = [
     ...(priorityFilter !== 'all'
-      ? [{ key: 'priority', label: `Priority: ${PRIORITY_LABELS[priorityFilter] ?? priorityFilter}`, clear: () => setPriorityFilter('all') }]
+      ? [{ key: 'priority', label: t('filters.pill.priority', { value: labelOf(PRIORITY_LABELS, priorityFilter) }), clear: () => setPriorityFilter('all') }]
       : []),
     ...(sourceFilter !== 'all'
-      ? [{ key: 'source', label: `Source: ${SOURCE_LABELS[sourceFilter] ?? sourceFilter}`, clear: () => setSourceFilter('all') }]
+      ? [{ key: 'source', label: t('filters.pill.source', { value: labelOf(SOURCE_LABELS, sourceFilter) }), clear: () => setSourceFilter('all') }]
       : []),
     ...(paymentFilter !== 'all'
-      ? [{ key: 'payment', label: `Payment: ${PAYMENT_LABELS[paymentFilter] ?? paymentFilter}`, clear: () => setPaymentFilter('all') }]
+      ? [{ key: 'payment', label: t('filters.pill.payment', { value: labelOf(PAYMENT_LABELS, paymentFilter) }), clear: () => setPaymentFilter('all') }]
       : []),
     ...(brandFilter !== 'all'
       ? [{
         key: 'brand',
-        label: `Brand: ${availableBrands.find(b => String(b.id) === brandFilter)?.name ?? brandFilter}`,
+        label: t('filters.pill.brand', { value: availableBrands.find(b => String(b.id) === brandFilter)?.name ?? brandFilter }),
         clear: () => setBrandFilter('all'),
       }]
       : []),
     ...(channelFilter !== 'all'
       ? [{
         key: 'channel',
-        label: `Channel: ${channels.find(c => String(c.id) === channelFilter)?.name ?? channelFilter}`,
+        label: t('filters.pill.channel', { value: channels.find(c => String(c.id) === channelFilter)?.name ?? channelFilter }),
         clear: () => setChannelFilter('all'),
       }]
       : []),
@@ -488,19 +530,21 @@ export default function OrdersPage() {
       ? [{
         key: 'assigned',
         label: assignedFilter === 'unassigned'
-          ? 'Unassigned'
-          : `Assigned to ${assignEmployees.find(e => String(e.id) === assignedFilter)?.name ?? 'employee'}`,
+          ? t('assignment.unassigned')
+          : t('filters.pill.assignedTo', {
+            name: assignEmployees.find(e => String(e.id) === assignedFilter)?.name ?? t('filters.pill.employee'),
+          }),
         clear: () => setAssignedFilter('all'),
       }]
       : []),
     ...(assignmentTypeFilter !== 'all'
       ? [{
         key: 'assignment_type',
-        label: assignmentTypeFilter === 'auto' ? 'Auto-assigned' : 'Manually assigned',
+        label: assignmentTypeFilter === 'auto' ? t('assignment.autoAssigned') : t('assignment.manuallyAssigned'),
         clear: () => setAssignmentTypeFilter('all'),
       }]
       : []),
-    ...(includeDeleted ? [{ key: 'deleted', label: 'Including deleted', clear: () => setIncludeDeleted(false) }] : []),
+    ...(includeDeleted ? [{ key: 'deleted', label: t('filters.pill.includingDeleted'), clear: () => setIncludeDeleted(false) }] : []),
   ];
   const hasNarrowing = activeFilters.length > 0 || !!search;
 
@@ -562,7 +606,7 @@ export default function OrdersPage() {
           : {}),
         ...(search ? { search } : {}),
       };
-      const activeTab = FLOW_TABS.find(t => t.value === flowFilter);
+      const activeTab = FLOW_TABS.find(tab => tab.value === flowFilter);
       const tabParams: { status?: string } =
         flowFilter === 'all' ? {} : { status: (activeTab?.statuses ?? []).join(',') };
       const [ordersRes, summaryRes] = await Promise.all([
@@ -596,7 +640,7 @@ export default function OrdersPage() {
         return;
       }
       console.error('Failed to fetch orders', err);
-      setLoadError(extractErrorMessage(err, 'Could not load orders.'));
+      setLoadError(extractErrorMessage(err, t('page.loadFailed')));
     } finally {
       if (seq === requestSeqRef.current) {
         setLoading(false);
@@ -618,6 +662,7 @@ export default function OrdersPage() {
     sourceFilter,
     priorityFilter,
     reloadNonce,
+    t,
   ]);
 
   useEffect(() => { void fetchData(); }, [fetchData]);
@@ -677,9 +722,11 @@ export default function OrdersPage() {
         if (event.status !== 'RUNNING') {
           void fetchRef.current({ silent: true });
           if (event.status === 'FAILED') {
-            toast.error(`WooCommerce sync failed: ${event.error_detail?.[0]?.error ?? 'Unknown error'}`, { duration: 10000 });
+            toast.error(t('sync.failed', { error: event.error_detail?.[0]?.error ?? t('sync.unknownError') }), { duration: 10000 });
           } else {
-            toast.success(`WooCommerce sync finished: ${event.created_count} created, ${event.updated_count} updated${event.error_count ? `, ${event.error_count} errors` : ''}.`);
+            toast.success(t('sync.finished', {
+              summary: syncSummary(event.created_count, event.updated_count, event.error_count),
+            }));
           }
         }
       } catch (err) {
@@ -693,7 +740,7 @@ export default function OrdersPage() {
       cancelled = true;
       window.clearInterval(interval);
     };
-  }, [activeSyncEvent?.id, activeSyncEvent?.status]);
+  }, [activeSyncEvent?.id, activeSyncEvent?.status, t]);
 
   const totalPages = Math.max(1, Math.ceil(totalOrders / PAGE_SIZE));
   const paginationItems = useMemo(
@@ -815,42 +862,36 @@ export default function OrdersPage() {
     action: BulkOrderAction,
     ids: number[],
     options: { pos_sales_channel?: number; reason?: string; employee_id?: number } | undefined,
-    verbPast: string,
   ) => {
     if (ids.length === 0 || bulkBusy) return;
     setBulkBusy(true);
     try {
       const res = await orderService.bulkAction(action, ids, options);
-      const { succeeded, failed, total } = res.summary;
       clearSelection();
       refreshList();
-      if (failed === 0) {
-        toast.success(`${verbPast} ${succeeded} order${succeeded !== 1 ? 's' : ''}.`);
+      const result = bulkResultMessage(action, res);
+      if (result.ok) {
+        toast.success(result.message);
       } else {
-        const firstErr = res.results.find(r => !r.ok && r.error)?.error;
-        toast.warning(
-          `${verbPast} ${succeeded} of ${total} order${total !== 1 ? 's' : ''}. `
-          + `${failed} skipped${firstErr ? `, e.g. "${firstErr}"` : ''}.`,
-          { duration: 10000 },
-        );
+        toast.warning(result.message, { duration: 10000 });
       }
     } catch (err) {
-      toast.error(extractErrorMessage(err, 'Bulk action failed.'), { duration: 8000 });
+      toast.error(extractErrorMessage(err, t('bulk.failed')), { duration: 8000 });
     } finally {
       setBulkBusy(false);
     }
   };
 
   const handleBulkDelivery = () =>
-    runBulk('submit_delivery', deliveryEligibleIds, undefined, 'Sent to delivery');
+    runBulk('submit_delivery', deliveryEligibleIds, undefined);
   // Bulk assignment (managers): auto-distribute across the pool, or assign all
   // selected to one employee. Reload the roster after so open-order counts update.
   const handleBulkAutoAssign = async () => {
-    await runBulk('auto_assign', Array.from(selectedIds), undefined, 'Auto-assigned');
+    await runBulk('auto_assign', Array.from(selectedIds), undefined);
     void loadAssignEmployees();
   };
   const handleBulkAssignTo = async (employeeId: number) => {
-    await runBulk('assign', Array.from(selectedIds), { employee_id: employeeId }, 'Assigned');
+    await runBulk('assign', Array.from(selectedIds), { employee_id: employeeId });
     void loadAssignEmployees();
   };
   const openBulkPos = async () => {
@@ -877,7 +918,7 @@ export default function OrdersPage() {
   };
   const handleBulkPos = async () => {
     if (!bulkPosChannel) return;
-    await runBulk('send_to_pos', posEligibleIds, { pos_sales_channel: Number(bulkPosChannel) }, 'Sent to POS');
+    await runBulk('send_to_pos', posEligibleIds, { pos_sales_channel: Number(bulkPosChannel) });
     setBulkPosOpen(false);
   };
   const handleBulkCancelOrDelete = async () => {
@@ -885,9 +926,9 @@ export default function OrdersPage() {
     const ids = Array.from(selectedIds);
     const reason = bulkReason.trim() || undefined;
     if (bulkConfirm === 'cancel') {
-      await runBulk('cancel', ids, { reason }, 'Cancelled');
+      await runBulk('cancel', ids, { reason });
     } else {
-      await runBulk('delete', ids, { reason }, 'Deleted');
+      await runBulk('delete', ids, { reason });
     }
     setBulkConfirm(null);
     setBulkReason('');
@@ -908,9 +949,9 @@ export default function OrdersPage() {
       setCurrentPage(1);
       setSelectedIds(new Set());
       setReloadNonce(n => n + 1);
-      toast.success(`Order ${created.order_number} created. The list now shows the newest orders first.`);
+      toast.success(t('create.created', { number: created.order_number }));
     } catch (err) {
-      toast.error(extractErrorMessage(err, 'Failed to create the order.'), { duration: 8000 });
+      toast.error(extractErrorMessage(err, t('create.failed')), { duration: 8000 });
     } finally {
       setCreatingOrder(false);
     }
@@ -929,7 +970,7 @@ export default function OrdersPage() {
         detailCtrl.current?.openReturn(result.order);
       }
     } catch (err) {
-      toast.error(extractErrorMessage(err, 'No order found for this code.'), { duration: 8000 });
+      toast.error(extractErrorMessage(err, t('lookup.notFound')), { duration: 8000 });
     } finally {
       setReturnLookupLoading(false);
     }
@@ -940,17 +981,13 @@ export default function OrdersPage() {
   /* ══════════════════════════════════════════════════════════════════════════ */
 
   const presentSyncResult = (res: OrderSyncResponse) => {
-    const created = res.created ?? 0;
-    const updated = res.updated ?? 0;
     const errCount = res.errors ?? 0;
-    const message =
-      `${created} created, ${updated} updated` +
-      (errCount ? `, ${errCount} error${errCount === 1 ? '' : 's'}` : '') + '.';
-    const details = (res.error_details ?? []).map(e => `Order WC #${e.wc_id}: ${e.error}`);
+    const message = syncSummary(res.created ?? 0, res.updated ?? 0, errCount);
+    const details = (res.error_details ?? []).map(e => t('sync.errorDetail', { id: e.wc_id, error: e.error }));
     if (errCount || details.length) {
       setSyncResult({ open: true, type: 'warning', message, details });
     } else {
-      toast.success(`WooCommerce sync: ${message}`);
+      toast.success(t('sync.result', { summary: message }));
     }
     refreshList();
   };
@@ -964,13 +1001,13 @@ export default function OrdersPage() {
       if (res.async && res.event_id) {
         const event = await orderService.getSyncEvent(res.event_id);
         setActiveSyncEvent(event);
-        toast.info(`WooCommerce sync started in the background (event #${res.event_id}).`);
+        toast.info(t('sync.started', { id: res.event_id }));
       } else {
         presentSyncResult(res);
       }
     } catch (err) {
       setSyncDialog(false);
-      toast.error(extractErrorMessage(err, 'Sync failed.'), { duration: 8000 });
+      toast.error(extractErrorMessage(err, t('sync.syncFailed')), { duration: 8000 });
     } finally { setSyncing(false); }
   };
 
@@ -989,7 +1026,7 @@ export default function OrdersPage() {
       setSyncDialog(false);
       setPreviewDialog(true);
     } catch (err) {
-      toast.error(extractErrorMessage(err, 'Preview failed.'), { duration: 8000 });
+      toast.error(extractErrorMessage(err, t('sync.previewFailed')), { duration: 8000 });
     } finally { setPreviewing(false); }
   };
 
@@ -1004,7 +1041,7 @@ export default function OrdersPage() {
       setPreviewDialog(false);
       presentSyncResult(res);
     } catch (err) {
-      toast.error(extractErrorMessage(err, 'Sync failed.'), { duration: 8000 });
+      toast.error(extractErrorMessage(err, t('sync.syncFailed')), { duration: 8000 });
     } finally { setSyncingSelected(false); }
   };
 
@@ -1017,12 +1054,12 @@ export default function OrdersPage() {
       if (res.async && res.event_id) {
         const event = await orderService.getSyncEvent(res.event_id);
         setActiveSyncEvent(event);
-        toast.info(`WooCommerce sync started in the background (event #${res.event_id}).`);
+        toast.info(t('sync.started', { id: res.event_id }));
       } else {
         presentSyncResult(res);
       }
     } catch (err) {
-      toast.error(extractErrorMessage(err, 'Sync failed.'), { duration: 8000 });
+      toast.error(extractErrorMessage(err, t('sync.syncFailed')), { duration: 8000 });
     } finally { setSyncing(false); }
   };
 
@@ -1046,20 +1083,23 @@ export default function OrdersPage() {
     return counts;
   }, [summary]);
 
-  const sortInfo = orderingLabel(ordering, COLUMN_LABELS);
+  const columnLabels = Object.fromEntries(
+    Object.keys(COLUMN_LABELS).map(field => [field, labelOf(COLUMN_LABELS, field)]),
+  );
+  const sortInfo = orderingLabel(ordering, columnLabels);
   const isPresetOrdering = ORDERING_PRESETS.some(p => p.value === ordering);
-  const activeTab = FLOW_TABS.find(t => t.value === flowFilter) ?? FLOW_TABS[0];
-  const listTitle = flowFilter === 'all' ? 'All orders' : `${activeTab.label} orders`;
+  const activeTab = FLOW_TABS.find(tab => tab.value === flowFilter) ?? FLOW_TABS[0];
+  const listTitle = t(`listTitle.${activeTab.key}` as const);
 
   // Secondary header actions — a button row on tablet/desktop, a "⋮" menu on phones.
   const secondaryActions: Array<{ icon: typeof Package; label: string; onClick: () => void; spin?: boolean }> = [
-    ...(canPackageOrders ? [{ icon: Package, label: 'Scan Packaging', onClick: () => { setLookupMode('packaging'); setReturnLookupDialog(true); } }] : []),
-    ...(canProcessReturn ? [{ icon: RotateCcw, label: 'Find Return', onClick: () => { setLookupMode('return'); setReturnLookupDialog(true); } }] : []),
-    ...(canImportOrders ? [{ icon: RefreshCw, label: 'Sync WC', onClick: () => setSyncDialog(true) }] : []),
-    ...(canAssign ? [{ icon: Users, label: 'Auto-assignment', onClick: () => setAssignmentSettingsOpen(true) }] : []),
+    ...(canPackageOrders ? [{ icon: Package, label: t('page.scanPackaging'), onClick: () => { setLookupMode('packaging'); setReturnLookupDialog(true); } }] : []),
+    ...(canProcessReturn ? [{ icon: RotateCcw, label: t('page.findReturn'), onClick: () => { setLookupMode('return'); setReturnLookupDialog(true); } }] : []),
+    ...(canImportOrders ? [{ icon: RefreshCw, label: t('page.syncWc'), onClick: () => setSyncDialog(true) }] : []),
+    ...(canAssign ? [{ icon: Users, label: t('page.autoAssignment'), onClick: () => setAssignmentSettingsOpen(true) }] : []),
     {
       icon: RefreshCw,
-      label: 'Refresh',
+      label: t('common:actions.refresh'),
       onClick: () => { void fetchData(); void loadChannels(); },
       spin: loading || refreshing,
     },
@@ -1074,7 +1114,7 @@ export default function OrdersPage() {
     return (
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon" className="size-8" aria-label={`Actions for order ${o.order_number}`}>
+          <Button variant="ghost" size="icon" className="size-8" aria-label={t('rowMenu.actionsFor', { number: o.order_number })}>
             <MoreVertical className="size-4" />
           </Button>
         </DropdownMenuTrigger>
@@ -1082,75 +1122,75 @@ export default function OrdersPage() {
           <DropdownMenuLabel className="font-mono text-xs">{o.order_number}</DropdownMenuLabel>
           <DropdownMenuSeparator />
           <DropdownMenuItem onClick={() => openOrder(o.id)} className="gap-2">
-            <Eye className="size-4" /> Open order
+            <Eye className="size-4" /> {t('rowMenu.open')}
           </DropdownMenuItem>
           {editable && (
             <DropdownMenuItem onClick={() => openOrder(o.id, { edit: true })} className="gap-2">
-              <Pencil className="size-4" /> Edit order
+              <Pencil className="size-4" /> {t('rowMenu.edit')}
             </DropdownMenuItem>
           )}
           <DropdownMenuItem onClick={() => detailCtrl.current?.openLogs(o.id, o.order_number)} className="gap-2">
-            <History className="size-4" /> Activity log
+            <History className="size-4" /> {t('rowMenu.activityLog')}
           </DropdownMenuItem>
           {!o.is_deleted && toConfirm && canConfirmOrders && (
             <DropdownMenuItem
               disabled={rowBusy}
-              onClick={() => runRowAction(() => orderService.confirmOrder(o.id), `Order ${o.order_number} confirmed.`, 'Failed to confirm the order.')}
+              onClick={() => runRowAction(() => orderService.confirmOrder(o.id), t('rowMenu.toast.confirmed', { number: o.order_number }), t('rowMenu.toast.confirmFailed'))}
               className="gap-2"
             >
-              <CheckCircle className="size-4" /> Confirm
+              <CheckCircle className="size-4" /> {t('common:actions.confirm')}
             </DropdownMenuItem>
           )}
           {!o.is_deleted && toConfirm && canUpdateUnconfirmedOrders && (
             <DropdownMenuItem
               disabled={rowBusy}
-              onClick={() => runRowAction(() => orderService.markNotAnswered(o.id), `No answer recorded for ${o.order_number}.`, 'Failed to record the no-answer attempt.')}
+              onClick={() => runRowAction(() => orderService.markNotAnswered(o.id), t('rowMenu.toast.noAnswer', { number: o.order_number }), t('rowMenu.toast.noAnswerFailed'))}
               className="gap-2"
             >
-              <Phone className="size-4" /> No answer ({o.not_answered_attempts ?? 0})
+              <Phone className="size-4" /> {t('rowMenu.noAnswer', { attempts: o.not_answered_attempts ?? 0 })}
             </DropdownMenuItem>
           )}
           {!o.is_deleted && o.status === 'delayed' && canDelayOrders && (
             <DropdownMenuItem
               disabled={rowBusy}
-              onClick={() => runRowAction(() => orderService.restoreDelayed(o.id), `Order ${o.order_number} is back in "To confirm".`, 'Failed to restore the delayed order.')}
+              onClick={() => runRowAction(() => orderService.restoreDelayed(o.id), t('rowMenu.toast.backToConfirm', { number: o.order_number }), t('rowMenu.toast.backToConfirmFailed'))}
               className="gap-2"
             >
-              <Undo2 className="size-4" /> Back to &ldquo;To confirm&rdquo;
+              <Undo2 className="size-4" /> {t('rowMenu.backToConfirm')}
             </DropdownMenuItem>
           )}
           {!o.is_deleted && o.status === 'confirmed' && !o.sent_to_pos_at && !o.delivery_reference && canSendToPos && (
             <DropdownMenuItem onClick={() => detailCtrl.current?.openSendPOS(o.id)} className="gap-2">
-              <Store className="size-4" /> Send to POS
+              <Store className="size-4" /> {t('rowMenu.sendToPos')}
             </DropdownMenuItem>
           )}
           {!o.is_deleted && o.status === 'packaging' && o.sent_to_pos_at && !o.pos_validated_at && canValidatePos && (
             <DropdownMenuItem
               disabled={rowBusy}
-              onClick={() => runRowAction(() => orderService.validatePOS(o.id), `POS checkout validated for ${o.order_number}.`, 'Failed to validate the POS checkout.')}
+              onClick={() => runRowAction(() => orderService.validatePOS(o.id), t('rowMenu.toast.posValidated', { number: o.order_number }), t('rowMenu.toast.posValidateFailed'))}
               className="gap-2"
             >
-              <PackageCheck className="size-4" /> Validate POS checkout
+              <PackageCheck className="size-4" /> {t('rowMenu.validatePos')}
             </DropdownMenuItem>
           )}
           {!o.is_deleted && o.status === 'confirmed' && !o.in_store_pickup && !o.delivery_reference && canSendToDelivery && (
             <DropdownMenuItem onClick={() => detailCtrl.current?.sendToDelivery(o.id)} className="gap-2">
-              <Truck className="size-4" /> Send to delivery
+              <Truck className="size-4" /> {t('rowMenu.sendToDelivery')}
             </DropdownMenuItem>
           )}
           {!o.is_deleted && o.status === 'done' && canProcessReturn && (
             <DropdownMenuItem onClick={() => detailCtrl.current?.openReturn(o.id)} className="gap-2">
-              <RotateCcw className="size-4" /> Process return
+              <RotateCcw className="size-4" /> {t('rowMenu.processReturn')}
             </DropdownMenuItem>
           )}
           {/* WooCommerce push retry for parked / failed syncs. */}
           {!o.is_deleted && o.source === 'WOOCOMMERCE' && o.external_order_id && (o.sync_status === 'sync_failed' || o.sync_status === 'pending_sync') && canImportOrders && (
             <DropdownMenuItem
               disabled={rowBusy}
-              onClick={() => runRowAction(() => orderService.retrySync(o.id), 'WooCommerce re-sync attempted.', 'WooCommerce re-sync failed.')}
+              onClick={() => runRowAction(() => orderService.retrySync(o.id), t('rowMenu.toast.resyncDone'), t('rowMenu.toast.resyncFailed'))}
               className="gap-2"
             >
-              <RefreshCw className="size-4" /> Retry WC sync
+              <RefreshCw className="size-4" /> {t('rowMenu.retrySync')}
             </DropdownMenuItem>
           )}
           {/* Audited, reason-required backward move / reopen. */}
@@ -1164,14 +1204,14 @@ export default function OrdersPage() {
             <DropdownMenuItem
               disabled={rowBusy}
               className="gap-2 text-emerald-700 dark:text-emerald-400"
-              onClick={() => runRowAction(() => orderService.restore(o.id), `Order ${o.order_number} restored.`, 'Failed to restore the order.')}
+              onClick={() => runRowAction(() => orderService.restore(o.id), t('rowMenu.toast.restored', { number: o.order_number }), t('rowMenu.toast.restoreFailed'))}
             >
-              <Undo2 className="size-4" /> Restore
+              <Undo2 className="size-4" /> {t('rowMenu.restore')}
             </DropdownMenuItem>
           )}
           {!o.is_deleted && canSoftDelete && (
             <DropdownMenuItem className="gap-2 text-destructive" onClick={() => setDeleteTarget(o)}>
-              <Trash2 className="size-4" /> Delete…
+              <Trash2 className="size-4" /> {t('rowMenu.delete')}
             </DropdownMenuItem>
           )}
         </DropdownMenuContent>
@@ -1183,15 +1223,15 @@ export default function OrdersPage() {
   const emptyState = !showSpinner && orders.length === 0 && (
     <div className="flex flex-col items-center gap-2 px-4 py-16 text-center">
       <p className="text-sm font-medium">
-        {loadError ? 'Orders could not be loaded' : hasNarrowing ? 'No orders match your search or filters' : 'No orders here yet'}
+        {loadError ? t('page.empty.loadFailed') : hasNarrowing ? t('page.empty.noMatch') : t('page.empty.none')}
       </p>
       <p className="text-xs text-muted-foreground">
-        {loadError ?? (hasNarrowing ? 'Try another search, or clear the filters.' : 'New orders appear here automatically.')}
+        {loadError ?? (hasNarrowing ? t('page.empty.noMatchHint') : t('page.empty.noneHint'))}
       </p>
       {loadError ? (
-        <Button variant="outline" size="sm" className="mt-1" onClick={() => { void fetchData(); }}>Try again</Button>
+        <Button variant="outline" size="sm" className="mt-1" onClick={() => { void fetchData(); }}>{t('common:actions.retry')}</Button>
       ) : hasNarrowing ? (
-        <Button variant="outline" size="sm" className="mt-1" onClick={clearFilters}>Clear filters</Button>
+        <Button variant="outline" size="sm" className="mt-1" onClick={clearFilters}>{t('common:actions.clearFilters')}</Button>
       ) : null}
     </div>
   );
@@ -1203,16 +1243,16 @@ export default function OrdersPage() {
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h1 className="flex items-center gap-2 text-xl font-bold tracking-tight sm:text-2xl">
-            <ShoppingCart className="size-5 shrink-0 sm:size-6" /> Order Operations
+            <ShoppingCart className="size-5 shrink-0 sm:size-6" /> {t('page.title')}
           </h1>
           <p className="mt-0.5 text-xs text-muted-foreground sm:text-sm">
-            Confirm clients, route to POS, submit delivery, and process returns
+            {t('page.subtitle')}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {canCreateOrders && (
             <Button size="sm" onClick={() => setCreateOrderOpen(true)} className="gap-1.5">
-              <Plus className="size-4" /> <span className="hidden sm:inline">Create Order</span><span className="sm:hidden">Create</span>
+              <Plus className="size-4" /> <span className="hidden sm:inline">{t('page.createOrder')}</span><span className="sm:hidden">{t('common:actions.create')}</span>
             </Button>
           )}
           {/* Tablet / desktop: full button row */}
@@ -1226,7 +1266,7 @@ export default function OrdersPage() {
           {/* Phone: collapse secondary actions into a menu */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="outline" size="icon" className="size-9 sm:hidden" aria-label="More actions">
+              <Button variant="outline" size="icon" className="size-9 sm:hidden" aria-label={t('page.moreActions')}>
                 <MoreVertical className="size-4" />
               </Button>
             </DropdownMenuTrigger>
@@ -1245,11 +1285,15 @@ export default function OrdersPage() {
         <div className="flex flex-col gap-1 rounded-lg border bg-blue-500/10 px-3 py-2 text-sm text-blue-900 dark:text-blue-200 sm:flex-row sm:items-center sm:justify-between">
           <span className="flex items-center gap-2">
             <Loader2 className="size-4 animate-spin" />
-            <span className="font-medium">WooCommerce sync is running</span>
-            <span className="opacity-80">{activeSyncEvent.sales_channel_name} · event #{activeSyncEvent.id}</span>
+            <span className="font-medium">{t('sync.running')}</span>
+            <span className="opacity-80">{t('sync.event', { channel: activeSyncEvent.sales_channel_name, id: activeSyncEvent.id })}</span>
           </span>
           <span className="text-xs opacity-80">
-            {activeSyncEvent.created_count} new, {activeSyncEvent.updated_count} updated, {activeSyncEvent.error_count} errors so far
+            {t('sync.progress', {
+              created: t('sync.new', { count: activeSyncEvent.created_count }),
+              updated: t('sync.updated', { count: activeSyncEvent.updated_count }),
+              errors: t('sync.errors', { count: activeSyncEvent.error_count }),
+            })}
           </span>
         </div>
       )}
@@ -1257,20 +1301,20 @@ export default function OrdersPage() {
       {canViewRevenue && summary && (showRevenue || showNetRevenue) && (
         <div className="-mx-1 flex snap-x gap-3 overflow-x-auto px-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:mx-0 sm:grid sm:grid-cols-3 sm:overflow-x-visible sm:px-0 sm:pb-0">
           {showNetRevenue && (
-            <KpiCard title="Net Revenue" unit="TND" value={summary.order_status_kpis?.revenue ?? '—'} accent icon={<TrendingUp className="size-3.5" />} />
+            <KpiCard title={t('page.netRevenue')} unit="TND" value={summary.order_status_kpis?.revenue ?? '—'} accent icon={<TrendingUp className="size-3.5" />} />
           )}
           {showRevenue && (
-            <KpiCard title="Gross Revenue" unit="TND" value={summary.revenue ?? '—'} icon={<TrendingUp className="size-3.5" />} />
+            <KpiCard title={t('page.grossRevenue')} unit="TND" value={summary.revenue ?? '—'} icon={<TrendingUp className="size-3.5" />} />
           )}
           {summary.order_status_kpis?.successful_sales != null && (
-            <KpiCard title="Successful Sales" value={summary.order_status_kpis.successful_sales} accent icon={<CheckCircle className="size-3.5" />} />
+            <KpiCard title={t('page.successfulSales')} value={summary.order_status_kpis.successful_sales} accent icon={<CheckCircle className="size-3.5" />} />
           )}
         </div>
       )}
 
       {/* ── Status strip: one compact row, scrolls sideways when it doesn't fit ─── */}
       <div className="-mx-4 overflow-x-auto px-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:-mx-6 sm:px-6">
-        <div className="flex w-max gap-1.5 pb-1" role="tablist" aria-label="Order status">
+        <div className="flex w-max gap-1.5 pb-1" role="tablist" aria-label={t('list.statusTabs')}>
           {FLOW_TABS.map(tab => {
             const count = tabCounts[tab.value] ?? 0;
             const active = flowFilter === tab.value;
@@ -1287,7 +1331,7 @@ export default function OrdersPage() {
                     : 'bg-card text-foreground hover:bg-muted'
                 }`}
               >
-                {tab.label}
+                {t(`tabs.${tab.key}` as const)}
                 <span className={`min-w-[1.25rem] rounded px-1 text-center text-xs font-semibold tabular-nums ${
                   active ? 'bg-primary-foreground/20' : 'bg-muted text-muted-foreground'
                 }`}>
@@ -1305,11 +1349,11 @@ export default function OrdersPage() {
           <div className="relative min-w-0 flex-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
-              placeholder="Search order #, name, phone or address…"
+              placeholder={t('list.searchPlaceholder')}
               className="h-10 pl-9 pr-9"
               value={searchInput}
               onChange={e => setSearchInput(e.target.value)}
-              aria-label="Search orders"
+              aria-label={t('page.searchAria')}
             />
             {searchInput && (
               <Button
@@ -1318,7 +1362,7 @@ export default function OrdersPage() {
                 size="icon"
                 className="absolute right-1 top-1/2 size-8 -translate-y-1/2 text-muted-foreground hover:text-foreground"
                 onClick={clearSearch}
-                aria-label="Clear search"
+                aria-label={t('list.clearSearch')}
               >
                 <X className="size-4" />
               </Button>
@@ -1333,7 +1377,7 @@ export default function OrdersPage() {
             aria-controls="orders-filters-panel"
           >
             <SlidersHorizontal className="size-4" />
-            <span className="hidden sm:inline">Filters</span>
+            <span className="hidden sm:inline">{t('common:actions.filters')}</span>
             {activeFilters.length > 0 && (
               <span className="inline-flex h-5 min-w-[1.25rem] items-center justify-center rounded-full bg-primary px-1 text-[11px] font-semibold text-primary-foreground tabular-nums">
                 {activeFilters.length}
@@ -1347,7 +1391,7 @@ export default function OrdersPage() {
           <div className="flex flex-wrap items-center gap-1.5">
             {activeFilters.map(f => <FilterPill key={f.key} label={f.label} onRemove={f.clear} />)}
             <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-muted-foreground" onClick={clearFilters}>
-              Clear all
+              {t('filters.clearAll')}
             </Button>
           </div>
         )}
@@ -1356,49 +1400,49 @@ export default function OrdersPage() {
           <div id="orders-filters-panel" className="space-y-3 rounded-lg border bg-muted/20 p-3">
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
               <div className="min-w-0 space-y-1">
-                <label className={FILTER_LABEL}>Priority</label>
+                <label className={FILTER_LABEL}>{t('filters.priority')}</label>
                 <Select value={priorityFilter} onValueChange={setPriorityFilter}>
-                  <SelectTrigger className="h-9 w-full bg-background"><SelectValue placeholder="Priority" /></SelectTrigger>
+                  <SelectTrigger className="h-9 w-full bg-background"><SelectValue placeholder={t('filters.priority')} /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="all">All priorities</SelectItem>
-                    <SelectItem value="high">High</SelectItem>
-                    <SelectItem value="medium">Medium</SelectItem>
-                    <SelectItem value="low">Low</SelectItem>
+                    <SelectItem value="all">{t('priority.all')}</SelectItem>
+                    <SelectItem value="high">{t('priority.high')}</SelectItem>
+                    <SelectItem value="medium">{t('priority.medium')}</SelectItem>
+                    <SelectItem value="low">{t('priority.low')}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
               <div className="min-w-0 space-y-1">
-                <label className={FILTER_LABEL}>Source</label>
+                <label className={FILTER_LABEL}>{t('filters.source')}</label>
                 <Select value={sourceFilter} onValueChange={setSourceFilter}>
-                  <SelectTrigger className="h-9 w-full bg-background"><SelectValue placeholder="Source" /></SelectTrigger>
+                  <SelectTrigger className="h-9 w-full bg-background"><SelectValue placeholder={t('filters.source')} /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="all">All sources</SelectItem>
-                    <SelectItem value="WOOCOMMERCE">WooCommerce</SelectItem>
-                    <SelectItem value="POS">POS</SelectItem>
-                    <SelectItem value="MANUAL">Manual</SelectItem>
+                    <SelectItem value="all">{t('source.all')}</SelectItem>
+                    <SelectItem value="WOOCOMMERCE">{t('source.woocommerce')}</SelectItem>
+                    <SelectItem value="POS">{t('source.pos')}</SelectItem>
+                    <SelectItem value="MANUAL">{t('source.manual')}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
               <div className="min-w-0 space-y-1">
-                <label className={FILTER_LABEL}>Payment</label>
+                <label className={FILTER_LABEL}>{t('filters.payment')}</label>
                 <Select value={paymentFilter} onValueChange={setPaymentFilter}>
-                  <SelectTrigger className="h-9 w-full bg-background"><SelectValue placeholder="Payment" /></SelectTrigger>
+                  <SelectTrigger className="h-9 w-full bg-background"><SelectValue placeholder={t('filters.payment')} /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="all">All payments</SelectItem>
-                    <SelectItem value="UNPAID">Unpaid</SelectItem>
-                    <SelectItem value="PAID">Paid</SelectItem>
-                    <SelectItem value="PARTIAL">Partial</SelectItem>
-                    <SelectItem value="REFUNDED">Refunded</SelectItem>
+                    <SelectItem value="all">{t('payment.all')}</SelectItem>
+                    <SelectItem value="UNPAID">{t('payment.unpaid')}</SelectItem>
+                    <SelectItem value="PAID">{t('payment.paid')}</SelectItem>
+                    <SelectItem value="PARTIAL">{t('payment.partial')}</SelectItem>
+                    <SelectItem value="REFUNDED">{t('payment.refunded')}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
               {canFilterByBrand && (
                 <div className="min-w-0 space-y-1">
-                  <label className={FILTER_LABEL}>Brand</label>
+                  <label className={FILTER_LABEL}>{t('common:fields.brand')}</label>
                   <Select value={brandFilter} onValueChange={setBrandFilter}>
-                    <SelectTrigger className="h-9 w-full bg-background"><SelectValue placeholder="Brand" /></SelectTrigger>
+                    <SelectTrigger className="h-9 w-full bg-background"><SelectValue placeholder={t('common:fields.brand')} /></SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="all">All brands</SelectItem>
+                      <SelectItem value="all">{t('filters.allBrands')}</SelectItem>
                       {availableBrands.map(brand => (
                         <SelectItem key={brand.id} value={String(brand.id)}>{brand.name}</SelectItem>
                       ))}
@@ -1407,11 +1451,11 @@ export default function OrdersPage() {
                 </div>
               )}
               <div className="min-w-0 space-y-1">
-                <label className={FILTER_LABEL}>Channel</label>
+                <label className={FILTER_LABEL}>{t('filters.channel')}</label>
                 <Select value={channelFilter} onValueChange={setChannelFilter}>
-                  <SelectTrigger className="h-9 w-full bg-background"><SelectValue placeholder="Channel" /></SelectTrigger>
+                  <SelectTrigger className="h-9 w-full bg-background"><SelectValue placeholder={t('filters.channel')} /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="all">All channels</SelectItem>
+                    <SelectItem value="all">{t('filters.allChannels')}</SelectItem>
                     {channels.map(channel => (
                       <SelectItem key={channel.id} value={String(channel.id)}>{channel.name}</SelectItem>
                     ))}
@@ -1421,12 +1465,12 @@ export default function OrdersPage() {
               {canAssign && (
                 <>
                   <div className="min-w-0 space-y-1">
-                    <label className={FILTER_LABEL}>Assigned to</label>
+                    <label className={FILTER_LABEL}>{t('filters.assignedTo')}</label>
                     <Select value={assignedFilter} onValueChange={setAssignedFilter}>
-                      <SelectTrigger className="h-9 w-full bg-background"><SelectValue placeholder="Assigned" /></SelectTrigger>
+                      <SelectTrigger className="h-9 w-full bg-background"><SelectValue placeholder={t('filters.assigned')} /></SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="all">Anyone</SelectItem>
-                        <SelectItem value="unassigned">Unassigned</SelectItem>
+                        <SelectItem value="all">{t('filters.anyone')}</SelectItem>
+                        <SelectItem value="unassigned">{t('assignment.unassigned')}</SelectItem>
                         {assignEmployees.map(emp => (
                           <SelectItem key={emp.id} value={String(emp.id)}>{emp.name}</SelectItem>
                         ))}
@@ -1434,13 +1478,13 @@ export default function OrdersPage() {
                     </Select>
                   </div>
                   <div className="min-w-0 space-y-1">
-                    <label className={FILTER_LABEL}>Assignment</label>
+                    <label className={FILTER_LABEL}>{t('filters.assignment')}</label>
                     <Select value={assignmentTypeFilter} onValueChange={setAssignmentTypeFilter}>
-                      <SelectTrigger className="h-9 w-full bg-background"><SelectValue placeholder="Type" /></SelectTrigger>
+                      <SelectTrigger className="h-9 w-full bg-background"><SelectValue placeholder={t('common:fields.type')} /></SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="all">Any type</SelectItem>
-                        <SelectItem value="auto">Automatic</SelectItem>
-                        <SelectItem value="manual">Manual</SelectItem>
+                        <SelectItem value="all">{t('filters.anyType')}</SelectItem>
+                        <SelectItem value="auto">{t('filters.automatic')}</SelectItem>
+                        <SelectItem value="manual">{t('filters.manual')}</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
@@ -1450,7 +1494,7 @@ export default function OrdersPage() {
             {canViewDeleted && (
               <label className="flex w-fit cursor-pointer items-center gap-2 text-sm text-muted-foreground">
                 <Checkbox checked={includeDeleted} onCheckedChange={c => setIncludeDeleted(Boolean(c))} />
-                Include deleted orders
+                {t('filters.includeDeleted')}
               </label>
             )}
           </div>
@@ -1466,7 +1510,7 @@ export default function OrdersPage() {
               <span className="font-normal tabular-nums text-muted-foreground">
                 {loading && orders.length === 0 ? '…' : totalOrders}
               </span>
-              {refreshing && <Loader2 className="size-3.5 animate-spin text-muted-foreground" aria-label="Updating" />}
+              {refreshing && <Loader2 className="size-3.5 animate-spin text-muted-foreground" aria-label={t('list.updating')} />}
             </h2>
             <p className="truncate text-xs text-muted-foreground">
               {sortInfo.title} · {sortInfo.description}
@@ -1474,7 +1518,7 @@ export default function OrdersPage() {
           </div>
           <div className="flex items-center gap-2">
             <Select value={ordering} onValueChange={setOrdering}>
-              <SelectTrigger className="h-8 w-auto gap-1.5 text-xs" aria-label="Sort orders">
+              <SelectTrigger className="h-8 w-auto gap-1.5 text-xs" aria-label={t('sort.ariaLabel')}>
                 <ArrowUpDown className="size-3.5 text-muted-foreground" />
                 <SelectValue />
               </SelectTrigger>
@@ -1491,25 +1535,25 @@ export default function OrdersPage() {
                   ? 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
                   : 'bg-amber-500/10 text-amber-800 dark:text-amber-300'
               }`}
-              title={wsConnected ? 'Connected: new orders appear instantly' : 'Reconnecting: the list still refreshes every few seconds'}
+              title={wsConnected ? t('live.connectedNewOrders') : t('live.reconnecting')}
             >
               <span className={`size-1.5 rounded-full ${wsConnected ? 'bg-emerald-500' : 'bg-amber-500'}`} />
-              {wsConnected ? 'Live' : 'Auto'}
+              {wsConnected ? t('live.live') : t('live.auto')}
             </span>
           </div>
         </div>
 
         {loadError && orders.length > 0 && (
           <div className="flex items-center justify-between gap-2 border-b bg-red-500/10 px-3 py-2 text-xs text-red-800 dark:text-red-300 sm:px-4">
-            <span className="min-w-0 truncate">Could not refresh: {loadError}. Showing the last loaded orders.</span>
-            <Button variant="ghost" size="sm" className="h-7 shrink-0 px-2 text-xs" onClick={() => { void fetchData(); }}>Retry</Button>
+            <span className="min-w-0 truncate">{t('page.refreshFailed', { error: loadError })}</span>
+            <Button variant="ghost" size="sm" className="h-7 shrink-0 px-2 text-xs" onClick={() => { void fetchData(); }}>{t('list.retry')}</Button>
           </div>
         )}
 
         {showSpinner && (
           <div className="flex flex-col items-center gap-2 py-16">
             <Loader2 className="size-6 animate-spin text-muted-foreground" />
-            <span className="text-sm text-muted-foreground">Loading orders…</span>
+            <span className="text-sm text-muted-foreground">{t('page.loading')}</span>
           </div>
         )}
         {emptyState}
@@ -1526,21 +1570,21 @@ export default function OrdersPage() {
                         checked={allVisibleSelected ? true : (someVisibleSelected ? 'indeterminate' : false)}
                         onCheckedChange={toggleSelectAll}
                         disabled={selectableOrders.length === 0}
-                        aria-label="Select all orders on this page"
+                        aria-label={t('page.selectAll')}
                       />
                     </TableHead>
-                    <SortableHead label="Next action" field="lifecycle_priority" ordering={ordering} onSort={handleSort} />
-                    <SortableHead label="Order" field="order_number" ordering={ordering} onSort={handleSort} />
-                    <SortableHead label="Customer" field="billing_last_name" ordering={ordering} onSort={handleSort} />
-                    <SortableHead label="Status" field="status" ordering={ordering} onSort={handleSort} />
-                    <SortableHead label="Channel" field="sales_channel__name" ordering={ordering} onSort={handleSort} className="hidden xl:table-cell" />
-                    <SortableHead label="Source" field="source" ordering={ordering} onSort={handleSort} className="hidden xl:table-cell" />
-                    <SortableHead label="Points" field="client__points" ordering={ordering} onSort={handleSort} className="hidden xl:table-cell" />
-                    {canAssign && <TableHead className="hidden h-10 text-xs font-semibold lg:table-cell">Assigned to</TableHead>}
-                    <SortableHead label="Payment" field="payment_status" ordering={ordering} onSort={handleSort} className="hidden xl:table-cell" />
-                    <SortableHead label="Total" field="total" ordering={ordering} onSort={handleSort} className="text-right" />
-                    <SortableHead label="Date" field="created_at" ordering={ordering} onSort={handleSort} className="hidden md:table-cell" />
-                    <TableHead className="h-10 w-12"><span className="sr-only">Actions</span></TableHead>
+                    <SortableHead label={t('list.nextAction')} field="lifecycle_priority" ordering={ordering} onSort={handleSort} />
+                    <SortableHead label={t('list.order')} field="order_number" ordering={ordering} onSort={handleSort} />
+                    <SortableHead label={t('list.customer')} field="billing_last_name" ordering={ordering} onSort={handleSort} />
+                    <SortableHead label={t('common:fields.status')} field="status" ordering={ordering} onSort={handleSort} />
+                    <SortableHead label={t('list.channel')} field="sales_channel__name" ordering={ordering} onSort={handleSort} className="hidden xl:table-cell" />
+                    <SortableHead label={t('list.source')} field="source" ordering={ordering} onSort={handleSort} className="hidden xl:table-cell" />
+                    <SortableHead label={t('list.points')} field="client__points" ordering={ordering} onSort={handleSort} className="hidden xl:table-cell" />
+                    {canAssign && <TableHead className="hidden h-10 text-xs font-semibold lg:table-cell">{t('list.assignedTo')}</TableHead>}
+                    <SortableHead label={t('list.payment')} field="payment_status" ordering={ordering} onSort={handleSort} className="hidden xl:table-cell" />
+                    <SortableHead label={t('common:fields.total')} field="total" ordering={ordering} onSort={handleSort} className="text-right" />
+                    <SortableHead label={t('common:fields.date')} field="created_at" ordering={ordering} onSort={handleSort} className="hidden md:table-cell" />
+                    <TableHead className="h-10 w-12"><span className="sr-only">{t('common:fields.actions')}</span></TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -1558,7 +1602,7 @@ export default function OrdersPage() {
                             checked={selectedIds.has(o.id)}
                             onCheckedChange={() => toggleSelectOne(o.id)}
                             disabled={o.is_deleted}
-                            aria-label={`Select order ${o.order_number}`}
+                            aria-label={t('page.selectOrder', { number: o.order_number })}
                           />
                         </TableCell>
                         <TableCell>
@@ -1580,13 +1624,13 @@ export default function OrdersPage() {
                                 <Badge
                                   variant="destructive"
                                   className="h-4 shrink-0 gap-0.5 px-1 text-[9px]"
-                                  title={`Returned ${o.client_return_count ?? 0} times`}
+                                  title={t('list.returnedTimes', { count: o.client_return_count ?? 0 })}
                                 >
-                                  <AlertTriangle className="size-2.5" /> Blocked
+                                  <AlertTriangle className="size-2.5" /> {t('list.blocked')}
                                 </Badge>
                               )}
                             </div>
-                            <p className="truncate text-xs text-muted-foreground">{o.delivery_phone || 'No phone'}</p>
+                            <p className="truncate text-xs text-muted-foreground">{o.delivery_phone || t('list.noPhone')}</p>
                             {o.delivery_address && (
                               <p className="hidden truncate text-[11px] text-muted-foreground/80 lg:block" title={o.delivery_address}>
                                 {o.delivery_address}
@@ -1598,7 +1642,7 @@ export default function OrdersPage() {
                           <div className="flex flex-wrap items-center gap-1.5">
                             <OrderStatusBadge status={o.status} label={o.status_display} />
                             <SyncStatusBadge status={o.sync_status} label={o.sync_status_display} />
-                            {o.is_deleted && <Badge variant="destructive" className="text-xs">Deleted</Badge>}
+                            {o.is_deleted && <Badge variant="destructive" className="text-xs">{t('list.deleted')}</Badge>}
                           </div>
                         </TableCell>
                         <TableCell className="hidden text-xs text-muted-foreground xl:table-cell">{o.sales_channel_name}</TableCell>
@@ -1646,7 +1690,7 @@ export default function OrdersPage() {
                       checked={selectedIds.has(o.id)}
                       onCheckedChange={() => toggleSelectOne(o.id)}
                       disabled={o.is_deleted}
-                      aria-label={`Select order ${o.order_number}`}
+                      aria-label={t('page.selectOrder', { number: o.order_number })}
                     />
                     <button
                       type="button"
@@ -1661,8 +1705,8 @@ export default function OrdersPage() {
                         <span className="flex min-w-0 flex-wrap items-center gap-1.5">
                           {hasAction ? <OrderNextActionChip order={o} /> : <OrderStatusBadge status={o.status} label={o.status_display} />}
                           <OrderBusinessSignals order={o} />
-                          {o.client_is_blocked && <Badge variant="destructive" className="h-4 px-1 text-[9px]">Blocked</Badge>}
-                          {o.is_deleted && <Badge variant="destructive" className="h-4 px-1 text-[9px]">Deleted</Badge>}
+                          {o.client_is_blocked && <Badge variant="destructive" className="h-4 px-1 text-[9px]">{t('list.blocked')}</Badge>}
+                          {o.is_deleted && <Badge variant="destructive" className="h-4 px-1 text-[9px]">{t('list.deleted')}</Badge>}
                         </span>
                         <span className={`shrink-0 text-[11px] ${callBack ? 'font-medium text-violet-700 dark:text-violet-300' : 'text-muted-foreground'}`}>
                           {callBack ?? fmtShortDate(o.created_at)}
@@ -1684,8 +1728,12 @@ export default function OrdersPage() {
       {totalOrders > 0 && (
         <div className="flex flex-col gap-3 text-sm lg:flex-row lg:items-center lg:justify-between">
           <span className="text-center text-muted-foreground lg:text-left">
-            Showing {(currentPage - 1) * PAGE_SIZE + 1}–{Math.min(currentPage * PAGE_SIZE, totalOrders)} of {totalOrders}
-            {' · '}Page {currentPage} of {totalPages}
+            {t('common:pagination.showing', {
+              from: (currentPage - 1) * PAGE_SIZE + 1,
+              to: Math.min(currentPage * PAGE_SIZE, totalOrders),
+              total: totalOrders,
+            })}
+            {' · '}{t('common:pagination.pageOf', { page: currentPage, pages: totalPages })}
           </span>
           <div className="flex items-center justify-between gap-2 sm:justify-end sm:gap-1.5">
             <Button
@@ -1696,10 +1744,10 @@ export default function OrdersPage() {
               onClick={() => setCurrentPage(page => Math.max(1, page - 1))}
             >
               <ChevronLeft className="size-4" />
-              Previous
+              {t('common:actions.previous')}
             </Button>
 
-            <div className="hidden items-center gap-1 sm:flex" aria-label="Order result pages">
+            <div className="hidden items-center gap-1 sm:flex" aria-label={t('pagination.pagesAria')}>
               {paginationItems.map(item => (
                 typeof item === 'number' ? (
                   <Button
@@ -1708,7 +1756,7 @@ export default function OrdersPage() {
                     variant={item === currentPage ? 'default' : 'outline'}
                     size="icon"
                     className="size-8 text-xs"
-                    aria-label={`Go to page ${item}`}
+                    aria-label={t('pagination.goToPage', { page: item })}
                     aria-current={item === currentPage ? 'page' : undefined}
                     onClick={() => setCurrentPage(item)}
                   >
@@ -1733,13 +1781,13 @@ export default function OrdersPage() {
               disabled={currentPage >= totalPages}
               onClick={() => setCurrentPage(page => Math.min(totalPages, page + 1))}
             >
-              Next
+              {t('common:actions.next')}
               <ChevronRight className="size-4" />
             </Button>
 
             <div className="ml-1 hidden items-center gap-1.5 border-l pl-2 sm:flex">
               <Label htmlFor="orders-page-jump" className="whitespace-nowrap text-xs text-muted-foreground">
-                Go to
+                {t('pagination.goTo')}
               </Label>
               <Input
                 id="orders-page-jump"
@@ -1756,10 +1804,10 @@ export default function OrdersPage() {
                   }
                 }}
                 className="h-8 w-16 px-2 text-center text-xs"
-                aria-label={`Page number between 1 and ${totalPages}`}
+                aria-label={t('pagination.pageNumberAria', { total: totalPages })}
               />
               <Button type="button" variant="outline" size="sm" className="h-8 px-2.5" onClick={goToPage}>
-                Go
+                {t('pagination.go')}
               </Button>
             </div>
           </div>
@@ -1776,7 +1824,7 @@ export default function OrdersPage() {
           // A search for the previous name/phone would hide the edited order.
           if (searchInput.trim()) {
             clearSearch();
-            toast.info('Search cleared so the edited order stays visible.');
+            toast.info(t('page.searchCleared'));
           }
         }}
       />
@@ -1791,8 +1839,8 @@ export default function OrdersPage() {
           if (!target) return;
           void runRowAction(
             () => orderService.softDelete(target.id, reason || 'Deleted from the order list'),
-            `Order ${target.order_number} deleted.`,
-            'Failed to delete the order.',
+            t('rowMenu.toast.deleted', { number: target.order_number }),
+            t('rowMenu.toast.deleteFailed'),
           );
         }}
       />
@@ -1802,17 +1850,17 @@ export default function OrdersPage() {
         <div className="pointer-events-none fixed inset-x-0 bottom-4 z-40 flex justify-center px-4">
           <div className="pointer-events-auto flex max-w-full flex-wrap items-center gap-1.5 rounded-xl border bg-background/95 p-2 shadow-lg ring-1 ring-black/5 backdrop-blur supports-[backdrop-filter]:bg-background/80">
             <span className="whitespace-nowrap px-2 text-sm font-semibold">
-              {selectedIds.size} selected
+              {t('bulk.selected', { count: selectedIds.size })}
             </span>
             <span aria-hidden className="mx-0.5 h-6 w-px bg-border" />
             {canSendToPos && (
               <Button
                 size="sm" variant="outline" className="h-8 gap-1.5"
                 disabled={bulkBusy || posEligibleIds.length === 0}
-                title={posEligibleIds.length === 0 ? 'Only confirmed orders that are not yet routed can go to POS' : undefined}
+                title={posEligibleIds.length === 0 ? t('bulk.posOnlyHint') : undefined}
                 onClick={openBulkPos}
               >
-                <Store className="size-3.5" /> POS
+                <Store className="size-3.5" /> {t('bulk.pos')}
                 {posEligibleIds.length > 0 && <span className="tabular-nums">({posEligibleIds.length})</span>}
               </Button>
             )}
@@ -1820,10 +1868,10 @@ export default function OrdersPage() {
               <Button
                 size="sm" variant="outline" className="h-8 gap-1.5"
                 disabled={bulkBusy || deliveryEligibleIds.length === 0}
-                title={deliveryEligibleIds.length === 0 ? 'Only confirmed orders that are not yet routed can go to delivery' : undefined}
+                title={deliveryEligibleIds.length === 0 ? t('bulk.deliveryOnlyHint') : undefined}
                 onClick={handleBulkDelivery}
               >
-                <Truck className="size-3.5" /> Delivery
+                <Truck className="size-3.5" /> {t('bulk.delivery')}
                 {deliveryEligibleIds.length > 0 && <span className="tabular-nums">({deliveryEligibleIds.length})</span>}
               </Button>
             )}
@@ -1831,26 +1879,26 @@ export default function OrdersPage() {
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button size="sm" variant="outline" className="h-8 gap-1.5" disabled={bulkBusy}>
-                    <Users className="size-3.5" /> Assign
+                    <Users className="size-3.5" /> {t('bulk.assign')}
                     <ChevronDown className="size-3.5 opacity-60" />
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="max-h-72 w-56 overflow-y-auto">
                   <DropdownMenuItem onClick={handleBulkAutoAssign} className="gap-2">
-                    <Users className="size-4" /> Auto-assign (balanced)
+                    <Users className="size-4" /> {t('bulk.autoAssignBalanced')}
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
                   <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">
-                    Assign all to
+                    {t('bulk.assignAllTo')}
                   </DropdownMenuLabel>
                   {assignEmployees.length === 0 ? (
-                    <div className="px-2 py-1.5 text-xs text-muted-foreground">No employees found.</div>
+                    <div className="px-2 py-1.5 text-xs text-muted-foreground">{t('assignment.noEmployees')}</div>
                   ) : (
                     assignEmployees.map(emp => (
                       <DropdownMenuItem key={emp.id} onClick={() => handleBulkAssignTo(emp.id)} className="gap-2">
                         <User className="size-4" />
                         <span className="truncate">{emp.name}</span>
-                        <span className="ml-auto text-[11px] tabular-nums text-muted-foreground">{emp.open_orders} open</span>
+                        <span className="ml-auto text-[11px] tabular-nums text-muted-foreground">{t('assignment.openCount', { count: emp.open_orders })}</span>
                       </DropdownMenuItem>
                     ))
                   )}
@@ -1863,7 +1911,7 @@ export default function OrdersPage() {
                 disabled={bulkBusy}
                 onClick={() => { setBulkReason(''); setBulkConfirm('cancel'); }}
               >
-                <Ban className="size-3.5" /> Cancel
+                <Ban className="size-3.5" /> {t('common:actions.cancel')}
               </Button>
             )}
             {canSoftDelete && (
@@ -1872,14 +1920,14 @@ export default function OrdersPage() {
                 disabled={bulkBusy}
                 onClick={() => { setBulkReason(''); setBulkConfirm('delete'); }}
               >
-                <Trash2 className="size-3.5" /> Delete
+                <Trash2 className="size-3.5" /> {t('common:actions.delete')}
               </Button>
             )}
             <span aria-hidden className="mx-0.5 h-6 w-px bg-border" />
             {bulkBusy ? (
               <Loader2 className="mx-1 size-4 animate-spin text-muted-foreground" />
             ) : (
-              <Button size="icon" variant="ghost" className="size-8" onClick={clearSelection} aria-label="Clear selection">
+              <Button size="icon" variant="ghost" className="size-8" onClick={clearSelection} aria-label={t('bulk.clearSelection')}>
                 <X className="size-4" />
               </Button>
             )}
@@ -1891,18 +1939,18 @@ export default function OrdersPage() {
       <Dialog open={bulkPosOpen} onOpenChange={(o) => { if (!bulkBusy) setBulkPosOpen(o); }}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Send {posEligibleIds.length} order{posEligibleIds.length !== 1 ? 's' : ''} to POS</DialogTitle>
+            <DialogTitle>{t('bulk.posDialog.title', { count: posEligibleIds.length })}</DialogTitle>
             <DialogDescription>
-              Pick the point of sale that will fulfil the selected confirmed orders. They move to Packaging until the POS validates the checkout. Selected orders that aren&apos;t eligible are skipped.
+              {t('bulk.posDialog.description')}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-1.5">
-            <Label className="text-xs font-medium">POS location</Label>
+            <Label className="text-xs font-medium">{t('bulk.posDialog.location')}</Label>
             <Select value={bulkPosChannel} onValueChange={setBulkPosChannel} disabled={bulkBusy}>
-              <SelectTrigger><SelectValue placeholder="Choose a POS location" /></SelectTrigger>
+              <SelectTrigger><SelectValue placeholder={t('bulk.posDialog.choose')} /></SelectTrigger>
               <SelectContent>
                 {bulkPosChannels.length === 0 && (
-                  <div className="px-2 py-1.5 text-xs text-muted-foreground">No active POS locations.</div>
+                  <div className="px-2 py-1.5 text-xs text-muted-foreground">{t('bulk.posDialog.none')}</div>
                 )}
                 {bulkPosChannels.map(c => (
                   <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>
@@ -1911,10 +1959,10 @@ export default function OrdersPage() {
             </Select>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setBulkPosOpen(false)} disabled={bulkBusy}>Cancel</Button>
+            <Button variant="outline" onClick={() => setBulkPosOpen(false)} disabled={bulkBusy}>{t('common:actions.cancel')}</Button>
             <Button onClick={handleBulkPos} disabled={bulkBusy || !bulkPosChannel || posEligibleIds.length === 0} className="gap-1.5">
               {bulkBusy ? <Loader2 className="size-4 animate-spin" /> : <Store className="size-4" />}
-              Send to POS
+              {t('bulk.posDialog.submit')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1925,27 +1973,29 @@ export default function OrdersPage() {
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>
-              {bulkConfirm === 'cancel' ? 'Cancel' : 'Delete'} {selectedIds.size} order{selectedIds.size !== 1 ? 's' : ''}?
+              {bulkConfirm === 'cancel'
+                ? t('bulk.cancelDialog.title', { count: selectedIds.size })
+                : t('bulk.deleteDialog.title', { count: selectedIds.size })}
             </DialogTitle>
             <DialogDescription>
               {bulkConfirm === 'cancel'
-                ? 'The selected orders will be marked cancelled. Orders that cannot be cancelled from their current status are skipped.'
-                : 'The selected orders will be soft-deleted (they remain recoverable). Orders you cannot delete are skipped.'}
+                ? t('bulk.cancelDialog.description')
+                : t('bulk.deleteDialog.description')}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-1.5">
-            <Label className="text-xs font-medium">Reason (optional)</Label>
+            <Label className="text-xs font-medium">{t('bulk.reasonOptional')}</Label>
             <Textarea
               value={bulkReason}
               onChange={e => setBulkReason(e.target.value)}
               rows={2}
-              placeholder={bulkConfirm === 'cancel' ? 'Why are these being cancelled?' : 'Why are these being deleted?'}
+              placeholder={bulkConfirm === 'cancel' ? t('bulk.cancelDialog.placeholder') : t('bulk.deleteDialog.placeholder')}
               disabled={bulkBusy}
             />
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => { setBulkConfirm(null); setBulkReason(''); }} disabled={bulkBusy}>
-              Keep orders
+              {t('bulk.keepOrders')}
             </Button>
             <Button
               variant={bulkConfirm === 'delete' ? 'destructive' : 'default'}
@@ -1956,7 +2006,7 @@ export default function OrdersPage() {
               {bulkBusy
                 ? <Loader2 className="size-4 animate-spin" />
                 : (bulkConfirm === 'cancel' ? <Ban className="size-4" /> : <Trash2 className="size-4" />)}
-              {bulkConfirm === 'cancel' ? 'Cancel orders' : 'Delete orders'}
+              {bulkConfirm === 'cancel' ? t('bulk.cancelDialog.submit') : t('bulk.deleteDialog.submit')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1967,13 +2017,13 @@ export default function OrdersPage() {
         onOpenChange={setReturnLookupDialog}
         onSearch={handleReturnLookup}
         isLoading={returnLookupLoading}
-        title={lookupMode === 'packaging' ? 'Scan Packaging Order' : 'Find Returned Order'}
+        title={lookupMode === 'packaging' ? t('lookup.packagingTitle') : t('lookup.returnTitle')}
         description={
           lookupMode === 'packaging'
-            ? 'Scan or type the delivery code (e.g. SID188370591574) to open the order for packaging. Ticket ID, internal order code, or WooCommerce order ID also work.'
-            : 'Scan a barcode or QR code, or type a ticket ID, WooCommerce order ID, internal order code, or delivery code.'
+            ? t('lookup.packagingDescription')
+            : t('lookup.returnDescription')
         }
-        placeholder={lookupMode === 'packaging' ? 'Delivery code, e.g. SID188370591574' : 'Ticket ID, WC ID, delivery code...'}
+        placeholder={lookupMode === 'packaging' ? t('lookup.packagingPlaceholder') : t('lookup.returnPlaceholder')}
       />
 
       <CreateOrderDialog

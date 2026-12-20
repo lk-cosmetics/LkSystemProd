@@ -21,6 +21,8 @@ from django.db import models, transaction
 from django.core.exceptions import ValidationError
 from django.core.validators import RegexValidator
 from django.utils import timezone
+from django.utils.translation import gettext_lazy as _
+from django.utils.translation import pgettext_lazy
 
 
 # ─── managers ────────────────────────────────────────────────────────────────
@@ -67,14 +69,14 @@ class Order(models.Model):
     # canceled are terminal. payment_status / sync_status / delivery
     # references stay separate technical fields and never drive this.
     class Status(models.TextChoices):
-        NEW          = 'new',          'New'
-        CONFIRMED    = 'confirmed',    'Confirmed'
-        NOT_ANSWERED = 'not_answered', 'Not Answered'
-        DELAYED      = 'delayed',      'Delayed'
-        PACKAGING    = 'packaging',    'Packaging'
-        DONE         = 'done',         'Done'
-        RETURNED     = 'returned',     'Returned'
-        CANCELED     = 'canceled',     'Canceled'
+        NEW          = 'new',          pgettext_lazy('order status', 'New')
+        CONFIRMED    = 'confirmed',    pgettext_lazy('order status', 'Confirmed')
+        NOT_ANSWERED = 'not_answered', pgettext_lazy('order status', 'Not Answered')
+        DELAYED      = 'delayed',      pgettext_lazy('order status', 'Delayed')
+        PACKAGING    = 'packaging',    pgettext_lazy('order status', 'Packaging')
+        DONE         = 'done',         pgettext_lazy('order status', 'Done')
+        RETURNED     = 'returned',     pgettext_lazy('order status', 'Returned')
+        CANCELED     = 'canceled',     pgettext_lazy('order status', 'Canceled')
 
     # ── Source ───────────────────────────────────────────────────────────────
     class Source(models.TextChoices):
@@ -90,7 +92,7 @@ class Order(models.Model):
         WHATSAPP  = 'whatsapp',  'WhatsApp'
         FACEBOOK  = 'facebook',  'Facebook'
         TIKTOK    = 'tiktok',    'TikTok'
-        OTHER     = 'other',     'Other'
+        OTHER     = 'other',     pgettext_lazy('order source', 'Other')
 
     # ── Payment Status ───────────────────────────────────────────────────────
     class PaymentStatus(models.TextChoices):
@@ -116,31 +118,31 @@ class Order(models.Model):
         OTHER             = 'OTHER',             'Other'
 
     class DeliveryMethod(models.TextChoices):
-        HOME_DELIVERY = 'home_delivery', 'Home Delivery'
-        POS_PICKUP    = 'pos_pickup',    'POS Pickup'
+        HOME_DELIVERY = 'home_delivery', pgettext_lazy('delivery method', 'Home Delivery')
+        POS_PICKUP    = 'pos_pickup',    pgettext_lazy('delivery method', 'POS Pickup')
 
     # How the order's ``assigned_agent`` was set. Blank = never assigned.
     class AssignmentType(models.TextChoices):
-        AUTO   = 'auto',   'Automatic'
-        MANUAL = 'manual', 'Manual'
+        AUTO   = 'auto',   pgettext_lazy('order assignment', 'Automatic')
+        MANUAL = 'manual', pgettext_lazy('order assignment', 'Manual')
 
     class StockStatus(models.TextChoices):
-        IN_STOCK      = 'in_stock',      'In Stock'
-        PARTIAL_STOCK = 'partial_stock', 'Partial Stock'
-        OUT_OF_STOCK  = 'out_of_stock',  'Out of Stock'
+        IN_STOCK      = 'in_stock',      pgettext_lazy('order stock', 'In Stock')
+        PARTIAL_STOCK = 'partial_stock', pgettext_lazy('order stock', 'Partial Stock')
+        OUT_OF_STOCK  = 'out_of_stock',  pgettext_lazy('order stock', 'Out of Stock')
 
     class PriorityLevel(models.TextChoices):
-        HIGH   = 'high',   'High'
-        MEDIUM = 'medium', 'Medium'
-        LOW    = 'low',    'Low'
+        HIGH   = 'high',   pgettext_lazy('order priority', 'High')
+        MEDIUM = 'medium', pgettext_lazy('order priority', 'Medium')
+        LOW    = 'low',    pgettext_lazy('order priority', 'Low')
 
     # Push-sync state TO WooCommerce (distinct from OrderSyncEvent per-run history).
     class SyncStatus(models.TextChoices):
-        IMPORTED     = 'imported',     'Imported'
-        PENDING_SYNC = 'pending_sync', 'Pending Sync'
-        SYNCING      = 'syncing',      'Syncing'
-        SYNCED       = 'synced',       'Synced'
-        SYNC_FAILED  = 'sync_failed',  'Sync Failed'
+        IMPORTED     = 'imported',     pgettext_lazy('order sync status', 'Imported')
+        PENDING_SYNC = 'pending_sync', pgettext_lazy('order sync status', 'Pending Sync')
+        SYNCING      = 'syncing',      pgettext_lazy('order sync status', 'Syncing')
+        SYNCED       = 'synced',       pgettext_lazy('order sync status', 'Synced')
+        SYNC_FAILED  = 'sync_failed',  pgettext_lazy('order sync status', 'Sync Failed')
 
     # ── Tenant isolation ─────────────────────────────────────────────────────
     company = models.ForeignKey(
@@ -178,7 +180,7 @@ class Order(models.Model):
         validators=[
             RegexValidator(
                 regex=r'^\d{4}/\d+$',
-                message='Invoice number must use the format year/number, for example 2026/001.',
+                message=_('Invoice number must use the format year/number, for example 2026/001.'),
             ),
         ],
         help_text='Sequential invoice identifier in year/number format.',
@@ -684,28 +686,28 @@ class Order(models.Model):
         if self.discount_type == self.DiscountType.PERCENTAGE:
             if self.discount_value < Decimal('0.00') or self.discount_value > Decimal('100.00'):
                 raise ValidationError(
-                    {'discount_value': 'Percentage discount must be between 0 and 100.'}
+                    {'discount_value': _('Percentage discount must be between 0 and 100.')}
                 )
 
         if self.status == self.Status.DELAYED and not self.delay_date:
-            raise ValidationError({'delay_date': 'Delay date is required for delayed orders.'})
+            raise ValidationError({'delay_date': _('Delay date is required for delayed orders.')})
 
         if (self.client_id and self.company_id
                 and self.client.company_id
                 and self.client.company_id != self.company_id):
-            raise ValidationError({'client': 'Client company must match order company.'})
+            raise ValidationError({'client': _('Client company must match order company.')})
 
         if self.sales_channel_id and self.company_id:
             if self.sales_channel.brand.company_id != self.company_id:
                 raise ValidationError(
-                    {'sales_channel': 'Sales channel company must match order company.'}
+                    {'sales_channel': _('Sales channel company must match order company.')}
                 )
 
         if self.pos_sales_channel_id:
             # Any sales channel (POS or WooCommerce) can act as a POS
             # pickup/checkout location; it only has to share the order's brand.
             if self.sales_channel_id and self.pos_sales_channel.brand_id != self.sales_channel.brand_id:
-                raise ValidationError({'pos_sales_channel': 'POS location must belong to the same brand as the order.'})
+                raise ValidationError({'pos_sales_channel': _('POS location must belong to the same brand as the order.')})
 
         if self.pk is None:
             return
@@ -716,7 +718,7 @@ class Order(models.Model):
                 and self.discount_type == self.DiscountType.FIXED
                 and self.discount_value > lines_total):
             raise ValidationError(
-                {'discount_value': 'Fixed discount cannot exceed order lines total.'}
+                {'discount_value': _('Fixed discount cannot exceed order lines total.')}
             )
 
     def delete(self, *args, **kwargs):
@@ -815,7 +817,7 @@ class Order(models.Model):
             discount_total = max(Decimal('0.00'), self.discount_value)
         elif self.discount_type == self.DiscountType.PERCENTAGE:
             if not (Decimal('0.00') <= self.discount_value <= Decimal('100.00')):
-                raise ValidationError('Percentage discount must be between 0 and 100.')
+                raise ValidationError(_('Percentage discount must be between 0 and 100.'))
             discount_total = (lines_total * self.discount_value) / Decimal('100.00')
 
         discount_total = min(discount_total, lines_total)
@@ -984,9 +986,9 @@ class OrderLine(models.Model):
 
     def clean(self):
         if self.quantity <= 0:
-            raise ValidationError({'quantity': 'Quantity must be greater than zero.'})
+            raise ValidationError({'quantity': _('Quantity must be greater than zero.')})
         if self.unit_price < Decimal('0.00'):
-            raise ValidationError({'unit_price': 'Unit price must be >= zero.'})
+            raise ValidationError({'unit_price': _('Unit price must be >= zero.')})
 
     def save(self, *args, **kwargs):
         self.full_clean()
@@ -1006,62 +1008,62 @@ class OrderLog(models.Model):
 
     class Action(models.TextChoices):
         # Lifecycle
-        CREATED          = 'CREATED',          'Created'
-        UPDATED          = 'UPDATED',           'Updated'
-        SOFT_DELETED     = 'SOFT_DELETED',      'Soft Deleted'
-        RESTORED         = 'RESTORED',          'Restored'
-        DISCOUNT_APPLIED = 'DISCOUNT_APPLIED',  'Discount Applied'
-        STATUS_CHANGED   = 'STATUS_CHANGED',    'Status Changed'
-        WOOCOMMERCE_STATUS_CHANGED = 'WOOCOMMERCE_STATUS_CHANGED', 'WooCommerce Status Changed'
-        LOCAL_STATUS_CHANGED = 'LOCAL_STATUS_CHANGED', 'Local Status Changed'
-        CONTACT_STATUS_CHANGED = 'CONTACT_STATUS_CHANGED', 'Contact Status Changed'
-        DELAY_DATE_CHANGED = 'DELAY_DATE_CHANGED', 'Delay Date Changed'
-        RETURN_EXCHANGE_CHANGED = 'RETURN_EXCHANGE_CHANGED', 'Return / Exchange Changed'
-        EDIT_LOCK_ACQUIRED = 'EDIT_LOCK_ACQUIRED', 'Edit Lock Acquired'
-        EDIT_LOCK_RELEASED = 'EDIT_LOCK_RELEASED', 'Edit Lock Released'
-        EDIT_LOCK_TAKEN_OVER = 'EDIT_LOCK_TAKEN_OVER', 'Edit Lock Taken Over'
+        CREATED          = 'CREATED',          pgettext_lazy('order history', 'Created')
+        UPDATED          = 'UPDATED',           pgettext_lazy('order history', 'Updated')
+        SOFT_DELETED     = 'SOFT_DELETED',      pgettext_lazy('order history', 'Soft Deleted')
+        RESTORED         = 'RESTORED',          pgettext_lazy('order history', 'Restored')
+        DISCOUNT_APPLIED = 'DISCOUNT_APPLIED',  pgettext_lazy('order history', 'Discount Applied')
+        STATUS_CHANGED   = 'STATUS_CHANGED',    pgettext_lazy('order history', 'Status Changed')
+        WOOCOMMERCE_STATUS_CHANGED = 'WOOCOMMERCE_STATUS_CHANGED', pgettext_lazy('order history', 'WooCommerce Status Changed')
+        LOCAL_STATUS_CHANGED = 'LOCAL_STATUS_CHANGED', pgettext_lazy('order history', 'Local Status Changed')
+        CONTACT_STATUS_CHANGED = 'CONTACT_STATUS_CHANGED', pgettext_lazy('order history', 'Contact Status Changed')
+        DELAY_DATE_CHANGED = 'DELAY_DATE_CHANGED', pgettext_lazy('order history', 'Delay Date Changed')
+        RETURN_EXCHANGE_CHANGED = 'RETURN_EXCHANGE_CHANGED', pgettext_lazy('order history', 'Return / Exchange Changed')
+        EDIT_LOCK_ACQUIRED = 'EDIT_LOCK_ACQUIRED', pgettext_lazy('order history', 'Edit Lock Acquired')
+        EDIT_LOCK_RELEASED = 'EDIT_LOCK_RELEASED', pgettext_lazy('order history', 'Edit Lock Released')
+        EDIT_LOCK_TAKEN_OVER = 'EDIT_LOCK_TAKEN_OVER', pgettext_lazy('order history', 'Edit Lock Taken Over')
         # Order outcome events
-        OUTCOME_CONFIRMED = 'OUTCOME_CONFIRMED', 'Confirmed'
-        OUTCOME_DELAYED   = 'OUTCOME_DELAYED',   'Delayed'
-        OUTCOME_CANCELLED = 'OUTCOME_CANCELLED', 'Cancelled'
+        OUTCOME_CONFIRMED = 'OUTCOME_CONFIRMED', pgettext_lazy('order history', 'Confirmed')
+        OUTCOME_DELAYED   = 'OUTCOME_DELAYED',   pgettext_lazy('order history', 'Delayed')
+        OUTCOME_CANCELLED = 'OUTCOME_CANCELLED', pgettext_lazy('order history', 'Cancelled')
         # Sync events
-        SYNC_RECEIVED    = 'SYNC_RECEIVED',     'Synced from WooCommerce'
-        SYNC_FAILED      = 'SYNC_FAILED',       'Sync Failed'
+        SYNC_RECEIVED    = 'SYNC_RECEIVED',     pgettext_lazy('order history', 'Synced from WooCommerce')
+        SYNC_FAILED      = 'SYNC_FAILED',       pgettext_lazy('order history', 'Sync Failed')
         # Delivery events
-        DELIVERY_QUEUED    = 'DELIVERY_QUEUED',    'Queued for Delivery'
-        DELIVERY_SUBMITTED = 'DELIVERY_SUBMITTED', 'Submitted to Provider'
-        DELIVERY_ACCEPTED  = 'DELIVERY_ACCEPTED',  'Accepted by Provider'
-        DELIVERY_FAILED    = 'DELIVERY_FAILED',    'Delivery Failed'
-        DELIVERY_DELIVERED = 'DELIVERY_DELIVERED', 'Delivered'
-        DELIVERY_RETURNED  = 'DELIVERY_RETURNED',  'Returned to Sender'
-        SENT_TO_POS        = 'SENT_TO_POS',        'Sent to POS'
-        POS_VALIDATED      = 'POS_VALIDATED',      'POS Validated'
-        RETURN_PROCESSED   = 'RETURN_PROCESSED',   'Return Processed'
-        STOCK_RESTORED     = 'STOCK_RESTORED',     'Stock Restored'
+        DELIVERY_QUEUED    = 'DELIVERY_QUEUED',    pgettext_lazy('order history', 'Queued for Delivery')
+        DELIVERY_SUBMITTED = 'DELIVERY_SUBMITTED', pgettext_lazy('order history', 'Submitted to Provider')
+        DELIVERY_ACCEPTED  = 'DELIVERY_ACCEPTED',  pgettext_lazy('order history', 'Accepted by Provider')
+        DELIVERY_FAILED    = 'DELIVERY_FAILED',    pgettext_lazy('order history', 'Delivery Failed')
+        DELIVERY_DELIVERED = 'DELIVERY_DELIVERED', pgettext_lazy('order history', 'Delivered')
+        DELIVERY_RETURNED  = 'DELIVERY_RETURNED',  pgettext_lazy('order history', 'Returned to Sender')
+        SENT_TO_POS        = 'SENT_TO_POS',        pgettext_lazy('order history', 'Sent to POS')
+        POS_VALIDATED      = 'POS_VALIDATED',      pgettext_lazy('order history', 'POS Validated')
+        RETURN_PROCESSED   = 'RETURN_PROCESSED',   pgettext_lazy('order history', 'Return Processed')
+        STOCK_RESTORED     = 'STOCK_RESTORED',     pgettext_lazy('order history', 'Stock Restored')
         # Packaging events
-        PACKAGED            = 'PACKAGED',            'Packaged'
-        PACKAGING_UPDATED   = 'PACKAGING_UPDATED',   'Packaging Updated'
-        PACKAGING_REVERSED  = 'PACKAGING_REVERSED',  'Packaging Reversed'
+        PACKAGED            = 'PACKAGED',            pgettext_lazy('order history', 'Packaged')
+        PACKAGING_UPDATED   = 'PACKAGING_UPDATED',   pgettext_lazy('order history', 'Packaging Updated')
+        PACKAGING_REVERSED  = 'PACKAGING_REVERSED',  pgettext_lazy('order history', 'Packaging Reversed')
         # Return classification & outcome events
-        RETURN_TYPE_SET     = 'RETURN_TYPE_SET',     'Return Type Set'
-        FINAL_OUTCOME_CHANGED = 'FINAL_OUTCOME_CHANGED', 'Final Outcome Changed'
-        DAMAGED_STOCK_RECORDED = 'DAMAGED_STOCK_RECORDED', 'Damaged Stock Recorded'
-        REPLACEMENT_DEDUCTED = 'REPLACEMENT_DEDUCTED', 'Replacement Product Deducted'
+        RETURN_TYPE_SET     = 'RETURN_TYPE_SET',     pgettext_lazy('order history', 'Return Type Set')
+        FINAL_OUTCOME_CHANGED = 'FINAL_OUTCOME_CHANGED', pgettext_lazy('order history', 'Final Outcome Changed')
+        DAMAGED_STOCK_RECORDED = 'DAMAGED_STOCK_RECORDED', pgettext_lazy('order history', 'Damaged Stock Recorded')
+        REPLACEMENT_DEDUCTED = 'REPLACEMENT_DEDUCTED', pgettext_lazy('order history', 'Replacement Product Deducted')
         # Phase 2 events: workflow transitions, auto-cancel, loyalty, WC linking
-        WORKFLOW_STATUS_CHANGED = 'WORKFLOW_STATUS_CHANGED', 'Workflow Status Changed'
-        AUTO_CANCELLED      = 'AUTO_CANCELLED',      'Auto Cancelled (System)'
-        POINTS_GRANTED      = 'POINTS_GRANTED',      'Loyalty Points Granted'
-        POINTS_REVERSED     = 'POINTS_REVERSED',     'Loyalty Points Reversed'
-        WC_PRODUCT_LINKED   = 'WC_PRODUCT_LINKED',   'WC Product Linked'
-        WC_PRODUCT_UNLINKED = 'WC_PRODUCT_UNLINKED', 'WC Product Unlinked'
+        WORKFLOW_STATUS_CHANGED = 'WORKFLOW_STATUS_CHANGED', pgettext_lazy('order history', 'Workflow Status Changed')
+        AUTO_CANCELLED      = 'AUTO_CANCELLED',      pgettext_lazy('order history', 'Auto Cancelled (System)')
+        POINTS_GRANTED      = 'POINTS_GRANTED',      pgettext_lazy('order history', 'Loyalty Points Granted')
+        POINTS_REVERSED     = 'POINTS_REVERSED',     pgettext_lazy('order history', 'Loyalty Points Reversed')
+        WC_PRODUCT_LINKED   = 'WC_PRODUCT_LINKED',   pgettext_lazy('order history', 'WC Product Linked')
+        WC_PRODUCT_UNLINKED = 'WC_PRODUCT_UNLINKED', pgettext_lazy('order history', 'WC Product Unlinked')
         # Phase B: clean order_status lifecycle, manual override, WC push-sync
-        ORDER_STATUS_CHANGED   = 'ORDER_STATUS_CHANGED',   'Order Status Changed'
-        MANUAL_STATUS_OVERRIDE = 'MANUAL_STATUS_OVERRIDE', 'Manual Status Override'
-        WC_CANCEL_SYNCED       = 'WC_CANCEL_SYNCED',       'WooCommerce Cancel Synced'
-        WC_SYNC_RETRIED        = 'WC_SYNC_RETRIED',        'WooCommerce Sync Retried'
+        ORDER_STATUS_CHANGED   = 'ORDER_STATUS_CHANGED',   pgettext_lazy('order history', 'Order Status Changed')
+        MANUAL_STATUS_OVERRIDE = 'MANUAL_STATUS_OVERRIDE', pgettext_lazy('order history', 'Manual Status Override')
+        WC_CANCEL_SYNCED       = 'WC_CANCEL_SYNCED',       pgettext_lazy('order history', 'WooCommerce Cancel Synced')
+        WC_SYNC_RETRIED        = 'WC_SYNC_RETRIED',        pgettext_lazy('order history', 'WooCommerce Sync Retried')
         # Employee assignment (auto on import + manual (re)assignment)
-        ASSIGNED               = 'ASSIGNED',               'Assigned to Employee'
-        UNASSIGNED             = 'UNASSIGNED',             'Assignment Cleared'
+        ASSIGNED               = 'ASSIGNED',               pgettext_lazy('order history', 'Assigned to Employee')
+        UNASSIGNED             = 'UNASSIGNED',             pgettext_lazy('order history', 'Assignment Cleared')
 
     order   = models.ForeignKey(Order, on_delete=models.CASCADE, related_name='logs')
     action  = models.CharField(max_length=30, choices=Action.choices)

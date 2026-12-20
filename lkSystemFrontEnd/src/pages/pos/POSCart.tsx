@@ -8,6 +8,7 @@ import {
   RotateCcw,
   X,
 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -76,6 +77,7 @@ export function POSCart({
   submittingLabel,
   compact = false,
 }: POSCartProps) {
+  const { t } = useTranslation(['posUi', 'common']);
   const hasItems = cart.length > 0;
   const savings = Math.max(0, cartOriginalTotal - cartTotal);
   const promotionSavings = Math.max(
@@ -95,7 +97,7 @@ export function POSCart({
       <div className="flex shrink-0 items-center justify-between">
         <div className="flex items-center gap-2">
           <ShoppingCart className="size-4" />
-          <span className="font-semibold text-sm">Panier</span>
+          <span className="font-semibold text-sm">{t('cart.title')}</span>
           {cartItemCount > 0 && (
             <Badge variant="secondary" className="text-xs px-1.5 py-0">
               {cartItemCount}
@@ -110,7 +112,7 @@ export function POSCart({
             onClick={onReleaseLockedOrder}
           >
             <X className="size-3" />
-            Libérer
+            {t('cart.release')}
           </Button>
         )}
         {hasItems && !readOnlyCart && (
@@ -121,7 +123,7 @@ export function POSCart({
             onClick={onClearCart}
           >
             <Trash2 className="size-3" />
-            Vider
+            {t('cart.clear')}
           </Button>
         )}
       </div>
@@ -147,7 +149,7 @@ export function POSCart({
                   ) : (
                     <RotateCcw className="size-3" />
                   )}
-                  Return
+                  {t('cart.return')}
                 </Button>
               )}
               {onReleaseLockedOrder && (
@@ -158,7 +160,7 @@ export function POSCart({
                   onClick={onReleaseLockedOrder}
                 >
                   <X className="size-3" />
-                  Release
+                  {t('cart.release')}
                 </Button>
               )}
             </div>
@@ -182,8 +184,8 @@ export function POSCart({
         {!hasItems ? (
           <div className="flex flex-col items-center justify-center py-8 text-muted-foreground">
             <ShoppingCart className="size-8 mb-2 opacity-30" />
-            <p className="text-sm font-medium">Panier vide</p>
-            <p className="text-xs mt-1">Touchez un produit pour l’ajouter</p>
+            <p className="text-sm font-medium">{t('cart.empty')}</p>
+            <p className="text-xs mt-1">{t('cart.emptyHint')}</p>
           </div>
         ) : (
           <div className="divide-y rounded-md border bg-background px-2">
@@ -210,7 +212,7 @@ export function POSCart({
             {!readOnlyCart && (
               <div className="rounded-md border bg-muted/20 p-2">
                 <div className="mb-2 flex items-center justify-between gap-2">
-                  <Label className="text-xs">Remise</Label>
+                  <Label className="text-xs">{t('cart.discount')}</Label>
                   <div className="flex rounded-md border bg-background p-0.5">
                     <Button
                       type="button"
@@ -248,8 +250,8 @@ export function POSCart({
                     onChange={e => onManualDiscountValueChange(e.target.value)}
                     placeholder={
                       manualDiscountType === 'percentage'
-                        ? 'Remise en %'
-                        : 'Montant de la remise'
+                        ? t('cart.discountPercentPlaceholder')
+                        : t('cart.discountAmountPlaceholder')
                     }
                     className="h-9 text-sm"
                   />
@@ -269,7 +271,7 @@ export function POSCart({
               {/* Subtotal row — only when a discount applies */}
               {hasDiscount && (
                 <div className="flex justify-between items-baseline text-sm text-muted-foreground">
-                  <span>Sous-total</span>
+                  <span>{t('cart.subtotal')}</span>
                   <span className="tabular-nums line-through">
                     {fmtTND(cartOriginalTotal)} TND
                   </span>
@@ -281,7 +283,7 @@ export function POSCart({
                 <div className="flex justify-between items-center">
                   <span className="flex items-center gap-1 text-sm text-green-600 font-medium">
                     <Tag className="size-3.5" />
-                    Promotions
+                    {t('cart.promotions')}
                   </span>
                   <span className="text-sm font-semibold text-green-600 tabular-nums">
                     −{fmtTND(promotionSavings)} TND
@@ -293,7 +295,7 @@ export function POSCart({
                 <div className="flex justify-between items-center">
                   <span className="flex items-center gap-1 text-sm text-green-600 font-medium">
                     <Tag className="size-3.5" />
-                    Remise manuelle
+                    {t('cart.manualDiscount')}
                   </span>
                   <span className="text-sm font-semibold text-green-600 tabular-nums">
                     −{fmtTND(manualDiscountAmount)} TND
@@ -303,7 +305,9 @@ export function POSCart({
 
               {/* Total */}
               <div className="flex justify-between items-baseline pt-0.5">
-                <span className="text-sm text-muted-foreground">Total</span>
+                <span className="text-sm text-muted-foreground">
+                  {t('common:fields.total')}
+                </span>
                 <span
                   className={`text-xl font-bold tabular-nums ${hasDiscount ? 'text-green-600' : ''}`}
                 >
@@ -323,12 +327,12 @@ export function POSCart({
                 {submitting ? (
                   <>
                     <Loader2 className="size-4 animate-spin" />
-                    {submittingLabel ?? 'Application des promotions…'}
+                    {submittingLabel ?? t('cart.applyingPromotions')}
                   </>
                 ) : (
                   <>
                     <Receipt className="size-4" />
-                    {submitLabel ?? 'Encaisser'} — {fmtTND(cartTotal)} TND
+                    {submitLabel ?? t('cart.checkout')} — {fmtTND(cartTotal)} TND
                   </>
                 )}
               </Button>

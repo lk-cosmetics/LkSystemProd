@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { applyLanguage } from '@/i18n';
 import { DEFAULT_PARTNER_SETTINGS, formatDt } from '@/services/partner.service';
 import { lineProblem, newEditorState, type LineDraft } from './DocumentEditor';
 import { validationNotice } from './documentCopy';
@@ -11,6 +12,9 @@ const line = (changes: Partial<LineDraft> = {}): LineDraft => ({
 });
 const emptyLine = (changes: Partial<LineDraft> = {}) =>
   line({ product: null, productLabel: '', description: '', quantity: '1', unit_price_ht: '', ...changes });
+
+// The assertions read the English texts (the interface defaults to French).
+beforeAll(() => applyLanguage('en'));
 
 afterEach(() => {
   vi.useRealTimers();

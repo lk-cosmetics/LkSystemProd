@@ -18,6 +18,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.http import HttpResponse
 from django.utils import timezone
+from django.utils.translation import gettext as _
 
 from apps.rbac.permissions import ActionPermissionMixin
 from .models import Product, ProductAuditLog
@@ -163,7 +164,7 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
             if provided is not None and allowed is not None and provided.id not in allowed:
                 from rest_framework.exceptions import ValidationError
                 raise ValidationError(
-                    {'brand': 'You cannot create a product under a brand outside your scope.'}
+                    {'brand': _('You cannot create a product under a brand outside your scope.')}
                 )
 
         instance = serializer.save(**save_kwargs)
@@ -211,7 +212,7 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
                 product = Product.all_objects.get(pk=pk, is_deleted=True)
             except Product.DoesNotExist:
                 return Response(
-                    {'detail': 'Hard delete is only allowed for products already marked as deleted.'},
+                    {'detail': _('Hard delete is only allowed for products already marked as deleted.')},
                     status=status.HTTP_404_NOT_FOUND,
                 )
 
@@ -224,7 +225,7 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
             product = Product.all_objects.get(pk=pk)
         except Product.DoesNotExist:
             return Response(
-                {'detail': 'Product not found.'},
+                {'detail': _('Product not found.')},
                 status=status.HTTP_404_NOT_FOUND,
             )
 
@@ -248,7 +249,7 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
             product = Product.all_objects.get(pk=pk, is_deleted=True)
         except Product.DoesNotExist:
             return Response(
-                {'detail': 'Deleted product not found.'},
+                {'detail': _('Deleted product not found.')},
                 status=status.HTTP_404_NOT_FOUND,
             )
         product.restore(user=request.user)
@@ -267,7 +268,7 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
         product = self.get_object()
         if not product.is_pack:
             return Response(
-                {'detail': 'This product is not a pack.'},
+                {'detail': _('This product is not a pack.')},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         channel_id = request.query_params.get('sales_channel')
@@ -292,7 +293,7 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
         barcode = request.query_params.get('barcode')
         if not barcode:
             return Response(
-                {'detail': 'barcode query parameter is required.'},
+                {'detail': _('barcode query parameter is required.')},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         try:
@@ -300,7 +301,7 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
             return Response(ProductSerializer(product).data)
         except Product.DoesNotExist:
             return Response(
-                {'detail': 'Product not found.'},
+                {'detail': _('Product not found.')},
                 status=status.HTTP_404_NOT_FOUND,
             )
 
@@ -317,7 +318,7 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
         sales_channel_id = request.query_params.get('sales_channel')
         if not sales_channel_id:
             return Response(
-                {'detail': 'sales_channel query parameter is required.'},
+                {'detail': _('sales_channel query parameter is required.')},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -329,7 +330,7 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
             )
         except SalesChannel.DoesNotExist:
             return Response(
-                {'detail': 'Sales channel not found.'},
+                {'detail': _('Sales channel not found.')},
                 status=status.HTTP_404_NOT_FOUND,
             )
 
@@ -341,7 +342,7 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
         channel_ids = visible_sales_channel_ids(user)
         if channel_ids is not None and sales_channel.id not in channel_ids:
             return Response(
-                {'detail': 'You do not have access to this sales channel.'},
+                {'detail': _('You do not have access to this sales channel.')},
                 status=status.HTTP_403_FORBIDDEN,
             )
 
@@ -433,7 +434,7 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
         sales_channel_id = request.query_params.get('sales_channel')
         if not sales_channel_id:
             return Response(
-                {'detail': 'sales_channel query parameter is required.'},
+                {'detail': _('sales_channel query parameter is required.')},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -445,7 +446,7 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
             )
         except (SalesChannel.DoesNotExist, ValueError):
             return Response(
-                {'detail': 'Public vitrine source was not found or is inactive.'},
+                {'detail': _('Public vitrine source was not found or is inactive.')},
                 status=status.HTTP_404_NOT_FOUND,
             )
 
@@ -465,7 +466,7 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
             )
             if sales_channel is None:
                 return Response(
-                    {'detail': 'No active POS vitrine is configured for this brand.'},
+                    {'detail': _('No active POS vitrine is configured for this brand.')},
                     status=status.HTTP_404_NOT_FOUND,
                 )
 
@@ -584,7 +585,7 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
                     components_total += line_total
                     components.append({
                         'product_id': component_id,
-                        'name': component.name if component else 'Missing component',
+                        'name': component.name if component else _('Missing component'),
                         'barcode': component.barcode if component else '',
                         'image_url': component.image_url if component else '',
                         'quantity': quantity,
@@ -651,14 +652,14 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
         sales_channel_id = request.data.get('sales_channel')
         if not sales_channel_id:
             return None, Response(
-                {'detail': 'sales_channel is required.'},
+                {'detail': _('sales_channel is required.')},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         try:
             sales_channel = SalesChannel.objects.get(id=sales_channel_id)
         except SalesChannel.DoesNotExist:
             return None, Response(
-                {'detail': 'Sales channel not found.'},
+                {'detail': _('Sales channel not found.')},
                 status=status.HTTP_404_NOT_FOUND,
             )
 
@@ -674,13 +675,13 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
         allowed_brand_ids = visible_brand_ids(user)
         if allowed_brand_ids is not None and sales_channel.brand_id not in allowed_brand_ids:
             return None, Response(
-                {'detail': 'You do not have access to this sales channel.'},
+                {'detail': _('You do not have access to this sales channel.')},
                 status=status.HTTP_403_FORBIDDEN,
             )
 
         if sales_channel.channel_type != SalesChannel.ChannelType.WOOCOMMERCE:
             return None, Response(
-                {'detail': 'This sales channel is not a WooCommerce channel.'},
+                {'detail': _('This sales channel is not a WooCommerce channel.')},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -710,7 +711,7 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
                 updated_by=request.user,
             )
             return Response({
-                'detail': 'Products synced successfully.',
+                'detail': _('Products synced successfully.'),
                 'created': result.get('created', 0),
                 'updated': result.get('updated', 0),
                 'errors': result.get('errors', 0),
@@ -718,7 +719,7 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
             })
         except Exception as e:
             return Response(
-                {'detail': f'Sync failed: {str(e)}'},
+                {'detail': _('Sync failed: %(error)s') % {'error': e}},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
@@ -765,7 +766,7 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
             })
         except Exception as e:
             return Response(
-                {'detail': f'Failed to fetch products from WooCommerce: {str(e)}'},
+                {'detail': _('Failed to fetch products from WooCommerce: %(error)s') % {'error': e}},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
@@ -788,12 +789,12 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
 
         if not isinstance(ids, list) or not ids:
             return Response(
-                {'detail': 'Provide a non-empty list of product ids.'},
+                {'detail': _('Provide a non-empty list of product ids.')},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         if new_status not in self.BULK_STATUS_CHOICES:
             return Response(
-                {'detail': f'status must be one of {self.BULK_STATUS_CHOICES}.'},
+                {'detail': _('status must be one of %(choices)s.') % {'choices': self.BULK_STATUS_CHOICES}},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -881,7 +882,7 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
         upload = request.FILES.get('file')
         if not upload:
             return Response(
-                {'detail': 'Upload a CSV under the "file" field.'},
+                {'detail': _('Upload a CSV under the "file" field.')},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -889,14 +890,14 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
             decoded = upload.read().decode('utf-8-sig')
         except UnicodeDecodeError:
             return Response(
-                {'detail': 'File is not valid UTF-8. Save the CSV as UTF-8 and retry.'},
+                {'detail': _('File is not valid UTF-8. Save the CSV as UTF-8 and retry.')},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
         reader = csv.DictReader(io.StringIO(decoded))
         if not reader.fieldnames:
             return Response(
-                {'detail': 'CSV is empty or has no header row.'},
+                {'detail': _('CSV is empty or has no header row.')},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -928,14 +929,14 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
             try:
                 return Decimal(raw)
             except (InvalidOperation, TypeError):
-                raise ValueError(f'Invalid price: {raw!r}')
+                raise ValueError(_('Invalid price: %(value)s') % {'value': repr(raw)})
 
         with transaction.atomic():
             for line_num, row in enumerate(reader, start=2):  # start=2 → header is line 1
                 barcode = cell(row, 'barcode')
                 if not barcode:
                     skipped += 1
-                    errors.append({'row': line_num, 'message': 'missing barcode'})
+                    errors.append({'row': line_num, 'message': _('missing barcode')})
                     continue
 
                 try:
@@ -961,14 +962,18 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
                     skipped += 1
                     errors.append({
                         'row': line_num,
-                        'message': f"product_type must be one of {sorted(VALID_TYPES)}",
+                        'message': _('product_type must be one of %(choices)s') % {
+                            'choices': sorted(VALID_TYPES),
+                        },
                     })
                     continue
                 if payload['status'] and payload['status'] not in VALID_STATUS:
                     skipped += 1
                     errors.append({
                         'row': line_num,
-                        'message': f"status must be one of {sorted(VALID_STATUS)}",
+                        'message': _('status must be one of %(choices)s') % {
+                            'choices': sorted(VALID_STATUS),
+                        },
                     })
                     continue
 
@@ -997,7 +1002,7 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
                         skipped += 1
                         errors.append({
                             'row': line_num,
-                            'message': 'name is required to create a new product',
+                            'message': _('name is required to create a new product'),
                         })
                         continue
                     clean.setdefault('product_type', 'resell_product')
@@ -1028,7 +1033,7 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
         wc_product_ids = request.data.get('wc_product_ids', [])
         if not wc_product_ids or not isinstance(wc_product_ids, list):
             return Response(
-                {'detail': 'wc_product_ids must be a non-empty list.'},
+                {'detail': _('wc_product_ids must be a non-empty list.')},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -1041,7 +1046,7 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
 
             for wc_id in wc_product_ids:
                 try:
-                    _, created = service.sync_one(wc_id)
+                    _product, created = service.sync_one(wc_id)
                     if created:
                         created_count += 1
                     else:
@@ -1050,7 +1055,7 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
                     errors.append({'wc_id': wc_id, 'error': str(e)})
 
             return Response({
-                'detail': 'Selected products synced.',
+                'detail': _('Selected products synced.'),
                 'created': created_count,
                 'updated': updated_count,
                 'errors': len(errors),
@@ -1059,6 +1064,6 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
             })
         except Exception as e:
             return Response(
-                {'detail': f'Sync failed: {str(e)}'},
+                {'detail': _('Sync failed: %(error)s') % {'error': e}},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )

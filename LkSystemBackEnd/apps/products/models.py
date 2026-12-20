@@ -7,6 +7,7 @@ from django.db import models
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.utils import timezone
+from django.utils.translation import gettext as _
 from decimal import Decimal
 
 
@@ -220,34 +221,40 @@ class Product(models.Model):
             self.product_type = self.ProductType.PACK
             self._validate_pack_items()
         elif self.pack_items:
-            raise ValidationError({'pack_items': 'pack_items must be empty when is_pack is False.'})
+            raise ValidationError({'pack_items': _('pack_items must be empty when is_pack is False.')})
 
     def _validate_pack_items(self):
         """Strict validation of pack_items structure and references."""
         items = self.pack_items
         if not items or not isinstance(items, list):
-            raise ValidationError({'pack_items': 'A pack must have at least one item.'})
+            raise ValidationError({'pack_items': _('A pack must have at least one item.')})
 
         seen_ids = set()
         for i, item in enumerate(items):
             if not isinstance(item, dict):
-                raise ValidationError({'pack_items': f'Item {i} must be an object.'})
+                raise ValidationError({'pack_items': _('Item %(index)s must be an object.') % {'index': i}})
 
             pid = item.get('product_id')
             qty = item.get('quantity')
 
             if not isinstance(pid, int) or pid <= 0:
-                raise ValidationError({'pack_items': f'Item {i}: product_id must be a positive integer.'})
+                raise ValidationError({
+                    'pack_items': _('Item %(index)s: product_id must be a positive integer.') % {'index': i},
+                })
             if not isinstance(qty, int) or qty <= 0:
-                raise ValidationError({'pack_items': f'Item {i}: quantity must be a positive integer.'})
+                raise ValidationError({
+                    'pack_items': _('Item %(index)s: quantity must be a positive integer.') % {'index': i},
+                })
 
             # Self-reference
             if self.pk and pid == self.pk:
-                raise ValidationError({'pack_items': 'A pack cannot contain itself.'})
+                raise ValidationError({'pack_items': _('A pack cannot contain itself.')})
 
             # Duplicates
             if pid in seen_ids:
-                raise ValidationError({'pack_items': f'Duplicate product_id {pid} in pack items.'})
+                raise ValidationError({
+                    'pack_items': _('Duplicate product_id %(product_id)s in pack items.') % {'product_id': pid},
+                })
             seen_ids.add(pid)
 
         # Validate all referenced products exist and are not deleted
@@ -256,7 +263,9 @@ class Product(models.Model):
         )
         missing = seen_ids - existing
         if missing:
-            raise ValidationError({'pack_items': f'Product IDs not found: {sorted(missing)}'})
+            raise ValidationError({
+                'pack_items': _('Product IDs not found: %(ids)s') % {'ids': sorted(missing)},
+            })
 
         # Prevent circular references: none of the children should be packs
         # that contain this product (direct or transitive)
@@ -281,7 +290,7 @@ class Product(models.Model):
                     grandchild_id = item.get('product_id')
                     if grandchild_id == self.pk:
                         raise ValidationError({
-                            'pack_items': f'Circular reference detected via product {cid}.'
+                            'pack_items': _('Circular reference detected via product %(product_id)s.') % {'product_id': cid}
                         })
                     if grandchild_id not in visited:
                         queue.append(grandchild_id)

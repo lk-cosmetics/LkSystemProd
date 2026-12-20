@@ -1,6 +1,7 @@
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { applyLanguage } from '@/i18n';
 import type { OrderDetail } from '@/types';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
@@ -97,6 +98,9 @@ function ActionLoadingHarness() {
 
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
+
+// The assertions below read the English labels.
+beforeAll(() => applyLanguage('en'));
 
 afterEach(() => {
   if (root) {

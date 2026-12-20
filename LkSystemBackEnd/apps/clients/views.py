@@ -2,6 +2,7 @@
 LkSystem Clients App - Views
 """
 
+from django.utils.translation import gettext as _
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -147,7 +148,7 @@ class ClientViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
                 # The serializer checked email uniqueness without a company.
                 if email and Client.objects.filter(company=brand.company, email=email).exists():
                     from rest_framework.exceptions import ValidationError
-                    raise ValidationError({'email': 'A client with this email already exists.'})
+                    raise ValidationError({'email': _('A client with this email already exists.')})
 
         serializer.save(**extra)
 
@@ -212,7 +213,7 @@ class ClientViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
                     status=status.HTTP_200_OK,
                 )
             return Response(
-                {'detail': 'A client with this email or phone number already exists.'},
+                {'detail': _('A client with this email or phone number already exists.')},
                 status=status.HTTP_409_CONFLICT,
             )
 

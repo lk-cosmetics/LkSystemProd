@@ -1,5 +1,6 @@
 import React, { Component, ErrorInfo, ReactNode } from 'react';
 import { AlertTriangle, RefreshCw, Home, Loader2 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import {
   isChunkLoadError,
   reloadForStaleChunkOnce,
@@ -28,6 +29,101 @@ interface State {
   isChunk: boolean;
   /** A one-time auto-reload was scheduled for this (stale-chunk) error. */
   reloading: boolean;
+}
+
+/* The screens are function components so they can follow the interface
+   language (a class component cannot use the translation hook). */
+
+function UpdatingScreen() {
+  const { t } = useTranslation('nav');
+  return (
+    <div className="min-h-screen bg-l-bg-1 dark:bg-d-bg-1 flex items-center justify-center p-4">
+      <div className="flex flex-col items-center gap-3 text-center">
+        <Loader2 className="h-8 w-8 animate-spin text-accent-1" />
+        <p className="text-l-text-2 dark:text-d-text-2">
+          {t('errorBoundary.updating')}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+interface ErrorScreenProps {
+  isChunk: boolean;
+  error?: Error;
+  errorInfo?: ErrorInfo;
+  onTryAgain: () => void;
+  onRefresh: () => void;
+  onGoHome: () => void;
+}
+
+function ErrorScreen({
+  isChunk,
+  error,
+  errorInfo,
+  onTryAgain,
+  onRefresh,
+  onGoHome,
+}: ErrorScreenProps) {
+  const { t } = useTranslation('nav');
+  return (
+    <div className="min-h-screen bg-l-bg-1 dark:bg-d-bg-1 flex items-center justify-center p-4">
+      <div className="max-w-md w-full bg-l-bg-2 dark:bg-d-bg-2 rounded-lg border border-border-l dark:border-border-d p-6 text-center">
+        <div className="flex justify-center mb-4">
+          <AlertTriangle className="h-12 w-12 text-accent-danger" />
+        </div>
+
+        <h1 className="text-xl font-bold text-l-text-1 dark:text-d-text-1 mb-2">
+          {isChunk ? t('errorBoundary.newVersionTitle') : t('errorBoundary.crashTitle')}
+        </h1>
+
+        <p className="text-l-text-2 dark:text-d-text-2 mb-6">
+          {isChunk ? t('errorBoundary.newVersionBody') : t('errorBoundary.crashBody')}
+        </p>
+
+        {/* Real error details in development only */}
+        {import.meta.env.DEV && error && (
+          <details className="mb-6 text-left">
+            <summary className="cursor-pointer text-l-text-2 dark:text-d-text-2 hover:text-l-text-1 dark:hover:text-d-text-1">
+              {t('errorBoundary.details')}
+            </summary>
+            <pre className="mt-2 p-3 bg-l-bg-3 dark:bg-d-bg-3 rounded text-xs overflow-auto text-accent-danger whitespace-pre-wrap break-words">
+              {error.toString()}
+              {errorInfo?.componentStack}
+            </pre>
+          </details>
+        )}
+
+        <div className="space-y-3">
+          <button
+            onClick={onTryAgain}
+            className="w-full flex items-center justify-center gap-3 px-6 py-3 bg-accent-1 hover:bg-accent-2 text-white rounded-lg font-medium transition-all duration-200 transform hover:scale-105 shadow-md cursor-pointer"
+          >
+            <RefreshCw className="h-5 w-5" />
+            <span>{isChunk ? t('errorBoundary.reload') : t('errorBoundary.tryAgain')}</span>
+          </button>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <button
+              onClick={onRefresh}
+              className="flex items-center justify-center gap-3 px-4 py-3 bg-l-bg-3 dark:bg-d-bg-3 hover:bg-l-bg-hover dark:hover:bg-d-bg-hover text-l-text-1 dark:text-d-text-1 border border-border-l dark:border-border-d rounded-lg font-medium transition-all duration-200 cursor-pointer"
+            >
+              <RefreshCw className="h-4 w-4" />
+              <span>{t('errorBoundary.reloadPage')}</span>
+            </button>
+
+            <button
+              onClick={onGoHome}
+              className="flex items-center justify-center gap-3 px-4 py-3 bg-l-bg-3 dark:bg-d-bg-3 hover:bg-l-bg-hover dark:hover:bg-d-bg-hover text-l-text-1 dark:text-d-text-1 border border-border-l dark:border-border-d rounded-lg font-medium transition-all duration-200 cursor-pointer"
+            >
+              <Home className="h-4 w-4" />
+              <span>{t('errorBoundary.goHome')}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function resetKeysChanged(prev?: unknown[], next?: unknown[]): boolean {
@@ -120,81 +216,20 @@ export class ErrorBoundary extends Component<Props, State> {
     // While the one-time reload is in flight, show a calm "updating" state
     // (no alarming copy) — the page is about to refresh itself.
     if (this.state.isChunk && this.state.reloading) {
-      return (
-        <div className="min-h-screen bg-l-bg-1 dark:bg-d-bg-1 flex items-center justify-center p-4">
-          <div className="flex flex-col items-center gap-3 text-center">
-            <Loader2 className="h-8 w-8 animate-spin text-accent-1" />
-            <p className="text-l-text-2 dark:text-d-text-2">
-              Updating to the latest version…
-            </p>
-          </div>
-        </div>
-      );
+      return <UpdatingScreen />;
     }
-
-    const isChunk = this.state.isChunk;
 
     // Default error UI (recoverable render/runtime error, or a stale chunk
     // whose auto-reload already happened once and still failed).
     return (
-      <div className="min-h-screen bg-l-bg-1 dark:bg-d-bg-1 flex items-center justify-center p-4">
-        <div className="max-w-md w-full bg-l-bg-2 dark:bg-d-bg-2 rounded-lg border border-border-l dark:border-border-d p-6 text-center">
-          <div className="flex justify-center mb-4">
-            <AlertTriangle className="h-12 w-12 text-accent-danger" />
-          </div>
-
-          <h1 className="text-xl font-bold text-l-text-1 dark:text-d-text-1 mb-2">
-            {isChunk ? 'A new version is available' : 'Oops! Something went wrong'}
-          </h1>
-
-          <p className="text-l-text-2 dark:text-d-text-2 mb-6">
-            {isChunk
-              ? 'The app was updated in the background. Reload to get the latest version.'
-              : "We hit an unexpected error. You can retry — your data is safe."}
-          </p>
-
-          {/* Real error details in development only */}
-          {import.meta.env.DEV && this.state.error && (
-            <details className="mb-6 text-left">
-              <summary className="cursor-pointer text-l-text-2 dark:text-d-text-2 hover:text-l-text-1 dark:hover:text-d-text-1">
-                Error Details (Dev Mode)
-              </summary>
-              <pre className="mt-2 p-3 bg-l-bg-3 dark:bg-d-bg-3 rounded text-xs overflow-auto text-accent-danger whitespace-pre-wrap break-words">
-                {this.state.error.toString()}
-                {this.state.errorInfo?.componentStack}
-              </pre>
-            </details>
-          )}
-
-          <div className="space-y-3">
-            <button
-              onClick={this.handleTryAgain}
-              className="w-full flex items-center justify-center gap-3 px-6 py-3 bg-accent-1 hover:bg-accent-2 text-white rounded-lg font-medium transition-all duration-200 transform hover:scale-105 shadow-md cursor-pointer"
-            >
-              <RefreshCw className="h-5 w-5" />
-              <span>{isChunk ? 'Reload' : 'Try Again'}</span>
-            </button>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <button
-                onClick={this.handleRefresh}
-                className="flex items-center justify-center gap-3 px-4 py-3 bg-l-bg-3 dark:bg-d-bg-3 hover:bg-l-bg-hover dark:hover:bg-d-bg-hover text-l-text-1 dark:text-d-text-1 border border-border-l dark:border-border-d rounded-lg font-medium transition-all duration-200 cursor-pointer"
-              >
-                <RefreshCw className="h-4 w-4" />
-                <span>Reload Page</span>
-              </button>
-
-              <button
-                onClick={this.handleGoHome}
-                className="flex items-center justify-center gap-3 px-4 py-3 bg-l-bg-3 dark:bg-d-bg-3 hover:bg-l-bg-hover dark:hover:bg-d-bg-hover text-l-text-1 dark:text-d-text-1 border border-border-l dark:border-border-d rounded-lg font-medium transition-all duration-200 cursor-pointer"
-              >
-                <Home className="h-4 w-4" />
-                <span>Go Home</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
+      <ErrorScreen
+        isChunk={this.state.isChunk}
+        error={this.state.error}
+        errorInfo={this.state.errorInfo}
+        onTryAgain={this.handleTryAgain}
+        onRefresh={this.handleRefresh}
+        onGoHome={this.handleGoHome}
+      />
     );
   }
 }

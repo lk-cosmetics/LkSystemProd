@@ -12,7 +12,9 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable, Iterable, Optional
 
+from django.conf import settings
 from django.core.cache import cache
+from django.utils import translation
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +28,24 @@ def _norm(value) -> str:
     return str(value)
 
 
+def _supported_languages() -> list[str]:
+    return [code for code, _name in settings.LANGUAGES]
+
+
+def current_language() -> str:
+    """The active interface language, reduced to one of ``LANGUAGES``.
+
+    Payloads carry translated sentences (e.g. insight warnings), so a cached
+    response must only ever be served to a request in the same language.
+    """
+    code = (translation.get_language() or settings.LANGUAGE_CODE or '').lower()
+    supported = _supported_languages()
+    if code in supported:
+        return code
+    base = code.split('-')[0]
+    return base if base in supported else settings.LANGUAGE_CODE
+
+
 def build_key(
     kind: str,
     *,
@@ -34,17 +54,19 @@ def build_key(
     period: str,
     start_date=None,
     end_date=None,
+    language: Optional[str] = None,
 ) -> str:
     """
     Build a stable cache key.
 
-    For predefined periods the date suffix is empty so existing keys stay
-    the same. ``period='custom'`` appends the explicit window so two custom
-    ranges don't share a cache entry.
+    For predefined periods the date suffix is empty. ``period='custom'``
+    appends the explicit window so two custom ranges don't share a cache
+    entry. The interface language comes last (``language`` defaults to the
+    active one) so a French response is never served to an English user.
 
     Example:
-        dashboard:summary:company:7:brand:12:period:30d
-        dashboard:summary:company:7:brand:12:period:custom:s:2026-01-01:e:2026-02-15
+        dashboard:summary:company:7:brand:12:period:30d:lang:fr
+        dashboard:summary:company:7:brand:12:period:custom:s:2026-01-01:e:2026-02-15:lang:en
     """
 
     suffix = ''
@@ -55,6 +77,7 @@ def build_key(
         f':company:{_norm(company_id)}'
         f':brand:{_norm(brand_id)}'
         f':period:{period}{suffix}'
+        f':lang:{language or current_language()}'
     )
 
 
@@ -107,7 +130,8 @@ def invalidate_for(company_id: Optional[int], brand_id: Optional[int]) -> None:
         logger.debug('BI cache pattern delete unavailable (%s) — using exact keys', exc)
 
     # Fallback (non-django-redis backends): delete the known predefined-period
-    # keys exactly. Custom-window keys self-heal via the short TTL.
+    # keys exactly, in every interface language. Custom-window keys self-heal
+    # via the short TTL.
     periods = ('7d', '30d', '3m', 'ytd')
     kinds = (
         'summary', 'sales_chart', 'sales_channels',
@@ -119,5 +143,9 @@ def invalidate_for(company_id: Optional[int], brand_id: Optional[int]) -> None:
         for p in periods:
             for cid in (company_id, None):
                 for bid in (brand_id, None):
-                    keys.append(build_key(kind, company_id=cid, brand_id=bid, period=p))
+                    for language in _supported_languages():
+                        keys.append(build_key(
+                            kind, company_id=cid, brand_id=bid, period=p,
+                            language=language,
+                        ))
     invalidate_keys(keys)

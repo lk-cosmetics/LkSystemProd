@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from "react-router-dom";
+import { useTranslation } from 'react-i18next';
+import { Trans } from '@/i18n/Trans';
 import { 
   Eye, 
   Pencil, 
@@ -105,8 +107,11 @@ import {
 } from '@/hooks/queries';
 import type { Company, CompanyListItem, CreateCompanyRequest } from '@/types';
 import { getMediaUrl } from '@/utils/helpers';
+import { companyFieldLabel } from '@/services/company.service';
+import { formatDateTime } from '@/i18n/format';
 
 export default function CompaniesPage() {
+  const { t } = useTranslation(['companies', 'common']);
   const { user } = useAuthStore();
   // Page visibility is permission-driven (dynamic): anyone whose role grants
   // view_company (Super Admin, CEO, ...) can open the Companies page. The
@@ -169,7 +174,7 @@ export default function CompaniesPage() {
 
   // Helper function to extract error messages
   const extractErrorMessage = (error: unknown): string => {
-    const errorMsg = 'An error occurred. Please try again.';
+    const errorMsg = t('feedback.genericError');
 
     const apiError = error as { response?: { data?: unknown }; message?: string };
     const data = apiError.response?.data;
@@ -194,16 +199,20 @@ export default function CompaniesPage() {
         const fieldErrors: string[] = [];
         Object.entries(data as Record<string, unknown>).forEach(([field, messages]) => {
           if (field === 'status_code') return;
-          const fieldName = field.split('_').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
+          // Errors not tied to a field are shown without a label.
+          const line = (msg: unknown) =>
+            field === 'non_field_errors'
+              ? String(msg)
+              : t('feedback.fieldError', { field: companyFieldLabel(field), message: String(msg) });
           if (Array.isArray(messages)) {
-            messages.forEach(msg => fieldErrors.push(`${fieldName}: ${msg}`));
+            messages.forEach(msg => fieldErrors.push(line(msg)));
           } else if (typeof messages === 'string') {
-            fieldErrors.push(`${fieldName}: ${messages}`);
+            fieldErrors.push(line(messages));
           }
         });
 
         if (fieldErrors.length > 0) {
-          return 'Validation errors:\n\n' + fieldErrors.join('\n');
+          return t('feedback.validationErrors', { errors: fieldErrors.join('\n') });
         }
       }
     }
@@ -212,9 +221,9 @@ export default function CompaniesPage() {
       const errMsg = (apiError as { message?: unknown }).message;
       if (typeof errMsg === 'string') {
         if (errMsg.includes('Network Error')) {
-          return 'Network error. Please check your connection.';
+          return t('feedback.networkError');
         } else if (errMsg.includes('timeout')) {
-          return 'Request timeout. Please try again.';
+          return t('feedback.timeout');
         }
         return errMsg;
       }
@@ -315,7 +324,7 @@ export default function CompaniesPage() {
         id: editFormData.id,
         data: updateData,
       });
-      setSuccessMessage('Company updated successfully!');
+      setSuccessMessage(t('feedback.updated'));
       setSuccessDialog(true);
       setEditDialog(false);
       setEditLogoFile(null);
@@ -339,7 +348,7 @@ export default function CompaniesPage() {
 
     try {
       await deleteCompanyMutation.mutateAsync(companyToDelete.id);
-      setSuccessMessage('Company deleted successfully!');
+      setSuccessMessage(t('feedback.deleted'));
       setSuccessDialog(true);
       setDeleteDialog(false);
     } catch (err) {
@@ -366,7 +375,7 @@ export default function CompaniesPage() {
         },
       });
       setSuccessMessage(
-        `Company ${companyToToggle.is_active ? 'deactivated' : 'activated'} successfully!`
+        companyToToggle.is_active ? t('feedback.deactivated') : t('feedback.activated')
       );
       setSuccessDialog(true);
       setToggleDialog(false);
@@ -387,9 +396,9 @@ export default function CompaniesPage() {
       <div className="flex flex-1 items-center justify-center p-4">
         <Card className="p-8 max-w-md text-center">
           <Ban className="size-16 mx-auto text-red-500 mb-4" />
-          <h2 className="text-2xl font-bold mb-2">Access Denied</h2>
+          <h2 className="text-2xl font-bold mb-2">{t('accessDenied.title')}</h2>
           <p className="text-l-text-2 dark:text-d-text-2">
-            You don't have permission to view companies. Contact your administrator.
+            {t('accessDenied.viewMessage')}
           </p>
         </Card>
       </div>
@@ -401,7 +410,7 @@ export default function CompaniesPage() {
       <div className="flex flex-1 items-center justify-center p-4">
         <div className="text-center">
           <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto mb-4"></div>
-          <p className="text-l-text-2 dark:text-d-text-2">Loading companies...</p>
+          <p className="text-l-text-2 dark:text-d-text-2">{t('list.loading')}</p>
         </div>
       </div>
     );
@@ -411,9 +420,9 @@ export default function CompaniesPage() {
     return (
       <div className="flex flex-1 items-center justify-center p-4">
         <Card className="p-8 max-w-md text-center">
-          <p className="text-red-500">{fetchError instanceof Error ? fetchError.message : 'Failed to load companies'}</p>
+          <p className="text-red-500">{fetchError instanceof Error ? fetchError.message : t('list.loadFailed')}</p>
           <Button onClick={() => refetch()} className="mt-4">
-            Retry
+            {t('list.retry')}
           </Button>
         </Card>
       </div>
@@ -444,9 +453,9 @@ export default function CompaniesPage() {
       <div className="flex flex-col gap-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h1 className="text-3xl font-bold tracking-tight">Companies Management</h1>
+            <h1 className="text-3xl font-bold tracking-tight">{t('list.title')}</h1>
             <p className="text-l-text-2 dark:text-d-text-2 mt-2">
-              Manage companies and their information
+              {t('list.subtitle')}
             </p>
           </div>
           {/* Creating a company is a platform-only action. Only users with
@@ -455,7 +464,7 @@ export default function CompaniesPage() {
             <Button asChild className="gap-2 w-full sm:w-auto">
               <Link to="/dashboard/add-company">
                 <Building2 className="size-4" />
-                Add New Company
+                {t('list.addNew')}
               </Link>
             </Button>
           )}
@@ -468,7 +477,7 @@ export default function CompaniesPage() {
             <div className="flex-1 relative">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
               <Input
-                placeholder="Search by name, email, or abbreviation..."
+                placeholder={t('list.searchPlaceholder')}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="pl-10"
@@ -483,18 +492,20 @@ export default function CompaniesPage() {
             }}>
               <SelectTrigger className="w-full md:w-[180px]">
                 <Filter className="size-4 mr-2" />
-                <SelectValue placeholder="Filter by status" />
+                <SelectValue placeholder={t('list.filterByStatus')} />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Status</SelectItem>
-                <SelectItem value="active">Active</SelectItem>
-                <SelectItem value="inactive">Inactive</SelectItem>
+                <SelectItem value="all">{t('list.allStatus')}</SelectItem>
+                <SelectItem value="active">{t('common:states.active')}</SelectItem>
+                <SelectItem value="inactive">{t('common:states.inactive')}</SelectItem>
               </SelectContent>
             </Select>
           </div>
 
           <div className="mt-4 flex items-center gap-2 text-sm text-l-text-2 dark:text-d-text-2">
-            <span>Showing {filteredCompanies.length} of {companies.length} companies</span>
+            <span>
+              {t('list.showing', { shown: filteredCompanies.length, count: companies.length })}
+            </span>
           </div>
         </Card>
       </div>
@@ -504,18 +515,18 @@ export default function CompaniesPage() {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Company</TableHead>
-              <TableHead>Location</TableHead>
-              <TableHead>Brands</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead className="text-right">Actions</TableHead>
+              <TableHead>{t('list.columns.company')}</TableHead>
+              <TableHead>{t('list.columns.location')}</TableHead>
+              <TableHead>{t('list.columns.brands')}</TableHead>
+              <TableHead>{t('list.columns.status')}</TableHead>
+              <TableHead className="text-right">{t('list.columns.actions')}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {filteredCompanies.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={5} className="text-center py-8 text-l-text-2 dark:text-d-text-2">
-                  No companies found
+                  {t('list.empty')}
                 </TableCell>
               </TableRow>
             ) : (
@@ -575,7 +586,7 @@ export default function CompaniesPage() {
                       variant={company.is_active ? 'default' : 'destructive'}
                       className="capitalize"
                     >
-                      {company.is_active ? 'Active' : 'Inactive'}
+                      {company.is_active ? t('common:states.active') : t('common:states.inactive')}
                     </Badge>
                   </TableCell>
 
@@ -588,21 +599,21 @@ export default function CompaniesPage() {
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
-                        <DropdownMenuLabel>Actions</DropdownMenuLabel>
+                        <DropdownMenuLabel>{t('actions.menu')}</DropdownMenuLabel>
                         <DropdownMenuSeparator />
                         <DropdownMenuItem onClick={() => handleView(company)}>
                           <Eye className="size-4 mr-2" />
-                          View Details
+                          {t('actions.viewDetails')}
                         </DropdownMenuItem>
                         {canEditCompany && (
                           <DropdownMenuItem onClick={() => handleEdit(company)}>
                             <Pencil className="size-4 mr-2" />
-                            Edit Company
+                            {t('actions.edit')}
                           </DropdownMenuItem>
                         )}
                         <DropdownMenuItem onClick={() => handleToggleStatus(company)}>
                           <Ban className="size-4 mr-2" />
-                          {company.is_active ? 'Deactivate' : 'Activate'}
+                          {company.is_active ? t('actions.deactivate') : t('actions.activate')}
                         </DropdownMenuItem>
                         {canManageTenants && (
                           <>
@@ -612,7 +623,7 @@ export default function CompaniesPage() {
                               className="text-red-600 dark:text-red-400"
                             >
                               <Trash2 className="size-4 mr-2" />
-                              Delete Company
+                              {t('actions.delete')}
                             </DropdownMenuItem>
                           </>
                         )}
@@ -629,7 +640,7 @@ export default function CompaniesPage() {
       <div className="grid gap-3 md:hidden">
         {filteredCompanies.length === 0 ? (
           <Card className="p-6 text-center text-l-text-2 dark:text-d-text-2">
-            No companies found
+            {t('list.empty')}
           </Card>
         ) : (
           filteredCompanies.map((company) => (
@@ -655,7 +666,7 @@ export default function CompaniesPage() {
                   </div>
                 </div>
                 <Badge variant={company.is_active ? 'default' : 'destructive'}>
-                  {company.is_active ? 'Active' : 'Inactive'}
+                  {company.is_active ? t('common:states.active') : t('common:states.inactive')}
                 </Badge>
               </div>
 
@@ -666,19 +677,19 @@ export default function CompaniesPage() {
                 </div>
                 <div className="flex items-center gap-2 text-l-text-2 dark:text-d-text-2">
                   <Package className="size-3" />
-                  <span>{company.brands_count || 0} brands</span>
+                  <span>{t('list.brandsCount', { count: company.brands_count || 0 })}</span>
                 </div>
               </div>
 
               <div className={`grid gap-2 ${canEditCompany ? 'grid-cols-2' : 'grid-cols-1'}`}>
                 <Button variant="outline" onClick={() => handleView(company)} className="gap-2">
                   <Eye className="size-4" />
-                  View
+                  {t('common:actions.view')}
                 </Button>
                 {canEditCompany && (
                   <Button onClick={() => handleEdit(company)} className="gap-2">
                     <Pencil className="size-4" />
-                    Edit
+                    {t('common:actions.edit')}
                   </Button>
                 )}
                 <Button
@@ -687,7 +698,7 @@ export default function CompaniesPage() {
                   className="gap-2"
                 >
                   <Ban className="size-4" />
-                  {company.is_active ? 'Deactivate' : 'Activate'}
+                  {company.is_active ? t('actions.deactivate') : t('actions.activate')}
                 </Button>
                 {canManageTenants && (
                   <Button
@@ -696,7 +707,7 @@ export default function CompaniesPage() {
                     className="gap-2"
                   >
                     <Trash2 className="size-4" />
-                    Delete
+                    {t('common:actions.delete')}
                   </Button>
                 )}
               </div>
@@ -709,9 +720,9 @@ export default function CompaniesPage() {
       <Dialog open={viewDialog} onOpenChange={handleViewDialogChange}>
         <DialogContent className="max-w-[95vw] sm:max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Company Details</DialogTitle>
+            <DialogTitle>{t('details.title')}</DialogTitle>
             <DialogDescription>
-              Complete information about the company
+              {t('details.description')}
             </DialogDescription>
           </DialogHeader>
           
@@ -719,7 +730,7 @@ export default function CompaniesPage() {
             <div className="flex items-center justify-center py-12">
               <div className="text-center">
                 <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mx-auto mb-3"></div>
-                <p className="text-sm text-l-text-2 dark:text-d-text-2">Loading company details...</p>
+                <p className="text-sm text-l-text-2 dark:text-d-text-2">{t('details.loading')}</p>
               </div>
             </div>
           )}
@@ -754,7 +765,7 @@ export default function CompaniesPage() {
                     <Badge
                       variant={selectedCompany.is_active ? 'default' : 'destructive'}
                     >
-                      {selectedCompany.is_active ? 'Active' : 'Inactive'}
+                      {selectedCompany.is_active ? t('common:states.active') : t('common:states.inactive')}
                     </Badge>
                   </div>
                 </div>
@@ -764,11 +775,11 @@ export default function CompaniesPage() {
               <div className="space-y-3">
                 <h4 className="text-sm font-semibold text-l-text-2 dark:text-d-text-2 flex items-center gap-2">
                   <Mail className="size-4" />
-                  Contact Information
+                  {t('details.contact')}
                 </h4>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="space-y-1">
-                    <span className="text-xs font-medium text-l-text-3 dark:text-d-text-3">Email</span>
+                    <span className="text-xs font-medium text-l-text-3 dark:text-d-text-3">{t('fields.email')}</span>
                     <div className="flex items-center gap-2 p-3 bg-l-bg-2 dark:bg-d-bg-2 rounded-lg">
                       <Mail className="size-4 text-accent-1" />
                       <span className="text-sm">{selectedCompany.email}</span>
@@ -776,7 +787,7 @@ export default function CompaniesPage() {
                   </div>
 
                   <div className="space-y-1">
-                    <span className="text-xs font-medium text-l-text-3 dark:text-d-text-3">Phone</span>
+                    <span className="text-xs font-medium text-l-text-3 dark:text-d-text-3">{t('fields.phone')}</span>
                     <div className="flex items-center gap-2 p-3 bg-l-bg-2 dark:bg-d-bg-2 rounded-lg">
                       <Phone className="size-4 text-accent-1" />
                       <span className="text-sm">{selectedCompany.phone}</span>
@@ -784,7 +795,7 @@ export default function CompaniesPage() {
                   </div>
 
                   <div className="space-y-1">
-                    <span className="text-xs font-medium text-l-text-3 dark:text-d-text-3">City</span>
+                    <span className="text-xs font-medium text-l-text-3 dark:text-d-text-3">{t('fields.city')}</span>
                     <div className="flex items-center gap-2 p-3 bg-l-bg-2 dark:bg-d-bg-2 rounded-lg">
                       <MapPin className="size-4 text-accent-1" />
                       <span className="text-sm">{selectedCompany.city}</span>
@@ -792,7 +803,7 @@ export default function CompaniesPage() {
                   </div>
 
                   <div className="space-y-1">
-                    <span className="text-xs font-medium text-l-text-3 dark:text-d-text-3">Address</span>
+                    <span className="text-xs font-medium text-l-text-3 dark:text-d-text-3">{t('fields.address')}</span>
                     <div className="flex items-center gap-2 p-3 bg-l-bg-2 dark:bg-d-bg-2 rounded-lg">
                       <Building2 className="size-4 text-accent-1" />
                       <span className="text-sm">{selectedCompany.address}</span>
@@ -805,11 +816,11 @@ export default function CompaniesPage() {
               <div className="space-y-3">
                 <h4 className="text-sm font-semibold text-l-text-2 dark:text-d-text-2 flex items-center gap-2">
                   <FileText className="size-4" />
-                  Legal & Banking Information
+                  {t('details.legal')}
                 </h4>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="space-y-1">
-                    <span className="text-xs font-medium text-l-text-3 dark:text-d-text-3">Matricule Fiscale</span>
+                    <span className="text-xs font-medium text-l-text-3 dark:text-d-text-3">{t('fields.matriculeFiscale')}</span>
                     <div className="flex items-center gap-2 p-3 bg-l-bg-2 dark:bg-d-bg-2 rounded-lg">
                       <Hash className="size-4 text-accent-1" />
                       <span className="text-sm font-mono">{selectedCompany.matricule_fiscale}</span>
@@ -817,7 +828,7 @@ export default function CompaniesPage() {
                   </div>
 
                   <div className="space-y-1">
-                    <span className="text-xs font-medium text-l-text-3 dark:text-d-text-3">Registre Commerce</span>
+                    <span className="text-xs font-medium text-l-text-3 dark:text-d-text-3">{t('fields.registreCommerce')}</span>
                     <div className="flex items-center gap-2 p-3 bg-l-bg-2 dark:bg-d-bg-2 rounded-lg">
                       <FileText className="size-4 text-accent-1" />
                       <span className="text-sm font-mono">{selectedCompany.registre_commerce}</span>
@@ -825,7 +836,7 @@ export default function CompaniesPage() {
                   </div>
 
                   <div className="space-y-1">
-                    <span className="text-xs font-medium text-l-text-3 dark:text-d-text-3">Activity Code</span>
+                    <span className="text-xs font-medium text-l-text-3 dark:text-d-text-3">{t('fields.activityCode')}</span>
                     <div className="flex items-center gap-2 p-3 bg-l-bg-2 dark:bg-d-bg-2 rounded-lg">
                       <Briefcase className="size-4 text-accent-1" />
                       <span className="text-sm font-mono">{selectedCompany.activity_code}</span>
@@ -833,7 +844,7 @@ export default function CompaniesPage() {
                   </div>
 
                   <div className="space-y-1">
-                    <span className="text-xs font-medium text-l-text-3 dark:text-d-text-3">Bank Name</span>
+                    <span className="text-xs font-medium text-l-text-3 dark:text-d-text-3">{t('fields.bankName')}</span>
                     <div className="flex items-center gap-2 p-3 bg-l-bg-2 dark:bg-d-bg-2 rounded-lg">
                       <Landmark className="size-4 text-accent-1" />
                       <span className="text-sm">{selectedCompany.bank_name}</span>
@@ -841,7 +852,7 @@ export default function CompaniesPage() {
                   </div>
 
                   <div className="space-y-1 md:col-span-2">
-                    <span className="text-xs font-medium text-l-text-3 dark:text-d-text-3">RIB</span>
+                    <span className="text-xs font-medium text-l-text-3 dark:text-d-text-3">{t('fields.rib')}</span>
                     <div className="flex items-center gap-2 p-3 bg-l-bg-2 dark:bg-d-bg-2 rounded-lg">
                       <CreditCard className="size-4 text-accent-1" />
                       <span className="text-sm font-mono">{selectedCompany.rib}</span>
@@ -854,30 +865,32 @@ export default function CompaniesPage() {
               <div className="space-y-3">
                 <h4 className="text-sm font-semibold text-l-text-2 dark:text-d-text-2 flex items-center gap-2">
                   <Package className="size-4" />
-                  Company Stats
+                  {t('details.stats')}
                 </h4>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="space-y-1">
-                    <span className="text-xs font-medium text-l-text-3 dark:text-d-text-3">Brands</span>
+                    <span className="text-xs font-medium text-l-text-3 dark:text-d-text-3">{t('details.brands')}</span>
                     <div className="flex items-center gap-2 p-3 bg-l-bg-2 dark:bg-d-bg-2 rounded-lg">
                       <Package className="size-4 text-accent-1" />
-                      <span className="text-sm font-semibold">{selectedCompany.brands_count} brands</span>
+                      <span className="text-sm font-semibold">
+                        {t('list.brandsCount', { count: selectedCompany.brands_count })}
+                      </span>
                     </div>
                   </div>
 
                   <div className="space-y-1">
-                    <span className="text-xs font-medium text-l-text-3 dark:text-d-text-3">Created</span>
+                    <span className="text-xs font-medium text-l-text-3 dark:text-d-text-3">{t('details.created')}</span>
                     <div className="flex items-center gap-2 p-3 bg-l-bg-2 dark:bg-d-bg-2 rounded-lg">
                       <Calendar className="size-4 text-accent-1" />
-                      <span className="text-sm">{new Date(selectedCompany.created_at).toLocaleString()}</span>
+                      <span className="text-sm">{formatDateTime(selectedCompany.created_at)}</span>
                     </div>
                   </div>
 
                   <div className="space-y-1 md:col-span-2">
-                    <span className="text-xs font-medium text-l-text-3 dark:text-d-text-3">Last Updated</span>
+                    <span className="text-xs font-medium text-l-text-3 dark:text-d-text-3">{t('details.updated')}</span>
                     <div className="flex items-center gap-2 p-3 bg-l-bg-2 dark:bg-d-bg-2 rounded-lg">
                       <Calendar className="size-4 text-accent-1" />
-                      <span className="text-sm">{new Date(selectedCompany.updated_at).toLocaleString()}</span>
+                      <span className="text-sm">{formatDateTime(selectedCompany.updated_at)}</span>
                     </div>
                   </div>
                 </div>
@@ -895,7 +908,7 @@ export default function CompaniesPage() {
                   setEditDialog(true);
                 }} className="flex-1 gap-2">
                   <Pencil className="size-4" />
-                  Edit Company
+                  {t('actions.edit')}
                 </Button>
                 )}
                 <Button
@@ -907,7 +920,7 @@ export default function CompaniesPage() {
                   className="flex-1 gap-2"
                 >
                   <Ban className="size-4" />
-                  {selectedCompany.is_active ? 'Deactivate' : 'Activate'}
+                  {selectedCompany.is_active ? t('actions.deactivate') : t('actions.activate')}
                 </Button>
               </div>
             </div>
@@ -919,9 +932,9 @@ export default function CompaniesPage() {
       <Dialog open={editDialog} onOpenChange={handleEditDialogChange}>
         <DialogContent className="max-w-[95vw] sm:max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Edit Company</DialogTitle>
+            <DialogTitle>{t('edit.title')}</DialogTitle>
             <DialogDescription>
-              Update company information
+              {t('edit.description')}
             </DialogDescription>
           </DialogHeader>
 
@@ -929,7 +942,7 @@ export default function CompaniesPage() {
             <div className="flex items-center justify-center py-12">
               <div className="text-center">
                 <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mx-auto mb-3"></div>
-                <p className="text-sm text-l-text-2 dark:text-d-text-2">Loading company details...</p>
+                <p className="text-sm text-l-text-2 dark:text-d-text-2">{t('details.loading')}</p>
               </div>
             </div>
           )}
@@ -937,11 +950,11 @@ export default function CompaniesPage() {
           {editFormData && (
             <div className="space-y-6">
               <div className="space-y-3">
-                <h3 className="text-sm font-semibold text-l-text-2 dark:text-d-text-2">Company Logo</h3>
+                <h3 className="text-sm font-semibold text-l-text-2 dark:text-d-text-2">{t('form.logoTitle')}</h3>
                 <div className="flex items-center gap-4">
                   <div className="size-16 rounded-full overflow-hidden bg-l-bg-2 dark:bg-d-bg-2 flex items-center justify-center border border-l-border dark:border-d-border">
                     {editLogoPreview ? (
-                      <img src={editLogoPreview} alt="Company logo preview" className="size-full object-cover" />
+                      <img src={editLogoPreview} alt={t('form.logoPreviewAlt')} className="size-full object-cover" />
                     ) : (
                       <span className="text-xs font-semibold">
                         {editFormData.abbreviation || editFormData.name.substring(0, 2).toUpperCase()}
@@ -963,9 +976,9 @@ export default function CompaniesPage() {
                       onClick={() => editLogoInputRef.current?.click()}
                     >
                       <Camera className="size-4" />
-                      Update Logo
+                      {t('form.updateLogo')}
                     </Button>
-                    <p className="text-xs text-l-text-3 dark:text-d-text-3">PNG/JPG recommended. New image replaces current logo.</p>
+                    <p className="text-xs text-l-text-3 dark:text-d-text-3">{t('form.logoHint')}</p>
                   </div>
                 </div>
               </div>
@@ -974,11 +987,11 @@ export default function CompaniesPage() {
               <div className="space-y-4">
                 <h3 className="text-sm font-semibold text-l-text-2 dark:text-d-text-2 flex items-center gap-2">
                   <Building2 className="size-4" />
-                  Basic Information
+                  {t('form.basicInfo')}
                 </h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="space-y-2">
-                    <Label htmlFor="edit-name">Company Name *</Label>
+                    <Label htmlFor="edit-name">{t('fields.name')} *</Label>
                     <div className="relative">
                       <Building2 className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
                       <Input
@@ -988,14 +1001,14 @@ export default function CompaniesPage() {
                           setEditFormData({ ...editFormData, name: e.target.value })
                         }
                         className="pl-10"
-                        placeholder="Company Inc."
+                        placeholder={t('form.namePlaceholder')}
                       />
                     </div>
-                    <p className="text-xs text-l-text-3 dark:text-d-text-3">The display name of the company</p>
+                    <p className="text-xs text-l-text-3 dark:text-d-text-3">{t('form.nameHint')}</p>
                   </div>
 
                   <div className="space-y-2">
-                    <Label htmlFor="edit-legal-name">Legal Name *</Label>
+                    <Label htmlFor="edit-legal-name">{t('fields.legalName')} *</Label>
                     <div className="relative">
                       <FileText className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
                       <Input
@@ -1005,14 +1018,14 @@ export default function CompaniesPage() {
                           setEditFormData({ ...editFormData, legal_name: e.target.value })
                         }
                         className="pl-10"
-                        placeholder="Company Inc. SARL"
+                        placeholder={t('form.legalNamePlaceholder')}
                       />
                     </div>
-                    <p className="text-xs text-l-text-3 dark:text-d-text-3">Official registered name</p>
+                    <p className="text-xs text-l-text-3 dark:text-d-text-3">{t('form.legalNameHint')}</p>
                   </div>
 
                   <div className="space-y-2">
-                    <Label htmlFor="edit-abbreviation">Abbreviation *</Label>
+                    <Label htmlFor="edit-abbreviation">{t('fields.abbreviation')} *</Label>
                     <div className="relative">
                       <Hash className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
                       <Input
@@ -1026,7 +1039,7 @@ export default function CompaniesPage() {
                         maxLength={10}
                       />
                     </div>
-                    <p className="text-xs text-l-text-3 dark:text-d-text-3">Short code (max 10 characters)</p>
+                    <p className="text-xs text-l-text-3 dark:text-d-text-3">{t('form.abbreviationHint')}</p>
                   </div>
                 </div>
               </div>
@@ -1035,11 +1048,11 @@ export default function CompaniesPage() {
               <div className="space-y-4">
                 <h3 className="text-sm font-semibold text-l-text-2 dark:text-d-text-2 flex items-center gap-2">
                   <Mail className="size-4" />
-                  Contact Information
+                  {t('form.contactInfo')}
                 </h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="space-y-2">
-                    <Label htmlFor="edit-email">Email *</Label>
+                    <Label htmlFor="edit-email">{t('fields.email')} *</Label>
                     <div className="relative">
                       <Mail className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
                       <Input
@@ -1050,13 +1063,13 @@ export default function CompaniesPage() {
                           setEditFormData({ ...editFormData, email: e.target.value })
                         }
                         className="pl-10"
-                        placeholder="contact@company.com"
+                        placeholder={t('form.emailPlaceholder')}
                       />
                     </div>
                   </div>
 
                   <div className="space-y-2">
-                    <Label htmlFor="edit-phone">Phone *</Label>
+                    <Label htmlFor="edit-phone">{t('fields.phone')} *</Label>
                     <div className="relative">
                       <Phone className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
                       <Input
@@ -1072,7 +1085,7 @@ export default function CompaniesPage() {
                   </div>
 
                   <div className="space-y-2">
-                    <Label htmlFor="edit-city">City *</Label>
+                    <Label htmlFor="edit-city">{t('fields.city')} *</Label>
                     <div className="relative">
                       <MapPin className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3 z-10 pointer-events-none" />
                       <Select
@@ -1082,7 +1095,7 @@ export default function CompaniesPage() {
                         }
                       >
                         <SelectTrigger id="edit-city" className="pl-10">
-                          <SelectValue placeholder="Select a city" />
+                          <SelectValue placeholder={t('form.cityPlaceholder')} />
                         </SelectTrigger>
                         <SelectContent>
                           {TUNISIA_CITIES.map((city) => (
@@ -1093,11 +1106,11 @@ export default function CompaniesPage() {
                         </SelectContent>
                       </Select>
                     </div>
-                    <p className="text-xs text-l-text-3 dark:text-d-text-3">Select from Tunisia governorates</p>
+                    <p className="text-xs text-l-text-3 dark:text-d-text-3">{t('form.cityHint')}</p>
                   </div>
 
                   <div className="space-y-2">
-                    <Label htmlFor="edit-address">Address</Label>
+                    <Label htmlFor="edit-address">{t('fields.address')}</Label>
                     <div className="relative">
                       <Building2 className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
                       <Input
@@ -1107,10 +1120,10 @@ export default function CompaniesPage() {
                           setEditFormData({ ...editFormData, address: e.target.value })
                         }
                         className="pl-10"
-                        placeholder="123 Business Street"
+                        placeholder={t('form.addressPlaceholder')}
                       />
                     </div>
-                    <p className="text-xs text-l-text-3 dark:text-d-text-3">Optional street address</p>
+                    <p className="text-xs text-l-text-3 dark:text-d-text-3">{t('form.addressHint')}</p>
                   </div>
                 </div>
               </div>
@@ -1119,11 +1132,11 @@ export default function CompaniesPage() {
               <div className="space-y-4">
                 <h3 className="text-sm font-semibold text-l-text-2 dark:text-d-text-2 flex items-center gap-2">
                   <FileText className="size-4" />
-                  Legal & Banking Information (Optional)
+                  {t('form.legalOptional')}
                 </h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="space-y-2">
-                    <Label htmlFor="edit-matricule">Matricule Fiscale</Label>
+                    <Label htmlFor="edit-matricule">{t('fields.matriculeFiscale')}</Label>
                     <div className="relative">
                       <Hash className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
                       <Input
@@ -1139,7 +1152,7 @@ export default function CompaniesPage() {
                   </div>
 
                   <div className="space-y-2">
-                    <Label htmlFor="edit-registre">Registre Commerce</Label>
+                    <Label htmlFor="edit-registre">{t('fields.registreCommerce')}</Label>
                     <div className="relative">
                       <FileText className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
                       <Input
@@ -1155,7 +1168,7 @@ export default function CompaniesPage() {
                   </div>
 
                   <div className="space-y-2">
-                    <Label htmlFor="edit-activity-code">Activity Code</Label>
+                    <Label htmlFor="edit-activity-code">{t('fields.activityCode')}</Label>
                     <div className="relative">
                       <Briefcase className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
                       <Input
@@ -1165,13 +1178,13 @@ export default function CompaniesPage() {
                           setEditFormData({ ...editFormData, activity_code: e.target.value })
                         }
                         className="pl-10 font-mono"
-                        placeholder="NAF/APE code"
+                        placeholder={t('form.activityCodePlaceholder')}
                       />
                     </div>
                   </div>
 
                   <div className="space-y-2">
-                    <Label htmlFor="edit-bank">Bank Name</Label>
+                    <Label htmlFor="edit-bank">{t('fields.bankName')}</Label>
                     <div className="relative">
                       <Landmark className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
                       <Input
@@ -1181,13 +1194,13 @@ export default function CompaniesPage() {
                           setEditFormData({ ...editFormData, bank_name: e.target.value })
                         }
                         className="pl-10"
-                        placeholder="Bank of Tunisia"
+                        placeholder={t('form.bankNamePlaceholder')}
                       />
                     </div>
                   </div>
 
                   <div className="space-y-2">
-                    <Label htmlFor="edit-rib">RIB</Label>
+                    <Label htmlFor="edit-rib">{t('fields.rib')}</Label>
                     <div className="relative">
                       <CreditCard className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
                       <Input
@@ -1201,14 +1214,14 @@ export default function CompaniesPage() {
                         maxLength={20}
                       />
                     </div>
-                    <p className="text-xs text-l-text-3 dark:text-d-text-3">20-digit bank account number</p>
+                    <p className="text-xs text-l-text-3 dark:text-d-text-3">{t('form.ribHint')}</p>
                   </div>
                 </div>
               </div>
 
               {/* Invoice footer — printed at the bottom of every generated invoice */}
               <div className="space-y-2 pt-4 border-t">
-                <Label htmlFor="edit-invoice-footer">Invoice Footer</Label>
+                <Label htmlFor="edit-invoice-footer">{t('fields.invoiceFooter')}</Label>
                 <Textarea
                   id="edit-invoice-footer"
                   value={editFormData.invoice_footer || ''}
@@ -1216,10 +1229,10 @@ export default function CompaniesPage() {
                     setEditFormData({ ...editFormData, invoice_footer: e.target.value })
                   }
                   rows={2}
-                  placeholder="e.g. Merci pour votre confiance. Paiement à réception."
+                  placeholder={t('form.invoiceFooterPlaceholder')}
                 />
                 <p className="text-xs text-l-text-3 dark:text-d-text-3">
-                  Shown at the bottom of every generated invoice (terms, legal mentions, thank-you note…).
+                  {t('form.invoiceFooterHint')}
                 </p>
               </div>
 
@@ -1227,14 +1240,14 @@ export default function CompaniesPage() {
               <div className="flex flex-col sm:flex-row gap-3 pt-4 border-t">
                 <Button onClick={handleSaveEdit} className="flex-1 gap-2">
                   <Pencil className="size-4" />
-                  Save Changes
+                  {t('common:actions.saveChanges')}
                 </Button>
                 <Button
                   variant="outline"
                   onClick={() => handleEditDialogChange(false)}
                   className="flex-1"
                 >
-                  Cancel
+                  {t('common:actions.cancel')}
                 </Button>
               </div>
             </div>
@@ -1253,22 +1266,25 @@ export default function CompaniesPage() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle className="text-red-600 dark:text-red-500">
-              Delete company — this cannot be undone
+              {t('delete.title')}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              This permanently deletes <strong>{companyToDelete?.name}</strong> and{' '}
-              <strong>all of its data</strong> — brands, sales channels, products,
-              inventory, orders, clients, promotions, roles and its staff accounts.
-              There is no way to recover it.
+              <Trans
+                t={t}
+                i18nKey="delete.message"
+                values={{ name: companyToDelete?.name ?? '' }}
+                components={{ b: <strong /> }}
+              />
             </AlertDialogDescription>
           </AlertDialogHeader>
           <div className="space-y-1.5">
             <p className="text-xs text-muted-foreground">
-              Type{' '}
-              <span className="font-mono font-semibold text-foreground">
-                {companyToDelete?.name}
-              </span>{' '}
-              to confirm
+              <Trans
+                t={t}
+                i18nKey="delete.typeToConfirm"
+                values={{ name: companyToDelete?.name ?? '' }}
+                components={{ mono: <span className="font-mono font-semibold text-foreground" /> }}
+              />
             </p>
             <Input
               value={deleteConfirmText}
@@ -1279,7 +1295,7 @@ export default function CompaniesPage() {
             />
           </div>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{t('common:actions.cancel')}</AlertDialogCancel>
             <AlertDialogAction
               onClick={confirmDelete}
               disabled={
@@ -1287,7 +1303,7 @@ export default function CompaniesPage() {
               }
               className="bg-red-600 hover:bg-red-700 disabled:pointer-events-none disabled:opacity-50"
             >
-              Delete Company
+              {t('delete.confirm')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -1298,17 +1314,25 @@ export default function CompaniesPage() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {companyToToggle?.is_active ? 'Deactivate' : 'Activate'} Company
+              {companyToToggle?.is_active ? t('toggle.deactivateTitle') : t('toggle.activateTitle')}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to {companyToToggle?.is_active ? 'deactivate' : 'activate'}{' '}
-              <strong>{companyToToggle?.name}</strong>?
+              <Trans
+                t={t}
+                i18nKey={
+                  companyToToggle?.is_active
+                    ? 'toggle.deactivateConfirm'
+                    : 'toggle.activateConfirm'
+                }
+                values={{ name: companyToToggle?.name ?? '' }}
+                components={{ b: <strong /> }}
+              />
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{t('common:actions.cancel')}</AlertDialogCancel>
             <AlertDialogAction onClick={confirmToggleStatus}>
-              {companyToToggle?.is_active ? 'Deactivate' : 'Activate'}
+              {companyToToggle?.is_active ? t('actions.deactivate') : t('actions.activate')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -1319,7 +1343,7 @@ export default function CompaniesPage() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle className="text-green-600 dark:text-green-500">
-              ✓ Success!
+              ✓ {t('feedback.successTitle')}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {successMessage}
@@ -1327,7 +1351,7 @@ export default function CompaniesPage() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogAction onClick={() => setSuccessDialog(false)}>
-              OK
+              {t('feedback.ok')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -1338,7 +1362,7 @@ export default function CompaniesPage() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle className="text-red-600 dark:text-red-500">
-              ✗ Error
+              ✗ {t('feedback.errorTitle')}
             </AlertDialogTitle>
             <AlertDialogDescription className="whitespace-pre-line">
               {errorMessage}
@@ -1346,7 +1370,7 @@ export default function CompaniesPage() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogAction onClick={() => setErrorDialog(false)}>
-              OK
+              {t('feedback.ok')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

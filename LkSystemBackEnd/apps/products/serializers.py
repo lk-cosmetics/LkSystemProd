@@ -5,6 +5,7 @@ DRF Serializers for the simplified Product model.
 
 import json
 
+from django.utils.translation import gettext as _, pgettext
 from rest_framework import serializers
 from decimal import Decimal
 
@@ -111,7 +112,7 @@ class ProductSerializer(serializers.ModelSerializer):
             result.append({
                 'product_id': item['product_id'],
                 'quantity': item['quantity'],
-                'product_name': p.name if p else '(deleted)',
+                'product_name': p.name if p else pgettext('deleted product name', '(deleted)'),
                 'product_image': p.image_url if p else '',
                 'product_barcode': p.barcode if p else '',
             })
@@ -160,7 +161,7 @@ class ProductSerializer(serializers.ModelSerializer):
                 )
             except (ValueError, TypeError):
                 raise serializers.ValidationError(
-                    {'pack_items': 'Invalid pack_items JSON.'}
+                    {'pack_items': _('Invalid pack_items JSON.')}
                 )
 
         is_pack = attrs.get('is_pack', getattr(self.instance, 'is_pack', False))
@@ -180,14 +181,14 @@ class ProductSerializer(serializers.ModelSerializer):
         if is_pack:
             if not pack_items or not isinstance(pack_items, list) or len(pack_items) == 0:
                 raise serializers.ValidationError({
-                    'pack_items': 'A pack must have at least one item.'
+                    'pack_items': _('A pack must have at least one item.')
                 })
             # Validate structure
             serializer = PackItemSerializer(data=pack_items, many=True)
             serializer.is_valid(raise_exception=True)
         elif pack_items:
             raise serializers.ValidationError({
-                'pack_items': 'pack_items must be empty when is_pack is False.'
+                'pack_items': _('pack_items must be empty when is_pack is False.')
             })
 
         # Categories can only be linked within the product's own brand — a
@@ -203,10 +204,9 @@ class ProductSerializer(serializers.ModelSerializer):
                 ]
                 if cross_brand:
                     raise serializers.ValidationError({
-                        'categories': (
-                            "These categories belong to a different brand: "
-                            + ", ".join(cross_brand)
-                        )
+                        'categories': _(
+                            'These categories belong to a different brand: %(categories)s'
+                        ) % {'categories': ', '.join(cross_brand)}
                     })
 
         return attrs

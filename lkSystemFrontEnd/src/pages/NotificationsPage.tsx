@@ -11,6 +11,9 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { useTranslation } from 'react-i18next';
+import i18n from '@/i18n';
+import { formatDate } from '@/i18n/format';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -39,17 +42,18 @@ const PAGE_SIZE = 20;
 
 type ReadFilter = 'all' | 'unread' | 'read';
 
-const CATEGORY_META: Record<
+// ``labelKey`` is a ``notifications`` namespace key, translated at render.
+const CATEGORY_META = {
+  order: { labelKey: 'categories.order', variant: 'default' },
+  sync: { labelKey: 'categories.sync', variant: 'secondary' },
+  stock: { labelKey: 'categories.stock', variant: 'destructive' },
+  return: { labelKey: 'categories.return', variant: 'outline' },
+  exchange: { labelKey: 'categories.exchange', variant: 'outline' },
+  system: { labelKey: 'categories.system', variant: 'secondary' },
+} as const satisfies Record<
   NotificationCategory,
-  { label: string; variant: 'default' | 'secondary' | 'destructive' | 'outline' }
-> = {
-  order: { label: 'Order', variant: 'default' },
-  sync: { label: 'Sync', variant: 'secondary' },
-  stock: { label: 'Stock', variant: 'destructive' },
-  return: { label: 'Return', variant: 'outline' },
-  exchange: { label: 'Exchange', variant: 'outline' },
-  system: { label: 'System', variant: 'secondary' },
-};
+  { labelKey: string; variant: 'default' | 'secondary' | 'destructive' | 'outline' }
+>;
 
 const PRIORITY_DOT: Record<NotificationPriority, string> = {
   urgent: 'bg-red-500',
@@ -58,22 +62,26 @@ const PRIORITY_DOT: Record<NotificationPriority, string> = {
   low: 'bg-l-bg-3 dark:bg-d-bg-3',
 };
 
-/** Dependency-free relative time ("just now", "5m ago", "3d ago", or a date). */
+/**
+ * Dependency-free relative time ("just now", "5m ago", "3d ago", or a date),
+ * in the interface language at the time it is rendered.
+ */
 function formatRelativeTime(iso: string): string {
   const then = new Date(iso).getTime();
   if (Number.isNaN(then)) return '';
   const sec = Math.round((Date.now() - then) / 1000);
-  if (sec < 60) return 'just now';
+  if (sec < 60) return i18n.t('notifications:time.justNow');
   const min = Math.round(sec / 60);
-  if (min < 60) return `${min}m ago`;
+  if (min < 60) return i18n.t('notifications:time.minutesAgo', { value: min });
   const hr = Math.round(min / 60);
-  if (hr < 24) return `${hr}h ago`;
+  if (hr < 24) return i18n.t('notifications:time.hoursAgo', { value: hr });
   const day = Math.round(hr / 24);
-  if (day < 7) return `${day}d ago`;
-  return new Date(iso).toLocaleDateString();
+  if (day < 7) return i18n.t('notifications:time.daysAgo', { value: day });
+  return formatDate(iso);
 }
 
 export default function NotificationsPage() {
+  const { t } = useTranslation(['notifications', 'common']);
   const navigate = useNavigate();
 
   const [readFilter, setReadFilter] = useState<ReadFilter>('all');
@@ -117,7 +125,7 @@ export default function NotificationsPage() {
 
   const handleMarkRead = (id: number) => {
     markRead.mutate(id, {
-      onError: () => toast.error('Could not mark the notification as read.'),
+      onError: () => toast.error(t('toasts.markReadFailed')),
     });
   };
 
@@ -126,10 +134,10 @@ export default function NotificationsPage() {
       onSuccess: result =>
         toast.success(
           result.updated > 0
-            ? `Marked ${result.updated} notification${result.updated === 1 ? '' : 's'} as read.`
-            : 'No unread notifications.'
+            ? t('toasts.markedRead', { count: result.updated })
+            : t('toasts.noneUnread')
         ),
-      onError: () => toast.error('Could not mark all notifications as read.'),
+      onError: () => toast.error(t('toasts.markAllFailed')),
     });
   };
 
@@ -143,10 +151,13 @@ export default function NotificationsPage() {
   }: {
     notification: NotificationItem;
   }) => {
-    const meta = CATEGORY_META[notification.category] ?? {
-      label: notification.category,
-      variant: 'secondary' as const,
-    };
+    // Unknown categories (newer server) show their raw code.
+    const known = CATEGORY_META[notification.category] as
+      | (typeof CATEGORY_META)[NotificationCategory]
+      | undefined;
+    const meta = known
+      ? { label: t(known.labelKey), variant: known.variant }
+      : { label: notification.category, variant: 'secondary' as const };
     const clickable = Boolean(notification.link_url);
 
     return (
@@ -177,7 +188,9 @@ export default function NotificationsPage() {
                 {(notification.priority === 'urgent' ||
                   notification.priority === 'high') && (
                   <Badge variant="destructive" className="text-xs capitalize">
-                    {notification.priority}
+                    {notification.priority === 'urgent'
+                      ? t('priority.urgent')
+                      : t('priority.high')}
                   </Badge>
                 )}
               </div>
@@ -205,7 +218,7 @@ export default function NotificationsPage() {
                   className="h-8 text-xs gap-1"
                 >
                   <Check className="size-3" />
-                  Mark as read
+                  {t('card.markRead')}
                 </Button>
               </div>
             )}
@@ -222,15 +235,15 @@ export default function NotificationsPage() {
         <div>
           <div className="flex items-center gap-3">
             <Bell className="size-8 text-primary" />
-            <h1 className="text-3xl font-bold tracking-tight">Notifications</h1>
+            <h1 className="text-3xl font-bold tracking-tight">{t('page.title')}</h1>
             {unreadCount > 0 && (
               <Badge variant="destructive" className="text-sm">
-                {unreadCount} new
+                {t('page.newCount', { count: unreadCount })}
               </Badge>
             )}
           </div>
           <p className="text-l-text-2 dark:text-d-text-2 mt-2">
-            Stay updated with your system activities
+            {t('page.subtitle')}
           </p>
         </div>
 
@@ -248,7 +261,7 @@ export default function NotificationsPage() {
             ) : (
               <CheckCheck className="size-4" />
             )}
-            Mark all read
+            {t('page.markAllRead')}
           </Button>
         </div>
       </div>
@@ -258,24 +271,24 @@ export default function NotificationsPage() {
         <div className="flex flex-wrap items-center gap-4">
           <div className="flex items-center gap-2">
             <Filter className="size-4 text-l-text-3 dark:text-d-text-3" />
-            <span className="text-sm font-medium">Filter by type:</span>
+            <span className="text-sm font-medium">{t('page.filterByType')}</span>
           </div>
           <Select value={category} onValueChange={changeCategory}>
             <SelectTrigger className="w-40">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">All Types</SelectItem>
-              <SelectItem value="order">Order</SelectItem>
-              <SelectItem value="sync">Synchronization</SelectItem>
-              <SelectItem value="stock">Stock</SelectItem>
-              <SelectItem value="return">Return</SelectItem>
-              <SelectItem value="exchange">Exchange</SelectItem>
-              <SelectItem value="system">System</SelectItem>
+              <SelectItem value="all">{t('categories.all')}</SelectItem>
+              <SelectItem value="order">{t('categories.order')}</SelectItem>
+              <SelectItem value="sync">{t('categories.syncLong')}</SelectItem>
+              <SelectItem value="stock">{t('categories.stock')}</SelectItem>
+              <SelectItem value="return">{t('categories.return')}</SelectItem>
+              <SelectItem value="exchange">{t('categories.exchange')}</SelectItem>
+              <SelectItem value="system">{t('categories.system')}</SelectItem>
             </SelectContent>
           </Select>
           <div className="text-sm text-l-text-3 dark:text-d-text-3">
-            {totalCount} notification{totalCount === 1 ? '' : 's'}
+            {t('page.count', { count: totalCount })}
           </div>
           {isFetching && (
             <Loader2 className="size-4 animate-spin text-l-text-3 dark:text-d-text-3" />
@@ -286,11 +299,13 @@ export default function NotificationsPage() {
       {/* Read-state filter (drives the `is_read` query param) */}
       <Tabs value={readFilter} onValueChange={changeReadFilter} className="w-full">
         <TabsList className="grid w-full max-w-md grid-cols-3">
-          <TabsTrigger value="all">All</TabsTrigger>
+          <TabsTrigger value="all">{t('tabs.all')}</TabsTrigger>
           <TabsTrigger value="unread">
-            Unread{unreadCount > 0 ? ` (${unreadCount})` : ''}
+            {unreadCount > 0
+              ? t('tabs.unreadWithCount', { value: unreadCount })
+              : t('tabs.unread')}
           </TabsTrigger>
-          <TabsTrigger value="read">Read</TabsTrigger>
+          <TabsTrigger value="read">{t('tabs.read')}</TabsTrigger>
         </TabsList>
       </Tabs>
 
@@ -303,17 +318,17 @@ export default function NotificationsPage() {
           <Card className="p-12 text-center">
             <Loader2 className="size-10 mx-auto mb-4 animate-spin text-primary" />
             <p className="text-l-text-2 dark:text-d-text-2">
-              Loading notifications…
+              {t('states.loading')}
             </p>
           </Card>
         ) : isError ? (
           <Card className="p-12 text-center">
             <AlertTriangle className="size-12 mx-auto mb-4 text-destructive" />
             <p className="text-l-text-2 dark:text-d-text-2 font-medium mb-2">
-              Could not load notifications
+              {t('states.loadFailed')}
             </p>
             <Button variant="outline" size="sm" onClick={() => refetch()}>
-              Try again
+              {t('common:actions.retry')}
             </Button>
           </Card>
         ) : notifications.length > 0 ? (
@@ -327,17 +342,17 @@ export default function NotificationsPage() {
           <Card className="p-12 text-center">
             <CheckCheck className="size-12 mx-auto mb-4 text-green-500" />
             <p className="text-l-text-2 dark:text-d-text-2 font-medium mb-2">
-              All caught up!
+              {t('states.allCaughtUp')}
             </p>
             <p className="text-sm text-l-text-3 dark:text-d-text-3">
-              You have no unread notifications
+              {t('states.noUnread')}
             </p>
           </Card>
         ) : (
           <Card className="p-12 text-center">
             <Bell className="size-12 mx-auto mb-4 text-l-text-3 dark:text-d-text-3" />
             <p className="text-l-text-2 dark:text-d-text-2">
-              No notifications found
+              {t('states.empty')}
             </p>
           </Card>
         )}
@@ -347,7 +362,7 @@ export default function NotificationsPage() {
       {!isLoading && !isError && totalCount > PAGE_SIZE && (
         <div className="flex items-center justify-between">
           <span className="text-sm text-l-text-3 dark:text-d-text-3">
-            Page {page} of {totalPages}
+            {t('common:pagination.pageOf', { page, pages: totalPages })}
           </span>
           <div className="flex items-center gap-2">
             <Button
@@ -358,7 +373,7 @@ export default function NotificationsPage() {
               className="gap-1"
             >
               <ChevronLeft className="size-4" />
-              Previous
+              {t('common:actions.previous')}
             </Button>
             <Button
               variant="outline"
@@ -367,7 +382,7 @@ export default function NotificationsPage() {
               disabled={!hasNext || isFetching}
               className="gap-1"
             >
-              Next
+              {t('common:actions.next')}
               <ChevronRight className="size-4" />
             </Button>
           </div>

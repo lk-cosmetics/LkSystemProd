@@ -77,10 +77,14 @@ import type { UserListItem, CompanyListItem, Brand, SalesChannel, PaginatedRespo
 import { Checkbox } from '@/components/ui/checkbox';
 import { useDebounce } from '@/hooks';
 import { toast } from 'sonner';
+import { useTranslation } from 'react-i18next';
+import { Trans } from '@/i18n/Trans';
 import { getMediaUrl } from '@/utils/helpers';
+import { formatDate } from '@/i18n/format';
 
 export default function UsersPage() {
   const navigate = useNavigate();
+  const { t } = useTranslation(['users', 'common']);
 
   // Data states
   const [users, setUsers] = useState<UserListItem[]>([]);
@@ -155,7 +159,7 @@ export default function UsersPage() {
         });
       } catch (error) {
         console.error('Failed to fetch users:', error);
-        toast.error('Failed to load users');
+        toast.error(t('list.loadFailed'));
         setUsers([]);
       } finally {
         setIsLoading(false);
@@ -212,11 +216,11 @@ export default function UsersPage() {
     setIsActioning(true);
     try {
       await userService.deleteUser(userToDelete.id);
-      toast.success(`User ${userToDelete.full_name} deleted successfully`);
+      toast.success(t('list.deleted', { name: userToDelete.full_name }));
       fetchUsers(pagination.page);
     } catch (error) {
       console.error('Failed to delete user:', error);
-      toast.error('Failed to delete user');
+      toast.error(t('list.deleteFailed'));
     } finally {
       setIsActioning(false);
       setDeleteDialogOpen(false);
@@ -238,12 +242,15 @@ export default function UsersPage() {
         userToToggle.id,
         userToToggle.is_active
       );
-      const action = userToToggle.is_active ? 'deactivated' : 'activated';
-      toast.success(`User ${userToToggle.full_name} ${action} successfully`);
+      toast.success(
+        userToToggle.is_active
+          ? t('list.deactivated', { name: userToToggle.full_name })
+          : t('list.activated', { name: userToToggle.full_name })
+      );
       fetchUsers(pagination.page);
     } catch (error) {
       console.error('Failed to toggle user status:', error);
-      toast.error('Failed to update user status');
+      toast.error(t('shared.statusUpdateFailed'));
     } finally {
       setIsActioning(false);
       setStatusDialogOpen(false);
@@ -307,13 +314,13 @@ export default function UsersPage() {
 
   const handleSendInvite = async () => {
     if (!inviteEmail || !inviteRoleId || !inviteCompanyId) {
-      toast.error('Please fill in email, role, and company');
+      toast.error(t('invite.missingFields'));
       return;
     }
     // Operational roles (Employee/Cashier) must be pinned to a sales point.
     const selectedRole = roles.find(r => String(r.id) === inviteRoleId);
     if (selectedRole?.requires_sales_point && !inviteSalesChannelId) {
-      toast.error('This role works at a single sales point — pick a sales channel.');
+      toast.error(t('invite.salesPointRequired'));
       return;
     }
 
@@ -326,7 +333,7 @@ export default function UsersPage() {
         brand_ids: inviteBrandIds.length > 0 ? inviteBrandIds : undefined,
         sales_channel_id: inviteSalesChannelId ? parseInt(inviteSalesChannelId) : undefined,
       });
-      toast.success(`Invitation sent to ${inviteEmail}`);
+      toast.success(t('invite.sent', { email: inviteEmail }));
       setInviteDialogOpen(false);
     } catch (error: any) {
       const detail = error?.response?.data;
@@ -334,9 +341,9 @@ export default function UsersPage() {
         const messages = Object.entries(detail)
           .map(([key, val]) => `${key}: ${Array.isArray(val) ? val.join(', ') : val}`)
           .join('\n');
-        toast.error(messages || 'Failed to send invitation');
+        toast.error(messages || t('invite.failed'));
       } else {
-        toast.error('Failed to send invitation');
+        toast.error(t('invite.failed'));
       }
     } finally {
       setIsInviting(false);
@@ -365,21 +372,21 @@ export default function UsersPage() {
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-3xl font-bold tracking-tight">
-              Users Management
+              {t('list.title')}
             </h1>
             <p className="text-l-text-2 dark:text-d-text-2 mt-2">
-              Manage user accounts, roles, and permissions
+              {t('list.subtitle')}
             </p>
           </div>
           <div className="flex gap-2">
             <Button variant="outline" className="gap-2" onClick={openInviteDialog}>
               <Send className="size-4" />
-              Invite User
+              {t('list.inviteUser')}
             </Button>
             <Button asChild className="gap-2">
               <Link to="/dashboard/add-user">
                 <UserPlus className="size-4" />
-                Add User
+                {t('list.addUser')}
               </Link>
             </Button>
           </div>
@@ -392,7 +399,7 @@ export default function UsersPage() {
             <div className="flex-1 relative">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
               <Input
-                placeholder="Search by name, email, or matricule..."
+                placeholder={t('list.searchPlaceholder')}
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
                 className="pl-10"
@@ -403,10 +410,10 @@ export default function UsersPage() {
             <Select value={roleFilter} onValueChange={setRoleFilter}>
               <SelectTrigger className="w-full md:w-[180px]">
                 <Filter className="size-4 mr-2" />
-                <SelectValue placeholder="Filter by role" />
+                <SelectValue placeholder={t('list.filterByRole')} />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Roles</SelectItem>
+                <SelectItem value="all">{t('list.allRoles')}</SelectItem>
                 {roles.map(role => (
                   <SelectItem key={role.id} value={role.id.toString()}>
                     {role.name}
@@ -419,12 +426,12 @@ export default function UsersPage() {
             <Select value={statusFilter} onValueChange={setStatusFilter}>
               <SelectTrigger className="w-full md:w-[180px]">
                 <Filter className="size-4 mr-2" />
-                <SelectValue placeholder="Filter by status" />
+                <SelectValue placeholder={t('list.filterByStatus')} />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Status</SelectItem>
-                <SelectItem value="active">Active</SelectItem>
-                <SelectItem value="inactive">Inactive</SelectItem>
+                <SelectItem value="all">{t('list.allStatuses')}</SelectItem>
+                <SelectItem value="active">{t('common:states.active')}</SelectItem>
+                <SelectItem value="inactive">{t('common:states.inactive')}</SelectItem>
               </SelectContent>
             </Select>
 
@@ -432,10 +439,10 @@ export default function UsersPage() {
             <Select value={companyFilter} onValueChange={setCompanyFilter}>
               <SelectTrigger className="w-full md:w-[180px]">
                 <Building2 className="size-4 mr-2" />
-                <SelectValue placeholder="Filter by company" />
+                <SelectValue placeholder={t('list.filterByCompany')} />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Companies</SelectItem>
+                <SelectItem value="all">{t('list.allCompanies')}</SelectItem>
                 {companies.map(company => (
                   <SelectItem key={company.id} value={company.id.toString()}>
                     {company.name}
@@ -447,7 +454,7 @@ export default function UsersPage() {
 
           <div className="mt-4 flex items-center gap-2 text-sm text-l-text-2 dark:text-d-text-2">
             <span>
-              Showing {users.length} of {pagination.count} users
+              {t('list.showing', { shown: users.length, count: pagination.count })}
             </span>
           </div>
         </Card>
@@ -458,13 +465,13 @@ export default function UsersPage() {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>User</TableHead>
-              <TableHead>Matricule</TableHead>
-              <TableHead>Role</TableHead>
-              <TableHead>Company</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead>Joined</TableHead>
-              <TableHead className="text-right">Actions</TableHead>
+              <TableHead>{t('fields.user')}</TableHead>
+              <TableHead>{t('fields.matricule')}</TableHead>
+              <TableHead>{t('fields.role')}</TableHead>
+              <TableHead>{t('common:fields.company')}</TableHead>
+              <TableHead>{t('common:fields.status')}</TableHead>
+              <TableHead>{t('fields.joined')}</TableHead>
+              <TableHead className="text-right">{t('common:fields.actions')}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -473,7 +480,7 @@ export default function UsersPage() {
                 <TableCell colSpan={7} className="text-center py-8">
                   <div className="flex items-center justify-center gap-2">
                     <Loader2 className="size-5 animate-spin" />
-                    <span>Loading users...</span>
+                    <span>{t('list.loading')}</span>
                   </div>
                 </TableCell>
               </TableRow>
@@ -483,7 +490,7 @@ export default function UsersPage() {
                   colSpan={7}
                   className="text-center py-8 text-l-text-2 dark:text-d-text-2"
                 >
-                  No users found
+                  {t('list.empty')}
                 </TableCell>
               </TableRow>
             ) : (
@@ -521,10 +528,10 @@ export default function UsersPage() {
                   <TableCell>
                     <Badge
                       variant={getRoleBadgeVariant(user.role_name)}
-                      className="capitalize"
+                      className={user.role_name ? 'capitalize' : undefined}
                     >
                       <Shield className="size-3 mr-1" />
-                      {user.role_name || 'No role'}
+                      {user.role_name || t('shared.noRole')}
                     </Badge>
                   </TableCell>
 
@@ -545,7 +552,7 @@ export default function UsersPage() {
                   {/* Status */}
                   <TableCell>
                     <Badge variant={user.is_active ? 'default' : 'destructive'}>
-                      {user.is_active ? 'Active' : 'Inactive'}
+                      {user.is_active ? t('common:states.active') : t('common:states.inactive')}
                     </Badge>
                   </TableCell>
 
@@ -553,7 +560,7 @@ export default function UsersPage() {
                   <TableCell>
                     <div className="flex items-center gap-2 text-sm text-l-text-2 dark:text-d-text-2">
                       <Calendar className="size-3" />
-                      {new Date(user.date_joined).toLocaleDateString()}
+                      {formatDate(user.date_joined)}
                     </div>
                   </TableCell>
 
@@ -566,27 +573,27 @@ export default function UsersPage() {
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
-                        <DropdownMenuLabel>Actions</DropdownMenuLabel>
+                        <DropdownMenuLabel>{t('common:fields.actions')}</DropdownMenuLabel>
                         <DropdownMenuSeparator />
                         <DropdownMenuItem onClick={() => handleView(user)}>
                           <Eye className="size-4 mr-2" />
-                          Quick View
+                          {t('list.quickView')}
                         </DropdownMenuItem>
                         <DropdownMenuItem
                           onClick={() => handleViewDetails(user)}
                         >
                           <Eye className="size-4 mr-2" />
-                          View Details
+                          {t('shared.viewDetails')}
                         </DropdownMenuItem>
                         <DropdownMenuItem onClick={() => handleEdit(user)}>
                           <Pencil className="size-4 mr-2" />
-                          Edit User
+                          {t('shared.editUser')}
                         </DropdownMenuItem>
                         <DropdownMenuItem
                           onClick={() => handleChangePassword(user)}
                         >
                           <Key className="size-4 mr-2" />
-                          Reset Password
+                          {t('shared.resetPassword')}
                         </DropdownMenuItem>
                         <DropdownMenuItem
                           onClick={() => handleToggleStatus(user)}
@@ -594,12 +601,12 @@ export default function UsersPage() {
                           {user.is_active ? (
                             <>
                               <UserX className="size-4 mr-2" />
-                              Deactivate
+                              {t('shared.deactivate')}
                             </>
                           ) : (
                             <>
                               <UserCheck className="size-4 mr-2" />
-                              Activate
+                              {t('shared.activate')}
                             </>
                           )}
                         </DropdownMenuItem>
@@ -609,7 +616,7 @@ export default function UsersPage() {
                           className="text-red-600 dark:text-red-400"
                         >
                           <Trash2 className="size-4 mr-2" />
-                          Delete User
+                          {t('list.deleteUser')}
                         </DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
@@ -624,7 +631,10 @@ export default function UsersPage() {
         {!isLoading && pagination.count > 0 && (
           <div className="flex items-center justify-between px-4 py-3 border-t">
             <p className="text-sm text-l-text-2 dark:text-d-text-2">
-              Page {pagination.page} of {Math.ceil(pagination.count / 10)}
+              {t('common:pagination.pageOf', {
+                page: pagination.page,
+                pages: Math.ceil(pagination.count / 10),
+              })}
             </p>
             <div className="flex gap-2">
               <Button
@@ -634,7 +644,7 @@ export default function UsersPage() {
                 disabled={!pagination.hasPrevious}
               >
                 <ChevronLeft className="size-4 mr-1" />
-                Previous
+                {t('common:actions.previous')}
               </Button>
               <Button
                 variant="outline"
@@ -642,7 +652,7 @@ export default function UsersPage() {
                 onClick={() => fetchUsers(pagination.page + 1)}
                 disabled={!pagination.hasNext}
               >
-                Next
+                {t('common:actions.next')}
                 <ChevronRight className="size-4 ml-1" />
               </Button>
             </div>
@@ -654,9 +664,9 @@ export default function UsersPage() {
       <Dialog open={viewDialogOpen} onOpenChange={setViewDialogOpen}>
         <DialogContent className="max-w-2xl">
           <DialogHeader>
-            <DialogTitle>User Details</DialogTitle>
+            <DialogTitle>{t('list.quick.title')}</DialogTitle>
             <DialogDescription>
-              Quick overview of user information
+              {t('list.quick.description')}
             </DialogDescription>
           </DialogHeader>
 
@@ -684,14 +694,16 @@ export default function UsersPage() {
                     <Badge
                       variant={getRoleBadgeVariant(selectedUser.role_name)}
                     >
-                      {selectedUser.role_name || 'No role'}
+                      {selectedUser.role_name || t('shared.noRole')}
                     </Badge>
                     <Badge
                       variant={
                         selectedUser.is_active ? 'default' : 'destructive'
                       }
                     >
-                      {selectedUser.is_active ? 'Active' : 'Inactive'}
+                      {selectedUser.is_active
+                        ? t('common:states.active')
+                        : t('common:states.inactive')}
                     </Badge>
                   </div>
                 </div>
@@ -701,7 +713,7 @@ export default function UsersPage() {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label className="text-l-text-2 dark:text-d-text-2">
-                    Email
+                    {t('common:fields.email')}
                   </Label>
                   <div className="flex items-center gap-2 p-3 bg-l-bg-2 dark:bg-d-bg-2 rounded-lg">
                     <Mail className="size-4 text-l-text-3 dark:text-d-text-3" />
@@ -711,37 +723,37 @@ export default function UsersPage() {
 
                 <div className="space-y-2">
                   <Label className="text-l-text-2 dark:text-d-text-2">
-                    Company
+                    {t('common:fields.company')}
                   </Label>
                   <div className="flex items-center gap-2 p-3 bg-l-bg-2 dark:bg-d-bg-2 rounded-lg">
                     <Building2 className="size-4 text-l-text-3 dark:text-d-text-3" />
                     <span className="text-sm">
-                      {selectedUser.company_name || 'Not assigned'}
+                      {selectedUser.company_name || t('shared.notAssigned')}
                     </span>
                   </div>
                 </div>
 
                 <div className="space-y-2">
                   <Label className="text-l-text-2 dark:text-d-text-2">
-                    Brands Access
+                    {t('list.quick.brandsAccess')}
                   </Label>
                   <div className="flex items-center gap-2 p-3 bg-l-bg-2 dark:bg-d-bg-2 rounded-lg">
                     <span className="text-sm">
                       {(selectedUser.allowed_brand_names?.length ?? 0) > 0
                         ? selectedUser.allowed_brand_names.join(', ')
-                        : 'No brands assigned'}
+                        : t('list.quick.noBrands')}
                     </span>
                   </div>
                 </div>
 
                 <div className="space-y-2">
                   <Label className="text-l-text-2 dark:text-d-text-2">
-                    Joined Date
+                    {t('fields.joinedDate')}
                   </Label>
                   <div className="flex items-center gap-2 p-3 bg-l-bg-2 dark:bg-d-bg-2 rounded-lg">
                     <Calendar className="size-4 text-l-text-3 dark:text-d-text-3" />
                     <span className="text-sm">
-                      {new Date(selectedUser.date_joined).toLocaleDateString()}
+                      {formatDate(selectedUser.date_joined)}
                     </span>
                   </div>
                 </div>
@@ -754,7 +766,7 @@ export default function UsersPage() {
                   className="flex-1 gap-2"
                 >
                   <Eye className="size-4" />
-                  View Full Details
+                  {t('list.quick.viewFullDetails')}
                 </Button>
                 <Button
                   variant="outline"
@@ -762,7 +774,7 @@ export default function UsersPage() {
                   className="flex-1 gap-2"
                 >
                   <Pencil className="size-4" />
-                  Edit User
+                  {t('shared.editUser')}
                 </Button>
               </div>
             </div>
@@ -774,21 +786,24 @@ export default function UsersPage() {
       <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete User</AlertDialogTitle>
+            <AlertDialogTitle>{t('list.deleteDialog.title')}</AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to delete{' '}
-              <strong>{userToDelete?.full_name}</strong>? This action cannot be
-              undone and will permanently remove the user account.
+              <Trans
+                t={t}
+                i18nKey="list.deleteDialog.description"
+                values={{ name: userToDelete?.full_name ?? '' }}
+                components={{ b: <strong /> }}
+              />
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={isActioning}>Cancel</AlertDialogCancel>
+            <AlertDialogCancel disabled={isActioning}>{t('common:actions.cancel')}</AlertDialogCancel>
             <AlertDialogAction
               onClick={confirmDelete}
               disabled={isActioning}
               className="bg-red-600 hover:bg-red-700"
             >
-              {isActioning ? 'Deleting...' : 'Delete User'}
+              {isActioning ? t('common:states.deleting') : t('list.deleteUser')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -799,28 +814,34 @@ export default function UsersPage() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {userToToggle?.is_active ? 'Deactivate' : 'Activate'} User
+              {userToToggle?.is_active
+                ? t('list.statusDialog.deactivateTitle')
+                : t('list.statusDialog.activateTitle')}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to{' '}
-              {userToToggle?.is_active ? 'deactivate' : 'activate'}{' '}
-              <strong>{userToToggle?.full_name}</strong>?
-              {userToToggle?.is_active
-                ? ' This will prevent them from accessing their account.'
-                : ' This will restore their account access.'}
+              <Trans
+                t={t}
+                i18nKey={
+                  userToToggle?.is_active
+                    ? 'list.statusDialog.deactivateDescription'
+                    : 'list.statusDialog.activateDescription'
+                }
+                values={{ name: userToToggle?.full_name ?? '' }}
+                components={{ b: <strong /> }}
+              />
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={isActioning}>Cancel</AlertDialogCancel>
+            <AlertDialogCancel disabled={isActioning}>{t('common:actions.cancel')}</AlertDialogCancel>
             <AlertDialogAction
               onClick={confirmToggleStatus}
               disabled={isActioning}
             >
               {isActioning
-                ? 'Updating...'
+                ? t('list.statusDialog.updating')
                 : userToToggle?.is_active
-                  ? 'Deactivate'
-                  : 'Activate'}
+                  ? t('shared.deactivate')
+                  : t('shared.activate')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -836,10 +857,9 @@ export default function UsersPage() {
           isAdminReset={true}
           onSuccess={() => {
             toast.success(
-              `Password updated successfully for ${userForPassword.full_name}`,
+              t('shared.passwordUpdated', { name: userForPassword.full_name }),
               {
-                description:
-                  'The user will need to use the new password on their next login.',
+                description: t('shared.passwordUpdatedHint'),
                 duration: 5000,
               }
             );
@@ -853,21 +873,21 @@ export default function UsersPage() {
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Send className="size-5" />
-              Invite Employee
+              {t('invite.title')}
             </DialogTitle>
             <DialogDescription>
-              Send an invitation email. The user will complete their registration via the link.
+              {t('invite.description')}
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4 py-2">
             {/* Email */}
             <div className="space-y-2">
-              <Label htmlFor="invite-email">Email *</Label>
+              <Label htmlFor="invite-email">{t('common:fields.email')} *</Label>
               <Input
                 id="invite-email"
                 type="email"
-                placeholder="employee@example.com"
+                placeholder={t('placeholders.inviteEmail')}
                 value={inviteEmail}
                 onChange={e => setInviteEmail(e.target.value)}
               />
@@ -875,10 +895,10 @@ export default function UsersPage() {
 
             {/* Role */}
             <div className="space-y-2">
-              <Label>Role *</Label>
+              <Label>{t('fields.role')} *</Label>
               <Select value={inviteRoleId} onValueChange={setInviteRoleId}>
                 <SelectTrigger>
-                  <SelectValue placeholder="Select a role" />
+                  <SelectValue placeholder={t('placeholders.selectRole')} />
                 </SelectTrigger>
                 <SelectContent>
                   {roles.map(role => (
@@ -892,10 +912,10 @@ export default function UsersPage() {
 
             {/* Company */}
             <div className="space-y-2">
-              <Label>Company *</Label>
+              <Label>{t('common:fields.company')} *</Label>
               <Select value={inviteCompanyId} onValueChange={handleInviteCompanyChange}>
                 <SelectTrigger>
-                  <SelectValue placeholder="Select a company" />
+                  <SelectValue placeholder={t('placeholders.selectCompany')} />
                 </SelectTrigger>
                 <SelectContent>
                   {companies.map(company => (
@@ -910,7 +930,7 @@ export default function UsersPage() {
             {/* Brands (shown after company is selected) */}
             {inviteBrands.length > 0 && (
               <div className="space-y-2">
-                <Label>Brands</Label>
+                <Label>{t('fields.brands')}</Label>
                 <div className="border rounded-md p-3 space-y-2 max-h-[140px] overflow-y-auto">
                   {inviteBrands.map(brand => (
                     <div key={brand.id} className="flex items-center gap-2">
@@ -932,12 +952,12 @@ export default function UsersPage() {
             {inviteChannels.length > 0 && (
               <div className="space-y-2">
                 <Label>
-                  Sales Channel
+                  {t('common:fields.salesChannel')}
                   {roles.find(r => String(r.id) === inviteRoleId)?.requires_sales_point ? ' *' : ''}
                 </Label>
                 <Select value={inviteSalesChannelId} onValueChange={setInviteSalesChannelId}>
                   <SelectTrigger>
-                    <SelectValue placeholder="Select a sales channel" />
+                    <SelectValue placeholder={t('placeholders.selectSalesChannel')} />
                   </SelectTrigger>
                   <SelectContent>
                     {inviteChannels.map(ch => (
@@ -953,7 +973,7 @@ export default function UsersPage() {
 
           <DialogFooter>
             <Button variant="outline" onClick={() => setInviteDialogOpen(false)} disabled={isInviting}>
-              Cancel
+              {t('common:actions.cancel')}
             </Button>
             <Button onClick={handleSendInvite} disabled={isInviting} className="gap-2">
               {isInviting ? (
@@ -961,7 +981,7 @@ export default function UsersPage() {
               ) : (
                 <Send className="size-4" />
               )}
-              {isInviting ? 'Sending...' : 'Send Invitation'}
+              {isInviting ? t('invite.sending') : t('invite.send')}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -2,7 +2,9 @@
 LkSystem Clients App - Serializers
 """
 
+from django.utils.translation import gettext as _, gettext_lazy
 from rest_framework import serializers
+from rest_framework.validators import UniqueValidator
 from .models import Client
 from .utils import normalize_tunisian_phone
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -84,7 +86,7 @@ class ClientCreateSerializer(serializers.ModelSerializer):
         if self.instance:
             qs = qs.exclude(pk=self.instance.pk)
         if qs.exists():
-            raise serializers.ValidationError('A client with this phone already exists.')
+            raise serializers.ValidationError(_('A client with this phone already exists.'))
         return value
 
     class Meta:
@@ -98,6 +100,15 @@ class ClientCreateSerializer(serializers.ModelSerializer):
             'source', 'sales_channel', 'wc_customer_id', 'notes',
             'points', 'number_of_orders', 'number_of_returns', 'is_blocked',
         ]
+        # Same database-wide uniqueness as the model's ``unique=True``, with a
+        # readable, translated message instead of Django's generic
+        # "Client with this phone already exists."
+        extra_kwargs = {
+            'phone': {'validators': [UniqueValidator(
+                queryset=Client.objects.all(),
+                message=gettext_lazy('A client with this phone already exists.'),
+            )]},
+        }
 
     def validate(self, attrs):
         email = attrs.get('email')
@@ -107,7 +118,7 @@ class ClientCreateSerializer(serializers.ModelSerializer):
                 qs = qs.exclude(pk=self.instance.pk)
             if qs.exists():
                 raise serializers.ValidationError(
-                    {'email': 'A client with this email already exists.'}
+                    {'email': _('A client with this email already exists.')}
                 )
         return attrs
 
@@ -200,13 +211,13 @@ class ClientCreateFromPOSSerializer(serializers.ModelSerializer):
         # ✨ Ensure sales_channel is provided (frontend should enforce, but backend validates)
         if not sales_channel:
             raise serializers.ValidationError(
-                {'sales_channel': 'Sales channel is required to create a client from POS.'}
+                {'sales_channel': _('Sales channel is required to create a client from POS.')}
             )
 
         # Ensure sales_channel has a brand (data integrity check)
         if not sales_channel.brand:
             raise serializers.ValidationError(
-                {'sales_channel': 'Sales channel must have a brand assigned. Please configure the channel in admin.'}
+                {'sales_channel': _('Sales channel must have a brand assigned. Please configure the channel in admin.')}
             )
 
         return attrs

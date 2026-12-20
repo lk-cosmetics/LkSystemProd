@@ -1,0 +1,204 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: LkSystem\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-20 21:10+0000\n"
+"PO-Revision-Date: 2026-12-20 22:00+0100\n"
+"Last-Translator: LK System\n"
+"Language-Team: French\n"
+"Language: fr\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+#: cash_session_service.py
+#, python-format
+msgid "%(field)s must be a valid amount."
+msgstr "%(field)s doit être un montant valide."
+
+#: cash_session_service.py
+#, python-format
+msgid "%(field)s cannot be negative."
+msgstr "%(field)s ne peut pas être négatif."
+
+#: cash_session_service.py
+msgid "Today's cash register is closed. No new financial operation is allowed."
+msgstr "La caisse du jour est clôturée. Aucune nouvelle opération financière n'est autorisée."
+
+#: cash_session_service.py
+msgid "The opening float has already been confirmed for this day."
+msgstr "Le fond de caisse a déjà été confirmé pour cette journée."
+
+#: cash_session_service.py
+msgid "This cash register is already closed."
+msgstr "Cette caisse est déjà clôturée."
+
+#: cash_session_service.py
+msgid "Only today's cash register can be closed."
+msgstr "Seule la caisse du jour peut être clôturée."
+
+#: models.py
+#| msgid "WooCommerce"
+msgctxt "channel type"
+msgid "WooCommerce"
+msgstr "WooCommerce"
+
+#: models.py
+#| msgid "Point of Sale"
+msgctxt "channel type"
+msgid "Point of Sale"
+msgstr "Point de vente"
+
+#: models.py
+#| msgid "Web"
+msgctxt "channel type"
+msgid "Web"
+msgstr "Web"
+
+#: models.py
+msgctxt "cash session"
+msgid "Open"
+msgstr "Ouverte"
+
+#: models.py
+msgctxt "cash session"
+msgid "Closed"
+msgstr "Clôturée"
+
+#: models.py
+msgid "Supplies / Fournitures"
+msgstr "Fournitures"
+
+#: models.py
+msgid "Utility / Facture"
+msgstr "Facture"
+
+#: models.py
+msgid "Transport / Livraison"
+msgstr "Transport / Livraison"
+
+#: models.py
+msgid "Salary / Salaire"
+msgstr "Salaire"
+
+#: models.py
+msgid "Maintenance / Réparation"
+msgstr "Maintenance / Réparation"
+
+#: models.py
+msgid "Refund / Remboursement client"
+msgstr "Remboursement client"
+
+#: models.py
+msgid "Other / Autre"
+msgstr "Autre"
+
+#: models.py
+msgid "Opening float / Fond de caisse"
+msgstr "Fond de caisse"
+
+#: models.py
+msgid "Cash added / Alimentation"
+msgstr "Alimentation"
+
+#: serializers.py
+msgid "Store URL is required for WooCommerce channels."
+msgstr "L'URL de la boutique est obligatoire pour les canaux WooCommerce."
+
+#: serializers.py
+msgid "Consumer key is required. Get it from WooCommerce > Settings > REST API."
+msgstr "La clé client (consumer key) est obligatoire. Récupérez-la dans WooCommerce > Réglages > API REST."
+
+#: serializers.py
+msgid "Consumer secret is required. Get it from WooCommerce > Settings > REST API."
+msgstr "Le secret client (consumer secret) est obligatoire. Récupérez-le dans WooCommerce > Réglages > API REST."
+
+#: serializers.py
+msgid "This field is required."
+msgstr "Ce champ est obligatoire."
+
+#: serializers.py
+msgid "Amount must be greater than zero."
+msgstr "Le montant doit être supérieur à zéro."
+
+#: serializers.py
+msgid "Must be \"expense\" or \"deposit\"."
+msgstr "Doit être « expense » (dépense) ou « deposit » (alimentation)."
+
+#: serializers.py
+#, python-format
+msgid "Invalid category for a %(movement_type)s. Allowed: %(allowed)s."
+msgstr "Catégorie invalide pour un mouvement « %(movement_type)s ». Valeurs autorisées : %(allowed)s."
+
+#: views.py
+msgid "This endpoint only works for WooCommerce channels."
+msgstr "Cette action ne fonctionne que pour les canaux WooCommerce."
+
+#: views.py
+msgid "Webhook token regenerated successfully."
+msgstr "Jeton du webhook régénéré avec succès."
+
+#: views.py
+msgid "Paste this token into the WooCommerce webhook 'Secret' field, and the Delivery URL above into the webhook 'Delivery URL' field."
+msgstr "Collez ce jeton dans le champ « Secret » du webhook WooCommerce, et l'URL de livraison ci-dessus dans le champ « URL de livraison » du webhook."
+
+#: views.py
+msgid "store_url is required."
+msgstr "Le champ « store_url » est obligatoire."
+
+#: views.py
+msgid "Store URL updated successfully."
+msgstr "URL de la boutique mise à jour avec succès."
+
+#: views.py
+msgid "You do not have access to this POS cash register."
+msgstr "Vous n'avez pas accès à cette caisse."
+
+#: views.py
+msgid "An operation of a closed cash register cannot be deleted."
+msgstr "Une opération d'une caisse clôturée ne peut pas être supprimée."
+
+#: views.py
+msgid "Sales channel not found."
+msgstr "Canal de vente introuvable."
+
+#: views.py
+msgid "The sales_channel query parameter is required."
+msgstr "Le paramètre « sales_channel » est obligatoire."
+
+#: views.py
+msgid "Invalid date."
+msgstr "Date invalide."
+
+#: views.py
+msgid "Invalid date range."
+msgstr "Période invalide."
+
+#: views.py
+msgid "date_from cannot be after date_to."
+msgstr "La date de début (date_from) ne peut pas être après la date de fin (date_to)."
+
+#: views.py
+msgid "Date range cannot exceed 60 days."
+msgstr "La période ne peut pas dépasser 60 jours."
+
+#: views.py
+#| msgid "Sale"
+msgctxt "cash journal"
+msgid "Sale"
+msgstr "Vente"
+
+#: views.py
+#| msgid "Return"
+msgctxt "cash journal"
+msgid "Return"
+msgstr "Retour"
+
+#: views.py
+msgid "Deleted expense"
+msgstr "Dépense supprimée"
+
+#: views.py
+msgid "Deleted cash deposit"
+msgstr "Alimentation supprimée"

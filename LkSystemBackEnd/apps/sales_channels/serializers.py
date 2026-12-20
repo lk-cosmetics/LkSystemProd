@@ -2,6 +2,7 @@
 LkSystem Sales Channels App - Serializers
 """
 
+from django.utils.translation import gettext as _
 from rest_framework import serializers
 from .models import SalesChannel
 
@@ -132,15 +133,15 @@ class SalesChannelSerializer(ChannelSecretsMixin, serializers.ModelSerializer):
 
             if not wc_store_url:
                 raise serializers.ValidationError({
-                    'wc_store_url': 'Store URL is required for WooCommerce channels.'
+                    'wc_store_url': _('Store URL is required for WooCommerce channels.')
                 })
             if not wc_consumer_key:
                 raise serializers.ValidationError({
-                    'wc_consumer_key': 'Consumer key is required. Get it from WooCommerce > Settings > REST API.'
+                    'wc_consumer_key': _('Consumer key is required. Get it from WooCommerce > Settings > REST API.')
                 })
             if not wc_consumer_secret:
                 raise serializers.ValidationError({
-                    'wc_consumer_secret': 'Consumer secret is required. Get it from WooCommerce > Settings > REST API.'
+                    'wc_consumer_secret': _('Consumer secret is required. Get it from WooCommerce > Settings > REST API.')
                 })
 
         return super().validate(attrs)
@@ -366,7 +367,7 @@ class CashMovementSerializer(serializers.ModelSerializer):
         ]
 
     def get_category_display(self, obj) -> str:
-        return CATEGORY_LABELS.get(obj.category, obj.category)
+        return str(CATEGORY_LABELS.get(obj.category, obj.category))
 
     def validate(self, attrs):
         from django.utils import timezone
@@ -374,24 +375,26 @@ class CashMovementSerializer(serializers.ModelSerializer):
             attrs['occurred_at'] = timezone.now()
         sc = attrs.get('sales_channel', getattr(self.instance, 'sales_channel', None))
         if sc is None:
-            raise serializers.ValidationError({'sales_channel': 'Required.'})
+            raise serializers.ValidationError({'sales_channel': _('This field is required.')})
         amount = attrs.get('amount', getattr(self.instance, 'amount', None))
         if amount is None or amount <= 0:
-            raise serializers.ValidationError({'amount': 'Amount must be greater than zero.'})
+            raise serializers.ValidationError({'amount': _('Amount must be greater than zero.')})
 
         movement_type = attrs.get(
             'movement_type', getattr(self.instance, 'movement_type', None),
         )
         if movement_type not in (CashMovement.Type.EXPENSE, CashMovement.Type.DEPOSIT):
             raise serializers.ValidationError(
-                {'movement_type': 'Must be "expense" or "deposit".'}
+                {'movement_type': _('Must be "expense" or "deposit".')}
             )
         # Category must belong to the chosen side of the till.
         valid = EXPENSE_CATEGORIES if movement_type == CashMovement.Type.EXPENSE else DEPOSIT_CATEGORIES
         category = attrs.get('category', getattr(self.instance, 'category', None) or 'OTHER')
         if category not in valid:
             raise serializers.ValidationError(
-                {'category': f'Invalid category for a {movement_type}. Allowed: {", ".join(valid)}.'}
+                {'category': _('Invalid category for a %(movement_type)s. Allowed: %(allowed)s.') % {
+                    'movement_type': movement_type, 'allowed': ', '.join(valid),
+                }}
             )
         attrs['category'] = category
         return attrs

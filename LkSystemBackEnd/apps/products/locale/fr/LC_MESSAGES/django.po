@@ -1,0 +1,196 @@
+# SOME DESCRIPTIVE TITLE.
+# Copyright (C) YEAR THE PACKAGE'S COPYRIGHT HOLDER
+# This file is distributed under the same license as the PACKAGE package.
+# FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: PACKAGE VERSION\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-20 20:46+0000\n"
+"PO-Revision-Date: 2026-12-20 21:00+0100\n"
+"Last-Translator: LK System\n"
+"Language-Team: French\n"
+"Language: fr\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+#: models.py serializers.py
+msgid "pack_items must be empty when is_pack is False."
+msgstr "Les articles du pack (pack_items) doivent être vides si le produit n'est pas un pack."
+
+#: models.py serializers.py
+msgid "A pack must have at least one item."
+msgstr "Un pack doit contenir au moins un article."
+
+#: models.py
+#, python-format
+msgid "Item %(index)s must be an object."
+msgstr "L'article %(index)s doit être un objet."
+
+#: models.py
+#, python-format
+msgid "Item %(index)s: product_id must be a positive integer."
+msgstr "Article %(index)s : product_id doit être un entier positif."
+
+#: models.py
+#, python-format
+msgid "Item %(index)s: quantity must be a positive integer."
+msgstr "Article %(index)s : la quantité doit être un entier positif."
+
+#: models.py
+msgid "A pack cannot contain itself."
+msgstr "Un pack ne peut pas se contenir lui-même."
+
+#: models.py
+#, python-format
+msgid "Duplicate product_id %(product_id)s in pack items."
+msgstr "Produit %(product_id)s en double dans les articles du pack."
+
+#: models.py
+#, python-format
+msgid "Product IDs not found: %(ids)s"
+msgstr "Produits introuvables (ID) : %(ids)s"
+
+#: models.py
+#, python-format
+msgid "Circular reference detected via product %(product_id)s."
+msgstr "Référence circulaire détectée via le produit %(product_id)s."
+
+#: serializers.py
+msgctxt "deleted product name"
+msgid "(deleted)"
+msgstr "(supprimé)"
+
+#: serializers.py
+msgid "Invalid pack_items JSON."
+msgstr "Le JSON des articles du pack (pack_items) est invalide."
+
+#: serializers.py
+#, python-format
+msgid "These categories belong to a different brand: %(categories)s"
+msgstr "Ces catégories appartiennent à une autre marque : %(categories)s"
+
+#: views.py
+msgid "You cannot create a product under a brand outside your scope."
+msgstr "Vous ne pouvez pas créer un produit dans une marque hors de votre périmètre."
+
+#: views.py
+msgid "Hard delete is only allowed for products already marked as deleted."
+msgstr "La suppression définitive n'est possible que pour les produits déjà supprimés."
+
+#: views.py
+msgid "Product not found."
+msgstr "Produit introuvable."
+
+#: views.py
+msgid "Deleted product not found."
+msgstr "Produit supprimé introuvable."
+
+#: views.py
+msgid "This product is not a pack."
+msgstr "Ce produit n'est pas un pack."
+
+#: views.py
+msgid "barcode query parameter is required."
+msgstr "Le paramètre « barcode » est obligatoire."
+
+#: views.py
+msgid "sales_channel query parameter is required."
+msgstr "Le paramètre « sales_channel » est obligatoire."
+
+#: views.py
+msgid "Sales channel not found."
+msgstr "Canal de vente introuvable."
+
+#: views.py
+msgid "You do not have access to this sales channel."
+msgstr "Vous n'avez pas accès à ce canal de vente."
+
+#: views.py
+msgid "Public vitrine source was not found or is inactive."
+msgstr "La vitrine demandée est introuvable ou inactive."
+
+#: views.py
+msgid "No active POS vitrine is configured for this brand."
+msgstr "Aucune vitrine de caisse active n'est configurée pour cette marque."
+
+#: views.py
+msgid "Missing component"
+msgstr "Composant manquant"
+
+#: views.py
+msgid "sales_channel is required."
+msgstr "Le canal de vente est obligatoire."
+
+#: views.py
+msgid "This sales channel is not a WooCommerce channel."
+msgstr "Ce canal de vente n'est pas un canal WooCommerce."
+
+#: views.py
+msgid "Products synced successfully."
+msgstr "Produits synchronisés avec succès."
+
+#: views.py
+#, python-format
+msgid "Sync failed: %(error)s"
+msgstr "Échec de la synchronisation : %(error)s"
+
+#: views.py
+#, python-format
+msgid "Failed to fetch products from WooCommerce: %(error)s"
+msgstr "Impossible de récupérer les produits depuis WooCommerce : %(error)s"
+
+#: views.py
+msgid "Provide a non-empty list of product ids."
+msgstr "Veuillez fournir une liste non vide d'identifiants de produits."
+
+#: views.py
+#, python-format
+msgid "status must be one of %(choices)s."
+msgstr "Le statut doit être l'une des valeurs suivantes : %(choices)s."
+
+#: views.py
+msgid "Upload a CSV under the \"file\" field."
+msgstr "Veuillez envoyer un fichier CSV dans le champ « file »."
+
+#: views.py
+msgid "File is not valid UTF-8. Save the CSV as UTF-8 and retry."
+msgstr "Le fichier n'est pas en UTF-8 valide. Enregistrez le CSV en UTF-8 puis réessayez."
+
+#: views.py
+msgid "CSV is empty or has no header row."
+msgstr "Le CSV est vide ou n'a pas de ligne d'en-tête."
+
+#: views.py
+#, python-format
+msgid "Invalid price: %(value)s"
+msgstr "Prix invalide : %(value)s"
+
+#: views.py
+msgid "missing barcode"
+msgstr "code-barres manquant"
+
+#: views.py
+#, python-format
+msgid "product_type must be one of %(choices)s"
+msgstr "le type de produit (product_type) doit être l'une des valeurs suivantes : %(choices)s"
+
+#: views.py
+#, python-format
+msgid "status must be one of %(choices)s"
+msgstr "le statut doit être l'une des valeurs suivantes : %(choices)s"
+
+#: views.py
+msgid "name is required to create a new product"
+msgstr "le nom est obligatoire pour créer un nouveau produit"
+
+#: views.py
+msgid "wc_product_ids must be a non-empty list."
+msgstr "La liste wc_product_ids ne doit pas être vide."
+
+#: views.py
+msgid "Selected products synced."
+msgstr "Produits sélectionnés synchronisés."

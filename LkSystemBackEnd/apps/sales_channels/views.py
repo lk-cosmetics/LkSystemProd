@@ -2,6 +2,7 @@
 LkSystem Sales Channels App - Views
 """
 
+from django.utils.translation import gettext as _, pgettext
 from rest_framework import viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -237,7 +238,7 @@ Only works for channels with type = WOOCOMMERCE.
         
         if channel.channel_type != SalesChannel.ChannelType.WOOCOMMERCE:
             return Response(
-                {'error': 'This endpoint only works for WooCommerce channels.'},
+                {'error': _('This endpoint only works for WooCommerce channels.')},
                 status=400
             )
         
@@ -245,13 +246,13 @@ Only works for channels with type = WOOCOMMERCE.
 
         broadcast_channel_event('updated', channel.id)
         return Response({
-            'message': 'Webhook token regenerated successfully.',
+            'message': _('Webhook token regenerated successfully.'),
             'webhook_token': webhook_token,
             'webhook_url': request.build_absolute_uri('/api/v1/webhooks/woocommerce/'),
             'channel_id': channel.id,
             'channel_name': channel.name,
-            'usage_hint': "Paste this token into the WooCommerce webhook 'Secret' field, "
-                          "and the Delivery URL above into the webhook 'Delivery URL' field.",
+            'usage_hint': _("Paste this token into the WooCommerce webhook 'Secret' field, "
+                            "and the Delivery URL above into the webhook 'Delivery URL' field."),
         })
     
     @extend_schema(
@@ -270,7 +271,7 @@ Only works for channels with type = WOOCOMMERCE.
         
         if not store_url:
             return Response(
-                {'error': 'store_url is required.'},
+                {'error': _('store_url is required.')},
                 status=400
             )
         
@@ -279,7 +280,7 @@ Only works for channels with type = WOOCOMMERCE.
 
         broadcast_channel_event('updated', channel.id)
         return Response({
-            'message': 'Store URL updated successfully.',
+            'message': _('Store URL updated successfully.'),
             'store_url': store_url,
         })
 
@@ -383,7 +384,7 @@ class CashMovementViewSet(viewsets.ModelViewSet):
         allowed_channel_ids = self._get_allowed_channel_ids()
         if allowed_channel_ids is not None and sc.id not in allowed_channel_ids:
             from rest_framework.exceptions import PermissionDenied
-            raise PermissionDenied('You do not have access to this POS caisse.')
+            raise PermissionDenied(_('You do not have access to this POS cash register.'))
         try:
             CashSessionService.ensure_open(
                 sc,
@@ -408,7 +409,7 @@ class CashMovementViewSet(viewsets.ModelViewSet):
         ).first()
         if session and session.status == CashSession.Status.CLOSED:
             from rest_framework.exceptions import ValidationError
-            raise ValidationError('Une opération d\'une caisse clôturée ne peut pas être supprimée.')
+            raise ValidationError(_('An operation of a closed cash register cannot be deleted.'))
         instance.is_deleted = True
         instance.deleted_at = timezone.now()
         instance.deleted_by = (
@@ -420,13 +421,13 @@ class CashMovementViewSet(viewsets.ModelViewSet):
         try:
             channel = SalesChannel.objects.select_related('brand__company').get(pk=sc_id)
         except SalesChannel.DoesNotExist:
-            return None, Response({'detail': 'Sales channel not found.'}, status=http_status.HTTP_404_NOT_FOUND)
+            return None, Response({'detail': _('Sales channel not found.')}, status=http_status.HTTP_404_NOT_FOUND)
         # Caisse stats/history are available on every sales channel (POS and
         # WooCommerce alike); only access control gates them.
         allowed_channel_ids = self._get_allowed_channel_ids()
         if allowed_channel_ids is not None and channel.id not in allowed_channel_ids:
             return None, Response(
-                {'detail': 'You do not have access to this POS caisse.'},
+                {'detail': _('You do not have access to this POS cash register.')},
                 status=http_status.HTTP_403_FORBIDDEN,
             )
         return channel, None
@@ -477,7 +478,7 @@ class CashMovementViewSet(viewsets.ModelViewSet):
         sc_id = request.query_params.get('sales_channel')
         if not sc_id:
             return Response(
-                {'detail': 'sales_channel query parameter is required.'},
+                {'detail': _('The sales_channel query parameter is required.')},
                 status=http_status.HTTP_400_BAD_REQUEST,
             )
         channel, response = self._get_pos_channel_or_response(sc_id)
@@ -489,7 +490,7 @@ class CashMovementViewSet(viewsets.ModelViewSet):
             try:
                 day = datetime.fromisoformat(date_arg).date()
             except ValueError:
-                return Response({'detail': 'Invalid date.'}, status=http_status.HTTP_400_BAD_REQUEST)
+                return Response({'detail': _('Invalid date.')}, status=http_status.HTTP_400_BAD_REQUEST)
         else:
             day = CashSessionService.business_date()
         start, end = _day_bounds(day)
@@ -531,7 +532,7 @@ class CashMovementViewSet(viewsets.ModelViewSet):
         sc_id = request.query_params.get('sales_channel')
         if not sc_id:
             return Response(
-                {'detail': 'sales_channel query parameter is required.'},
+                {'detail': _('The sales_channel query parameter is required.')},
                 status=http_status.HTTP_400_BAD_REQUEST,
             )
         channel, response = self._get_pos_channel_or_response(sc_id)
@@ -548,11 +549,11 @@ class CashMovementViewSet(viewsets.ModelViewSet):
                 if date_from_arg else date_to - timedelta(days=13)
             )
         except ValueError:
-            return Response({'detail': 'Invalid date range.'}, status=http_status.HTTP_400_BAD_REQUEST)
+            return Response({'detail': _('Invalid date range.')}, status=http_status.HTTP_400_BAD_REQUEST)
         if date_from > date_to:
-            return Response({'detail': 'date_from cannot be after date_to.'}, status=http_status.HTTP_400_BAD_REQUEST)
+            return Response({'detail': _('date_from cannot be after date_to.')}, status=http_status.HTTP_400_BAD_REQUEST)
         if (date_to - date_from).days > 60:
-            return Response({'detail': 'Date range cannot exceed 60 days.'}, status=http_status.HTTP_400_BAD_REQUEST)
+            return Response({'detail': _('Date range cannot exceed 60 days.')}, status=http_status.HTTP_400_BAD_REQUEST)
 
         rows = []
         day = date_to
@@ -591,7 +592,7 @@ class CashMovementViewSet(viewsets.ModelViewSet):
         sc_id = request.query_params.get('sales_channel')
         if not sc_id:
             return Response(
-                {'detail': 'sales_channel query parameter is required.'},
+                {'detail': _('The sales_channel query parameter is required.')},
                 status=http_status.HTTP_400_BAD_REQUEST,
             )
         channel, response = self._get_pos_channel_or_response(sc_id)
@@ -608,11 +609,11 @@ class CashMovementViewSet(viewsets.ModelViewSet):
                 if date_from_arg else date_to - timedelta(days=13)
             )
         except ValueError:
-            return Response({'detail': 'Invalid date range.'}, status=http_status.HTTP_400_BAD_REQUEST)
+            return Response({'detail': _('Invalid date range.')}, status=http_status.HTTP_400_BAD_REQUEST)
         if date_from > date_to:
-            return Response({'detail': 'date_from cannot be after date_to.'}, status=http_status.HTTP_400_BAD_REQUEST)
+            return Response({'detail': _('date_from cannot be after date_to.')}, status=http_status.HTTP_400_BAD_REQUEST)
         if (date_to - date_from).days > 60:
-            return Response({'detail': 'Date range cannot exceed 60 days.'}, status=http_status.HTTP_400_BAD_REQUEST)
+            return Response({'detail': _('Date range cannot exceed 60 days.')}, status=http_status.HTTP_400_BAD_REQUEST)
 
         start = _day_bounds(date_from)[0]
         end = _day_bounds(date_to)[1]
@@ -629,7 +630,7 @@ class CashMovementViewSet(viewsets.ModelViewSet):
         ):
             method = (o.payment_method or '').strip()
             movements.append({
-                'id': f'sale-{o.id}', 'type': 'sale', 'type_display': 'Vente',
+                'id': f'sale-{o.id}', 'type': 'sale', 'type_display': pgettext('cash journal', 'Sale'),
                 'occurred_at': o.pos_validated_at.isoformat(),
                 'amount': str(o.total), 'direction': 'in',
                 'detail': o.order_number, 'payment_method': method or 'cash',
@@ -647,7 +648,7 @@ class CashMovementViewSet(viewsets.ModelViewSet):
             .select_related('created_by')
         ):
             movements.append({
-                'id': f'return-{o.id}', 'type': 'return', 'type_display': 'Retour',
+                'id': f'return-{o.id}', 'type': 'return', 'type_display': pgettext('cash journal', 'Return'),
                 'occurred_at': o.returned_at.isoformat(),
                 'amount': str(o.total), 'direction': 'out',
                 'detail': o.order_number, 'created_by_name': _name(o),
@@ -681,7 +682,7 @@ class CashMovementViewSet(viewsets.ModelViewSet):
         ):
             movements.append({
                 'id': f'expense-del-{e.id}', 'type': 'expense_deleted',
-                'type_display': 'Dépense supprimée',
+                'type_display': _('Deleted expense'),
                 'occurred_at': e.deleted_at.isoformat(),
                 'amount': str(e.amount), 'direction': 'in',
                 'detail': e.note or e.category_display, 'created_by_name': _deleter_name(e),
@@ -708,7 +709,7 @@ class CashMovementViewSet(viewsets.ModelViewSet):
         ):
             movements.append({
                 'id': f'deposit-del-{d.id}', 'type': 'deposit_deleted',
-                'type_display': 'Alimentation supprimée',
+                'type_display': _('Deleted cash deposit'),
                 'occurred_at': d.deleted_at.isoformat(),
                 'amount': str(d.amount), 'direction': 'out',
                 'detail': d.note or d.category_display, 'created_by_name': _deleter_name(d),
@@ -759,13 +760,13 @@ class CashSessionViewSet(viewsets.ReadOnlyModelViewSet):
             channel = SalesChannel.objects.select_related('brand__company').get(pk=raw_id)
         except (SalesChannel.DoesNotExist, TypeError, ValueError):
             return None, Response(
-                {'detail': 'Sales channel not found.'},
+                {'detail': _('Sales channel not found.')},
                 status=http_status.HTTP_404_NOT_FOUND,
             )
         allowed = self._allowed_channel_ids()
         if allowed is not None and channel.id not in allowed:
             return None, Response(
-                {'detail': 'You do not have access to this POS caisse.'},
+                {'detail': _('You do not have access to this POS cash register.')},
                 status=http_status.HTTP_403_FORBIDDEN,
             )
         return channel, None
@@ -775,7 +776,7 @@ class CashSessionViewSet(viewsets.ReadOnlyModelViewSet):
         channel_id = request.query_params.get('sales_channel')
         if not channel_id:
             return Response(
-                {'detail': 'sales_channel query parameter is required.'},
+                {'detail': _('The sales_channel query parameter is required.')},
                 status=http_status.HTTP_400_BAD_REQUEST,
             )
         channel, error = self._channel(channel_id)
@@ -785,7 +786,7 @@ class CashSessionViewSet(viewsets.ReadOnlyModelViewSet):
         try:
             day = datetime.fromisoformat(date_arg).date() if date_arg else CashSessionService.business_date()
         except ValueError:
-            return Response({'detail': 'Invalid date.'}, status=http_status.HTTP_400_BAD_REQUEST)
+            return Response({'detail': _('Invalid date.')}, status=http_status.HTTP_400_BAD_REQUEST)
 
         session = self.get_queryset().filter(
             sales_channel=channel,
@@ -809,7 +810,7 @@ class CashSessionViewSet(viewsets.ReadOnlyModelViewSet):
         allowed = self._allowed_channel_ids()
         if allowed is not None and channel.id not in allowed:
             return Response(
-                {'detail': 'You do not have access to this POS caisse.'},
+                {'detail': _('You do not have access to this POS cash register.')},
                 status=http_status.HTTP_403_FORBIDDEN,
             )
         try:

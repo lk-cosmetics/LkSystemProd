@@ -5,6 +5,7 @@ import {
   IconTrendingDown,
   IconTrendingUp,
 } from '@tabler/icons-react';
+import { useTranslation } from 'react-i18next';
 
 import { Badge } from '@/components/ui/badge';
 import {
@@ -33,12 +34,13 @@ interface Props {
   onPageSizeChange: (size: number) => void;
 }
 
-function growthBadge(growthPct: number | null) {
+function GrowthBadge({ growthPct }: { growthPct: number | null }) {
+  const { t } = useTranslation('dashboard');
   if (growthPct === null) {
     return (
       <Badge className="gap-1 bg-blue-500/15 text-blue-700 hover:bg-blue-500/20 dark:text-blue-300">
         <IconSparkles className="size-3.5" />
-        New
+        {t('trending.new')}
       </Badge>
     );
   }
@@ -69,6 +71,7 @@ function BITrendingProductsImpl({
   onPageChange,
   onPageSizeChange,
 }: Props) {
+  const { t } = useTranslation(['dashboard', 'common']);
   const rows = data?.results ?? [];
   const isEmpty = !isLoading && !isError && rows.length === 0;
   const skeletonCount = Math.max(3, Math.min(pageSize, 9));
@@ -81,23 +84,23 @@ function BITrendingProductsImpl({
             <IconFlame className="size-4" />
           </span>
           <div className="min-w-0">
-            <CardTitle className="text-base">Trending products</CardTitle>
+            <CardTitle className="text-base">{t('trending.title')}</CardTitle>
             <CardDescription>
-              Biggest revenue growth versus the previous period.
+              {t('trending.description')}
             </CardDescription>
           </div>
         </CardHeader>
         <CardContent className="pb-0">
           {isError ? (
             <div className="flex flex-col items-center gap-2 py-6 text-sm text-destructive">
-              <span>Couldn't load trending products.</span>
+              <span>{t('trending.loadFailed')}</span>
               {onRetry ? (
                 <button
                   type="button"
                   onClick={onRetry}
                   className="text-xs underline underline-offset-2"
                 >
-                  Retry
+                  {t('common:actions.retry')}
                 </button>
               ) : null}
             </div>
@@ -109,7 +112,7 @@ function BITrendingProductsImpl({
             </div>
           ) : isEmpty ? (
             <div className="py-4 text-center text-sm text-muted-foreground">
-              No trending products for the selected period.
+              {t('trending.empty')}
             </div>
           ) : (
             <ol className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -124,13 +127,16 @@ function BITrendingProductsImpl({
                   <div className="min-w-0 flex-1">
                     <div className="flex items-start justify-between gap-2">
                       <p className="truncate text-sm font-medium">{r.name}</p>
-                      {growthBadge(r.growth_pct)}
+                      <GrowthBadge growthPct={r.growth_pct} />
                     </div>
                     <div className="mt-1 flex items-center gap-3 text-[11px] text-muted-foreground">
                       <span className="tabular-nums">{fmtMoney(r.revenue)}</span>
                       <span aria-hidden="true">·</span>
                       <span className="tabular-nums">
-                        {fmtNumber(r.quantity_sold)} sold
+                        {t('trending.sold', {
+                          count: r.quantity_sold,
+                          value: fmtNumber(r.quantity_sold),
+                        })}
                       </span>
                     </div>
                   </div>
@@ -149,7 +155,7 @@ function BITrendingProductsImpl({
             onPageChange={onPageChange}
             onPageSizeChange={onPageSizeChange}
             pageSizeOptions={[9, 18, 27, 36]}
-            itemLabel="products"
+            itemKind="products"
             isFetching={isFetching}
           />
         ) : null}

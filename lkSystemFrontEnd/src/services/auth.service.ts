@@ -22,6 +22,7 @@ import type {
   ResetPasswordResponse,
 } from '@/types';
 import { AUTH_CONFIG } from '@/utils/constants';
+import i18n from '@/i18n';
 
 // In-memory storage for tokens (most secure - cleared on page close)
 let accessTokenMemory: string | null = null;
@@ -115,9 +116,7 @@ class AuthService {
         };
 
         if (!axiosError.response) {
-          throw new Error(
-            'Cannot connect to the server. Please check your connection and try again.'
-          );
+          throw new Error(i18n.t('auth:errors.cannotConnect'));
         }
 
         // A 401 on login always means the matricule/password pair was rejected
@@ -126,18 +125,18 @@ class AuthService {
         // clear message instead of the backend's technical wording — and never
         // reveal which half was wrong.
         if (axiosError.response.status === 401) {
-          throw new Error('Incorrect matricule or password. Please try again.');
+          throw new Error(i18n.t('auth:errors.badCredentials'));
         }
 
         throw new Error(
           axiosError.response?.data?.detail ||
             axiosError.response?.data?.message ||
-            'Login failed. Please check your credentials and try again.'
+            i18n.t('auth:errors.loginFailed')
         );
       }
 
       const err = error as Error;
-      throw new Error(err.message || 'Network error. Please try again.');
+      throw new Error(err.message || i18n.t('auth:errors.network'));
     }
   }
 
@@ -278,11 +277,11 @@ class AuthService {
         throw new Error(
           axiosError.response?.data?.detail ||
             axiosError.response?.data?.message ||
-            'Failed to send reset email. Please try again.'
+            i18n.t('auth:errors.resetEmailFailed')
         );
       }
 
-      throw new Error('Network error. Please try again.');
+      throw new Error(i18n.t('auth:errors.network'));
     }
   }
 
@@ -317,13 +316,13 @@ class AuthService {
           message:
             axiosError.response?.data?.detail ||
             axiosError.response?.data?.message ||
-            'Invalid or expired reset token.',
+            i18n.t('auth:errors.invalidToken'),
         };
       }
 
       return {
         valid: false,
-        message: 'Network error. Please try again.',
+        message: i18n.t('auth:errors.network'),
       };
     }
   }
@@ -364,7 +363,7 @@ class AuthService {
 
         // Handle different error formats from backend
         const errorData = axiosError.response?.data;
-        let errorMessage = 'Failed to reset password. Please try again.';
+        let errorMessage = i18n.t('auth:errors.resetFailed');
 
         if (errorData) {
           if (errorData.detail) {
@@ -395,7 +394,7 @@ class AuthService {
         throw new Error(errorMessage);
       }
 
-      throw new Error('Network error. Please try again.');
+      throw new Error(i18n.t('auth:errors.network'));
     }
   }
 
@@ -412,7 +411,8 @@ class AuthService {
       }
 
       if (!refreshTokenMemory) {
-        throw new Error('No refresh token available');
+        // No session to refresh: shown as "session expired" if it surfaces.
+        throw new Error(i18n.t('auth:errors.sessionExpired'));
       }
 
 

@@ -19,6 +19,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { useTranslation } from 'react-i18next';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -78,18 +79,19 @@ interface Props {
 
 type StepId = 'products' | 'details' | 'channels';
 
-const STEPS: { id: StepId; label: string; description: string }[] = [
-  { id: 'products', label: 'Products', description: 'Select products & discounts' },
-  { id: 'details',  label: 'Details',  description: 'Promotion name & schedule' },
-  { id: 'channels', label: 'Channels', description: 'Apply & review' },
-];
+// Labels are translation keys of the `promotions` namespace, read at render.
+const STEPS = [
+  { id: 'products', label: 'wizard.steps.products.label', description: 'wizard.steps.products.description' },
+  { id: 'details',  label: 'wizard.steps.details.label',  description: 'wizard.steps.details.description' },
+  { id: 'channels', label: 'wizard.steps.channels.label', description: 'wizard.steps.channels.description' },
+] as const satisfies readonly { id: StepId; label: string; description: string }[];
 
-const STATUS_OPTIONS: { value: PromotionStatus; label: string }[] = [
-  { value: 'active',    label: 'Active' },
-  { value: 'scheduled', label: 'Scheduled' },
-  { value: 'draft',     label: 'Draft' },
-  { value: 'paused',    label: 'Paused' },
-];
+const STATUS_OPTIONS = [
+  { value: 'active',    label: 'status.active' },
+  { value: 'scheduled', label: 'status.scheduled' },
+  { value: 'draft',     label: 'status.draft' },
+  { value: 'paused',    label: 'status.paused' },
+] as const satisfies readonly { value: PromotionStatus; label: string }[];
 
 interface DetailsState {
   name: string;
@@ -130,6 +132,7 @@ export function PromotionWizardDialog({
   initialGroup,
   isLoadingInitialGroup = false,
 }: Props) {
+  const { t } = useTranslation(['promotions', 'common']);
   const isEdit = !!initialGroup || isLoadingInitialGroup;
   const [step, setStep] = useState<StepId>('products');
   const [brandId, setBrandId] = useState<number | null>(null);
@@ -137,7 +140,8 @@ export function PromotionWizardDialog({
   const [details, setDetails] = useState<DetailsState>(INITIAL_DETAILS);
   const [channels, setChannels] = useState<SalesChannel[]>([]);
   const [channelsLoading, setChannelsLoading] = useState(false);
-  const [channelsError, setChannelsError] = useState<string | null>(null);
+  // A flag, not a message: the text is read at render so it follows the language.
+  const [channelsError, setChannelsError] = useState(false);
   const [selectedChannels, setSelectedChannels] = useState<number[]>([]);
   const [submitting, setSubmitting] = useState(false);
   // Tracks which group_id we've already hydrated from in this open cycle.
@@ -164,7 +168,7 @@ export function PromotionWizardDialog({
       setDetails({ ...INITIAL_DETAILS, start_date: nowLocalInput() });
       setChannels([]);
       setSelectedChannels([]);
-      setChannelsError(null);
+      setChannelsError(false);
       setHydratedGroupId(null);
       return;
     }
@@ -243,7 +247,7 @@ export function PromotionWizardDialog({
     }
     let cancelled = false;
     setChannelsLoading(true);
-    setChannelsError(null);
+    setChannelsError(false);
     salesChannelService
       .getChannelsByBrand(brandId)
       .then(rows => {
@@ -252,7 +256,7 @@ export function PromotionWizardDialog({
       })
       .catch(() => {
         if (cancelled) return;
-        setChannelsError('Could not load sales channels.');
+        setChannelsError(true);
       })
       .finally(() => {
         if (!cancelled) setChannelsLoading(false);
@@ -263,6 +267,8 @@ export function PromotionWizardDialog({
   }, [brandId]);
 
   const stepIndex = STEPS.findIndex(s => s.id === step);
+  const statusLabel = (status: PromotionStatus) =>
+    t(`status.${status}`, { defaultValue: status });
 
   /* Validation per step — drives the Next button state. */
   const stepValid = useMemo(() => {
@@ -336,7 +342,7 @@ export function PromotionWizardDialog({
           groupId: initialGroup.group_id,
           data: updatePayload,
         });
-        toast.success('Promotion updated.');
+        toast.success(t('wizard.updated'));
       } else {
         const createPayload = {
           ...sharedPayload,
@@ -348,22 +354,21 @@ export function PromotionWizardDialog({
           })),
         };
         const result = await bulkCreate.mutateAsync(createPayload);
-        toast.success(
-          `Created ${result.created} promotion${result.created === 1 ? '' : 's'}.`,
-        );
+        toast.success(t('wizard.created', { count: result.created }));
       }
       onOpenChange(false);
     } catch (err: unknown) {
+      // Server text is shown as it is (the server translates it).
       const detail =
         (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
-        (isEdit ? 'Could not save changes.' : 'Could not create promotions.');
+        (isEdit ? t('wizard.saveFailed') : t('wizard.createFailed'));
       toast.error(detail);
     } finally {
       setSubmitting(false);
     }
   }, [
     bulkCreate, brandId, details, initialGroup, isEdit, onOpenChange,
-    selected, selectedChannels, stepValid, submitting, updateGroup,
+    selected, selectedChannels, stepValid, submitting, t, updateGroup,
   ]);
 
   return (
@@ -371,12 +376,12 @@ export function PromotionWizardDialog({
       <DialogContent className="flex max-h-[94vh] w-[min(98vw,1280px)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-none">
         <DialogHeader className="space-y-1 px-4 pt-4 sm:px-5 sm:pt-5">
           <DialogTitle className="text-base sm:text-lg">
-            {isEdit ? 'Edit promotion' : 'New promotion'}
+            {isEdit ? t('wizard.titleEdit') : t('wizard.titleNew')}
           </DialogTitle>
           <DialogDescription className="text-xs sm:text-sm">
             {isEdit
-              ? 'Update the campaign meta, channels, and per-product discounts. Add or remove products as needed.'
-              : 'Apply one promotion to multiple products at once, each with its own discount.'}
+              ? t('wizard.descriptionEdit')
+              : t('wizard.descriptionNew')}
           </DialogDescription>
         </DialogHeader>
 
@@ -409,9 +414,9 @@ export function PromotionWizardDialog({
                     {isDone ? <CheckCircle2 className="size-3" /> : idx + 1}
                   </span>
                   <div className="min-w-0">
-                    <p className="truncate text-xs font-medium">{s.label}</p>
+                    <p className="truncate text-xs font-medium">{t(s.label)}</p>
                     <p className="hidden truncate text-[10px] text-muted-foreground sm:block">
-                      {s.description}
+                      {t(s.description)}
                     </p>
                   </div>
                 </li>
@@ -425,13 +430,13 @@ export function PromotionWizardDialog({
           {isLoadingInitialGroup && !initialGroup ? (
             <div className="flex flex-col items-center justify-center gap-3 py-16 text-sm text-muted-foreground">
               <Loader2 className="size-6 animate-spin" />
-              Loading campaign…
+              {t('wizard.loadingCampaign')}
             </div>
           ) : step === 'products' ? (
             <div className="space-y-3">
               <div className="grid gap-2 sm:max-w-sm">
                 <Label className="text-xs font-medium">
-                  Brand{isEdit ? <span className="ml-1 text-[10px] font-normal text-muted-foreground">(locked)</span> : null}
+                  {t('wizard.brand')}{isEdit ? <span className="ml-1 text-[10px] font-normal text-muted-foreground">{t('wizard.locked')}</span> : null}
                 </Label>
                 {brandsLoading ? (
                   <Skeleton className="h-9 w-full" />
@@ -445,7 +450,7 @@ export function PromotionWizardDialog({
                     }}
                   >
                     <SelectTrigger className="h-9">
-                      <SelectValue placeholder="Select a brand" />
+                      <SelectValue placeholder={t('wizard.selectBrand')} />
                     </SelectTrigger>
                     <SelectContent>
                       {brands.map(b => (
@@ -458,7 +463,7 @@ export function PromotionWizardDialog({
                 )}
                 {workspaceBrandExists ? (
                   <p className="text-[11px] text-muted-foreground">
-                    Brand selected from the active workspace.
+                    {t('wizard.brandFromWorkspace')}
                   </p>
                 ) : null}
               </div>
@@ -473,17 +478,17 @@ export function PromotionWizardDialog({
           {step === 'details' ? (
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-1.5 sm:col-span-2">
-                <Label htmlFor="promo-name">Promotion name</Label>
+                <Label htmlFor="promo-name">{t('wizard.fields.name')}</Label>
                 <Input
                   id="promo-name"
                   value={details.name}
                   onChange={e => setDetails(d => ({ ...d, name: e.target.value }))}
-                  placeholder="e.g. End-of-month flash sale"
+                  placeholder={t('wizard.fields.namePlaceholder')}
                 />
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="promo-code">Promo code (optional)</Label>
+                <Label htmlFor="promo-code">{t('wizard.fields.code')}</Label>
                 <Input
                   id="promo-code"
                   value={details.code}
@@ -495,7 +500,7 @@ export function PromotionWizardDialog({
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="promo-status">Status</Label>
+                <Label htmlFor="promo-status">{t('wizard.fields.status')}</Label>
                 <Select
                   value={details.status}
                   onValueChange={v =>
@@ -508,7 +513,7 @@ export function PromotionWizardDialog({
                   <SelectContent>
                     {STATUS_OPTIONS.map(s => (
                       <SelectItem key={s.value} value={s.value}>
-                        {s.label}
+                        {t(s.label)}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -516,23 +521,23 @@ export function PromotionWizardDialog({
               </div>
 
               <div className="space-y-1.5 sm:col-span-2">
-                <Label htmlFor="promo-desc">Description (optional)</Label>
+                <Label htmlFor="promo-desc">{t('wizard.fields.description')}</Label>
                 <Textarea
                   id="promo-desc"
                   value={details.description}
                   onChange={e =>
                     setDetails(d => ({ ...d, description: e.target.value }))
                   }
-                  placeholder="Why this promotion runs, internal notes, …"
+                  placeholder={t('wizard.fields.descriptionPlaceholder')}
                   rows={3}
                 />
               </div>
 
               <div className="space-y-1.5">
                 <Label htmlFor="promo-start" className="flex items-center gap-2">
-                  <span>Starts</span>
+                  <span>{t('wizard.fields.starts')}</span>
                   <span className="text-[11px] font-normal text-muted-foreground">
-                    Tunisia time (GMT+1)
+                    {t('wizard.fields.tunisTime')}
                   </span>
                 </Label>
                 <Input
@@ -547,9 +552,9 @@ export function PromotionWizardDialog({
 
               <div className="space-y-1.5">
                 <Label htmlFor="promo-end" className="flex items-center justify-between gap-2">
-                  <span>Ends</span>
+                  <span>{t('wizard.fields.ends')}</span>
                   <span className="inline-flex items-center gap-2 text-[11px] font-normal text-muted-foreground">
-                    Has end date
+                    {t('wizard.fields.hasEndDate')}
                     <Switch
                       checked={details.has_end_date}
                       onCheckedChange={v =>
@@ -570,17 +575,17 @@ export function PromotionWizardDialog({
                     setDetails(d => ({ ...d, end_date: e.target.value }))
                   }
                   disabled={!details.has_end_date}
-                  placeholder="Runs until manually stopped"
+                  placeholder={t('wizard.fields.endPlaceholder')}
                 />
                 {!details.has_end_date ? (
                   <p className="text-[11px] text-muted-foreground">
-                    Promotion will run until you deactivate it manually.
+                    {t('wizard.fields.noEndHint')}
                   </p>
                 ) : null}
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="promo-priority">Priority</Label>
+                <Label htmlFor="promo-priority">{t('wizard.fields.priority')}</Label>
                 <Input
                   id="promo-priority"
                   type="number"
@@ -591,12 +596,12 @@ export function PromotionWizardDialog({
                   }
                 />
                 <p className="text-[11px] text-muted-foreground">
-                  Higher values are applied first when promotions stack.
+                  {t('wizard.fields.priorityHint')}
                 </p>
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="promo-max-usage">Max usage (optional)</Label>
+                <Label htmlFor="promo-max-usage">{t('wizard.fields.maxUsage')}</Label>
                 <Input
                   id="promo-max-usage"
                   type="number"
@@ -605,15 +610,15 @@ export function PromotionWizardDialog({
                   onChange={e =>
                     setDetails(d => ({ ...d, max_usage: e.target.value }))
                   }
-                  placeholder="Unlimited"
+                  placeholder={t('wizard.fields.unlimited')}
                 />
               </div>
 
               <div className="flex items-center justify-between gap-3 rounded-md border bg-muted/30 px-3 py-2 sm:col-span-2">
                 <div>
-                  <p className="text-sm font-medium">Stackable</p>
+                  <p className="text-sm font-medium">{t('wizard.fields.stackable')}</p>
                   <p className="text-[11px] text-muted-foreground">
-                    Allow this promotion to combine with other active promotions.
+                    {t('wizard.fields.stackableHint')}
                   </p>
                 </div>
                 <Switch
@@ -630,10 +635,9 @@ export function PromotionWizardDialog({
             <div className="grid gap-5 lg:grid-cols-[1fr_320px]">
               <div className="space-y-3">
                 <div>
-                  <Label className="text-sm font-medium">Sales channels</Label>
+                  <Label className="text-sm font-medium">{t('wizard.channels.label')}</Label>
                   <p className="text-[11px] text-muted-foreground">
-                    Apply this promotion to the channels you check below.
-                    The same per-product discount is mirrored to every channel.
+                    {t('wizard.channels.hint')}
                   </p>
                 </div>
 
@@ -646,11 +650,11 @@ export function PromotionWizardDialog({
                 ) : channelsError ? (
                   <div className="flex items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
                     <AlertCircle className="size-4" />
-                    {channelsError}
+                    {t('wizard.channels.loadFailed')}
                   </div>
                 ) : channels.length === 0 ? (
                   <div className="rounded-md border border-dashed p-4 text-center text-sm text-muted-foreground">
-                    No active POS or WooCommerce channel under this brand. Create one first.
+                    {t('wizard.channels.empty')}
                   </div>
                 ) : (
                   <ScrollArea className="max-h-[320px] rounded-md border">
@@ -676,7 +680,7 @@ export function PromotionWizardDialog({
                               </div>
                               {checked ? (
                                 <Badge variant="secondary" className="text-[10px]">
-                                  Selected
+                                  {t('wizard.channels.selected')}
                                 </Badge>
                               ) : null}
                             </label>
@@ -690,31 +694,31 @@ export function PromotionWizardDialog({
 
               {/* Review */}
               <div className="space-y-3 rounded-md border bg-card/60 p-3">
-                <p className="text-xs font-medium text-muted-foreground">Review</p>
-                <ReviewLine label="Name" value={details.name || '—'} />
+                <p className="text-xs font-medium text-muted-foreground">{t('wizard.review.title')}</p>
+                <ReviewLine label={t('wizard.review.name')} value={details.name || '—'} />
                 <ReviewLine
-                  label="Schedule"
+                  label={t('wizard.review.schedule')}
                   value={`${details.start_date.replace('T', ' ')} → ${
                     details.has_end_date && details.end_date
                       ? details.end_date.replace('T', ' ')
-                      : 'no end date'
+                      : t('wizard.review.noEndDate')
                   }`}
                 />
-                <ReviewLine label="Status" value={details.status} />
+                <ReviewLine label={t('wizard.review.status')} value={statusLabel(details.status)} />
                 <ReviewLine
-                  label="Products"
-                  value={`${selected.length} product${selected.length === 1 ? '' : 's'}`}
+                  label={t('wizard.review.products')}
+                  value={t('productCount', { count: selected.length })}
                 />
                 <ReviewLine
-                  label="Channels"
-                  value={`${selectedChannels.length} channel${selectedChannels.length === 1 ? '' : 's'}`}
+                  label={t('wizard.review.channels')}
+                  value={t('wizard.review.channelCount', { count: selectedChannels.length })}
                 />
                 <ReviewLine
-                  label="Stackable"
-                  value={details.is_stackable ? 'Yes' : 'No'}
+                  label={t('wizard.review.stackable')}
+                  value={details.is_stackable ? t('common:actions.yes') : t('common:actions.no')}
                 />
                 {details.max_usage ? (
-                  <ReviewLine label="Max usage" value={details.max_usage} />
+                  <ReviewLine label={t('wizard.review.maxUsage')} value={details.max_usage} />
                 ) : null}
               </div>
             </div>
@@ -729,7 +733,7 @@ export function PromotionWizardDialog({
             onClick={() => onOpenChange(false)}
             disabled={submitting}
           >
-            Cancel
+            {t('common:actions.cancel')}
           </Button>
           <div className="flex items-center gap-2">
             <Button
@@ -739,11 +743,11 @@ export function PromotionWizardDialog({
               onClick={goBack}
               disabled={stepIndex === 0 || submitting}
             >
-              <ChevronLeft className="size-4" /> Back
+              <ChevronLeft className="size-4" /> {t('common:actions.back')}
             </Button>
             {step !== 'channels' ? (
               <Button type="button" size="sm" onClick={goNext} disabled={!stepValid}>
-                Next <ChevronRight className="size-4" />
+                {t('common:actions.next')} <ChevronRight className="size-4" />
               </Button>
             ) : (
               <Button
@@ -755,12 +759,12 @@ export function PromotionWizardDialog({
                 {submitting ? (
                   <>
                     <Loader2 className="size-4 animate-spin" />
-                    {isEdit ? 'Saving…' : 'Creating…'}
+                    {isEdit ? t('common:states.saving') : t('wizard.creating')}
                   </>
                 ) : isEdit ? (
-                  <>Save changes</>
+                  <>{t('common:actions.saveChanges')}</>
                 ) : (
-                  <>Create {selected.length || ''} promotion{selected.length === 1 ? '' : 's'}</>
+                  <>{t('wizard.create', { count: selected.length })}</>
                 )}
               </Button>
             )}

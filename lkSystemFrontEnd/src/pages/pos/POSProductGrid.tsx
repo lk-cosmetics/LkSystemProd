@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ComponentType, ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import type {
   POSCatalogTypeCounts,
   POSCatalogTypeFilter,
@@ -38,6 +39,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { POSProductCard } from './POSProductCard';
 import { POSPromotionsPanel } from './POSPromotionsPanel';
 import { fmtTND } from './types';
+import { formatDateTime } from '@/i18n/format';
 import type { OrderListItem, ProductListItem, SalesChannel } from '@/types';
 
 interface POSProductGridProps {
@@ -218,6 +220,7 @@ export function POSProductGrid({
   onReturnHistoryOrder,
   onRefreshHistoryOrders,
 }: POSProductGridProps) {
+  const { t } = useTranslation(['posUi', 'common']);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
   const [activeTab, setActiveTab] = useState<ActiveTab>('products');
   const hasHistoryFilters = Boolean(historySearch || historyDateFrom || historyDateTo);
@@ -257,7 +260,9 @@ export function POSProductGrid({
       {/* Controls Row */}
       <div className="flex shrink-0 flex-col gap-2 sm:flex-row sm:items-end">
         <div className="w-full sm:w-64 lg:w-60 xl:w-72">
-          <Label className="mb-1 block text-xs">Canal de vente</Label>
+          <Label className="mb-1 block text-xs">
+            {t('common:fields.salesChannel')}
+          </Label>
           {/* Vitrine sits directly beside the channel select because it opens
               the storefront OF THAT CHANNEL. Grouping them makes the relation
               explicit, and it reclaims the full row the stacked button used to
@@ -265,7 +270,7 @@ export function POSProductGrid({
           <div className="flex gap-1.5">
             <Select value={channelId} onValueChange={onChannelChange}>
               <SelectTrigger className="h-10 min-w-0 flex-1">
-                <SelectValue placeholder="Choisir un canal…" />
+                <SelectValue placeholder={t('grid.channelPlaceholder')} />
               </SelectTrigger>
               <SelectContent>
                 {channels.map(ch => (
@@ -284,23 +289,28 @@ export function POSProductGrid({
               className="h-10 shrink-0 gap-1.5 px-3"
               onClick={openPublicVitrine}
               disabled={!channelId}
-              aria-label="Ouvrir la vitrine de ce canal dans un nouvel onglet"
-              title="Ouvrir la vitrine de ce canal"
+              aria-label={t('grid.openVitrine')}
+              title={t('grid.openVitrineTitle')}
             >
               <ExternalLink className="size-4" />
-              <span className="hidden text-sm sm:inline">Vitrine</span>
+              <span className="hidden text-sm sm:inline">
+                {t('grid.vitrine')}
+              </span>
             </Button>
           </div>
         </div>
 
         {activeTab === 'products' && (
           <div className="min-w-0 flex-1">
-            <Label className="mb-1 block text-xs">Rechercher un produit</Label>
+            <Label className="mb-1 block text-xs">
+              {t('grid.productSearch')}
+            </Label>
             <div className="flex gap-1.5">
               <div className="relative flex-1">
                 <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
-                  placeholder="Nom du produit ou code-barres…"
+                  data-pos-product-search
+                  placeholder={t('grid.productSearchPlaceholder')}
                   className="h-10 pl-9"
                   value={productSearch}
                   onChange={e => onSearchChange(e.target.value)}
@@ -313,8 +323,8 @@ export function POSProductGrid({
                 className="size-10 shrink-0"
                 onClick={onCameraScan}
                 disabled={!channelId}
-                aria-label="Scanner un code-barres avec la caméra"
-                title="Scanner avec la caméra"
+                aria-label={t('grid.scanWithCamera')}
+                title={t('grid.scanWithCameraTitle')}
               >
                 <Camera className="size-4" />
               </Button>
@@ -334,7 +344,7 @@ export function POSProductGrid({
           }`}
         >
           <ShoppingBag className="size-3.5" />
-          Produits
+          {t('grid.tabs.products')}
         </button>
         <button
           onClick={() => setActiveTab('waiting_pos')}
@@ -345,7 +355,7 @@ export function POSProductGrid({
           }`}
         >
           <Clock3 className="size-3.5" />
-          En attente
+          {t('grid.tabs.waiting')}
           <Badge variant="secondary" className="ml-0.5 h-5 px-1.5 text-[11px]">
             {waitingOrderCount}
           </Badge>
@@ -359,7 +369,7 @@ export function POSProductGrid({
           }`}
         >
           <Tag className="size-3.5" />
-          Promotions
+          {t('grid.tabs.promotions')}
         </button>
         <button
           onClick={() => setActiveTab('history')}
@@ -370,7 +380,7 @@ export function POSProductGrid({
           }`}
         >
           <History className="size-3.5" />
-          Historique
+          {t('grid.tabs.history')}
           <Badge variant="secondary" className="ml-0.5 h-5 px-1.5 text-[11px]">
             {historyOrderCount}
           </Badge>
@@ -384,11 +394,11 @@ export function POSProductGrid({
             <div className="space-y-3 px-4 pb-4">
             <div className="flex items-center justify-between rounded-md border bg-muted/30 px-3 py-2">
               <div>
-                <p className="text-sm font-medium">Commandes en attente d’encaissement</p>
+                <p className="text-sm font-medium">{t('grid.waiting.title')}</p>
                 <p className="text-xs text-muted-foreground">
                   {selectedChannel
-                    ? `Commandes assignées à ${selectedChannel.name}.`
-                    : 'Sélectionnez un canal de vente pour voir les commandes.'}
+                    ? t('grid.waiting.assignedTo', { name: selectedChannel.name })
+                    : t('grid.waiting.selectChannel')}
                 </p>
               </div>
               <Button
@@ -399,31 +409,32 @@ export function POSProductGrid({
                 disabled={waitingOrdersLoading}
               >
                 <RefreshCw className={`size-3.5 ${waitingOrdersLoading ? 'animate-spin' : ''}`} />
-                Refresh
+                {t('common:actions.refresh')}
               </Button>
             </div>
 
             {waitingOrdersLoading ? (
               <div className="flex flex-col items-center justify-center py-16 text-muted-foreground">
                 <Loader2 className="size-10 mb-3 opacity-40 animate-spin" />
-                <p className="text-sm">Chargement des commandes…</p>
+                <p className="text-sm">{t('grid.waiting.loading')}</p>
               </div>
             ) : !channelId ? (
               <div className="flex flex-col items-center justify-center py-16 text-muted-foreground">
                 <Store className="size-10 mb-3 opacity-40" />
-                <p className="text-sm">Sélectionnez d’abord un canal de vente</p>
+                <p className="text-sm">{t('grid.selectChannelFirst')}</p>
               </div>
             ) : waitingOrders.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-16 text-muted-foreground">
                 <Clock3 className="size-10 mb-3 opacity-40" />
-                <p className="text-sm">Aucune commande en attente</p>
+                <p className="text-sm">{t('grid.waiting.empty')}</p>
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
                 {waitingOrders.map(order => {
                   const isSelected = selectedWaitingOrderId === order.id;
-                  const customerName = order.client_name || 'Walk-in pickup';
-                  const customerPhone = order.client_phone || order.billing_phone || 'Téléphone non renseigné';
+                  const customerName = order.client_name || t('grid.waiting.walkInPickup');
+                  const customerPhone =
+                    order.client_phone || order.billing_phone || t('grid.waiting.noPhone');
                   return (
                     <button
                       key={order.id}
@@ -460,10 +471,10 @@ export function POSProductGrid({
 
                       <div className="mt-3 flex items-center justify-between">
                         <span className="text-xs text-muted-foreground">
-                          {order.line_count} item{order.line_count === 1 ? '' : 's'}
+                          {t('grid.items', { count: order.line_count })}
                         </span>
                         <span className="text-xs font-medium text-primary">
-                          {isSelected ? 'Chargée' : 'Charger'}
+                          {isSelected ? t('grid.waiting.loaded') : t('grid.waiting.load')}
                         </span>
                       </div>
                     </button>
@@ -484,13 +495,13 @@ export function POSProductGrid({
               <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-sm font-medium">Current POS order history</p>
+                    <p className="text-sm font-medium">{t('grid.history.title')}</p>
                     <Badge variant="secondary" className="h-5 rounded-full px-2 text-[11px]">
-                      Plus récentes d’abord
+                      {t('grid.history.newestFirst')}
                     </Badge>
                   </div>
                   <p className="text-xs text-muted-foreground">
-                    Recherche par ticket, client ou téléphone. Scannez le QR d’un reçu pour l’ouvrir directement.
+                    {t('grid.history.hint')}
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -507,7 +518,7 @@ export function POSProductGrid({
                       disabled={historyOrdersLoading}
                     >
                       <X className="size-3.5" />
-                      Effacer
+                      {t('grid.history.clear')}
                     </Button>
                   )}
                   <Button
@@ -518,19 +529,21 @@ export function POSProductGrid({
                     disabled={historyOrdersLoading}
                   >
                     <RefreshCw className={`size-3.5 ${historyOrdersLoading ? 'animate-spin' : ''}`} />
-                    Refresh
+                    {t('common:actions.refresh')}
                   </Button>
                 </div>
               </div>
 
               <div className="mt-3 grid grid-cols-1 gap-2 md:grid-cols-[minmax(220px,1fr)_160px_160px]">
                 <div>
-                  <Label className="mb-1 block text-xs">Search history</Label>
+                  <Label className="mb-1 block text-xs">
+                    {t('grid.history.searchLabel')}
+                  </Label>
                   <div className="relative">
                     <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                     <Input
                       className="pl-9"
-                      placeholder="Ticket, nom du client ou téléphone…"
+                      placeholder={t('grid.history.searchPlaceholder')}
                       value={historySearch}
                       onChange={event => onHistorySearchChange?.(event.target.value)}
                       disabled={!channelId}
@@ -538,7 +551,7 @@ export function POSProductGrid({
                   </div>
                 </div>
                 <div>
-                  <Label className="mb-1 block text-xs">From</Label>
+                  <Label className="mb-1 block text-xs">{t('grid.history.from')}</Label>
                   <div className="relative">
                     <CalendarDays className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                     <Input
@@ -551,7 +564,7 @@ export function POSProductGrid({
                   </div>
                 </div>
                 <div>
-                  <Label className="mb-1 block text-xs">To</Label>
+                  <Label className="mb-1 block text-xs">{t('grid.history.to')}</Label>
                   <div className="relative">
                     <CalendarDays className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                     <Input
@@ -570,33 +583,33 @@ export function POSProductGrid({
             {historyOrdersLoading ? (
               <div className="flex flex-col items-center justify-center py-16 text-muted-foreground">
                 <Loader2 className="size-10 mb-3 opacity-40 animate-spin" />
-                <p className="text-sm">Chargement de l’historique…</p>
+                <p className="text-sm">{t('grid.history.loading')}</p>
               </div>
             ) : !channelId ? (
               <div className="flex flex-col items-center justify-center py-16 text-muted-foreground">
                 <Store className="size-10 mb-3 opacity-40" />
-                <p className="text-sm">Sélectionnez d’abord un canal de vente</p>
+                <p className="text-sm">{t('grid.selectChannelFirst')}</p>
               </div>
             ) : historyOrders.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-16 text-muted-foreground">
                 <History className="size-10 mb-3 opacity-40" />
-                <p className="text-sm">Aucune vente enregistrée</p>
+                <p className="text-sm">{t('grid.history.empty')}</p>
               </div>
             ) : (
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
                 {sortedHistoryOrders.map(order => {
                   const isSelected = selectedHistoryOrderId === order.id;
-                  const customerName = order.client_name || 'Walk-in customer';
+                  const customerName = order.client_name || t('grid.history.walkIn');
                   const ticket = order.ticket_id || order.order_number;
                   const isReturned = Boolean(order.returned_at) || order.status === 'returned';
                   const createdAt = order.created_at
-                    ? new Intl.DateTimeFormat('fr-TN', {
+                    ? formatDateTime(order.created_at, {
                         day: '2-digit',
                         month: '2-digit',
                         year: '2-digit',
                         hour: '2-digit',
                         minute: '2-digit',
-                      }).format(new Date(order.created_at))
+                      })
                     : '';
                   return (
                     <div
@@ -611,7 +624,7 @@ export function POSProductGrid({
                             <p className="truncate text-sm font-semibold">#{ticket}</p>
                             {isReturned && (
                               <Badge variant="destructive" className="h-5 shrink-0 px-2 text-[11px]">
-                                Returned
+                                {t('grid.history.returned')}
                               </Badge>
                             )}
                           </div>
@@ -630,7 +643,7 @@ export function POSProductGrid({
                       </div>
                       <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-2">
                         <Badge variant="outline" className="h-6 rounded-full px-2 text-[11px]">
-                          {order.line_count} item{order.line_count === 1 ? '' : 's'}
+                          {t('grid.items', { count: order.line_count })}
                         </Badge>
                         <div className="flex items-center gap-1.5">
                           {!isReturned && onReturnHistoryOrder && (
@@ -642,7 +655,7 @@ export function POSProductGrid({
                               onClick={() => onReturnHistoryOrder(order)}
                             >
                               <RotateCcw className="size-3.5" />
-                              Retourner
+                              {t('grid.history.return')}
                             </Button>
                           )}
                           <Button
@@ -654,7 +667,7 @@ export function POSProductGrid({
                             disabled={isReturned}
                           >
                             <Pencil className="size-3.5" />
-                            {isSelected ? 'Editing' : 'Edit'}
+                            {isSelected ? t('grid.history.editing') : t('grid.history.edit')}
                           </Button>
                         </div>
                       </div>
@@ -676,14 +689,14 @@ export function POSProductGrid({
               {categoryOptions.length > 0 && (
                 <div
                   role="group"
-                  aria-label="Filtrer par catégorie"
+                  aria-label={t('grid.filters.byCategory')}
                   className="-mx-1 flex items-center gap-1.5 overflow-x-auto px-1 pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                 >
                   <FilterChip
                     active={categoryFilter === 'all'}
                     onClick={() => onCategoryFilterChange?.('all')}
                   >
-                    Toutes
+                    {t('grid.filters.allCategories')}
                   </FilterChip>
                   {categoryOptions.map(category => (
                     <FilterChip
@@ -702,7 +715,7 @@ export function POSProductGrid({
                   Independent of the category above. */}
               <div
                 role="group"
-                aria-label="Filtrer par type"
+                aria-label={t('grid.filters.byType')}
                 className="-mx-1 flex items-center gap-1.5 overflow-x-auto px-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
               >
                 <TypeSegment
@@ -710,7 +723,7 @@ export function POSProductGrid({
                   count={typeCounts.all}
                   onClick={() => onTypeFilterChange?.('all')}
                 >
-                  Tous
+                  {t('grid.filters.allTypes')}
                 </TypeSegment>
                 <TypeSegment
                   active={typeFilter === 'resell_product'}
@@ -718,7 +731,7 @@ export function POSProductGrid({
                   onClick={() => onTypeFilterChange?.('resell_product')}
                   icon={ShoppingBag}
                 >
-                  Produits
+                  {t('grid.filters.products')}
                 </TypeSegment>
                 <TypeSegment
                   active={typeFilter === 'pack'}
@@ -726,7 +739,7 @@ export function POSProductGrid({
                   onClick={() => onTypeFilterChange?.('pack')}
                   icon={Boxes}
                 >
-                  Packs
+                  {t('grid.filters.packs')}
                 </TypeSegment>
                 {promotionsAvailable && (
                   <TypeSegment
@@ -735,7 +748,7 @@ export function POSProductGrid({
                     onClick={() => onTypeFilterChange?.('promo')}
                     icon={Tag}
                   >
-                    Promotions
+                    {t('grid.filters.promotions')}
                   </TypeSegment>
                 )}
               </div>
@@ -746,19 +759,19 @@ export function POSProductGrid({
             {!channelId ? (
             <div className="flex flex-col items-center justify-center py-16 text-muted-foreground">
               <Store className="size-10 mb-3 opacity-40" />
-              <p className="text-sm">Sélectionnez un canal de vente pour voir les produits</p>
+              <p className="text-sm">{t('grid.products.selectChannel')}</p>
             </div>
           ) : isLoading ? (
               <div className="flex flex-col items-center justify-center py-16 text-muted-foreground">
                 <Loader2 className="size-10 mb-3 opacity-40 animate-spin" />
-                <p className="text-sm">Chargement des produits…</p>
+                <p className="text-sm">{t('grid.products.loading')}</p>
               </div>
             ) : products.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-16 text-muted-foreground">
                 <Search className="size-10 mb-3 opacity-40" />
-                <p className="text-sm font-medium">Aucun produit trouvé</p>
+                <p className="text-sm font-medium">{t('grid.products.empty')}</p>
                 <p className="mt-1 text-xs">
-                  Essayez un autre terme ou choisissez un autre filtre.
+                  {t('grid.products.emptyHint')}
                 </p>
               </div>
             ) : (
@@ -791,7 +804,7 @@ export function POSProductGrid({
                         disabled={isFetchingNextPage}
                       >
                         {isFetchingNextPage && <Loader2 className="mr-2 size-4 animate-spin" />}
-                        Charger plus
+                        {t('grid.products.loadMore')}
                       </Button>
                     </div>
                   </div>

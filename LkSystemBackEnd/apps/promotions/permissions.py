@@ -3,6 +3,7 @@ LkSystem Promotions App - Permissions
 Uses RBAC permissions for authorization checks.
 """
 
+from django.utils.translation import gettext_lazy as _
 from rest_framework.permissions import BasePermission
 
 from apps.rbac.services import PermissionService
@@ -17,7 +18,7 @@ class CanCalculateDiscount(BasePermission):
     users who can view promotions or create / route orders.
     """
 
-    message = "You don't have permission to look up promotion prices."
+    message = _("You don't have permission to look up promotion prices.")
 
     _ALLOWED = frozenset({
         'view_promotions', 'create_promotions', 'edit_promotions', 'delete_promotions',
@@ -39,7 +40,7 @@ class CanManagePromotions(BasePermission):
     - Read: requires 'view_promotions'
     - Write: requires 'create_promotions', 'edit_promotions', or 'delete_promotions'
     """
-    message = "You don't have permission to manage promotions."
+    message = _("You don't have permission to manage promotions.")
 
     SAFE_METHODS = ('GET', 'HEAD', 'OPTIONS')
 
@@ -75,7 +76,7 @@ class CanManagePromotions(BasePermission):
 
 class CanViewPromotionAnalytics(BasePermission):
     """Permission for viewing promotion analytics. Requires 'view_reports'."""
-    message = "Analytics access restricted."
+    message = _("Analytics access restricted.")
 
     def has_permission(self, request, view):
         if not request.user or not request.user.is_authenticated:

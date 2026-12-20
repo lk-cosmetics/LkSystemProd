@@ -24,6 +24,8 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.db.models import Count, Q
 from django.utils import timezone
+from django.utils.translation import gettext as _
+from django.utils.translation import pgettext
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -203,7 +205,9 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
             holder = order.edit_locked_by
             name = holder.get_full_name() or holder.get_username()
             exc = APIException({
-                'detail': f'This order is being handled by {name}. Your action was not applied.',
+                'detail': _(
+                    'This order is being handled by %(name)s. Your action was not applied.'
+                ) % {'name': name},
                 'lock': self._lock_payload(order, self.request.user),
             })
             exc.status_code = status.HTTP_409_CONFLICT
@@ -271,12 +275,12 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
         creating = request.method == 'POST'
         if creating and order.invoice_number:
             return Response(
-                {'detail': 'This order already has an invoice.'},
+                {'detail': _('This order already has an invoice.')},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         if not creating and not order.invoice_number:
             return Response(
-                {'detail': 'Create the invoice before editing it.'},
+                {'detail': _('Create the invoice before editing it.')},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -317,7 +321,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
     def _lifecycle_error_response(exc) -> Response:
         """400 with a readable ``detail`` for any of ``_LIFECYCLE_ERRORS``."""
         if isinstance(exc, DjangoValidationError):
-            message = ' '.join(str(m) for m in exc.messages) or 'Invalid order data.'
+            message = ' '.join(str(m) for m in exc.messages) or _('Invalid order data.')
         else:
             message = getattr(exc, 'message', '') or str(exc)
         return Response({'detail': message}, status=status.HTTP_400_BAD_REQUEST)
@@ -516,10 +520,10 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
         if client is not None:
             if client.company_id != company.id:
                 return Response(
-                    {'client': [
+                    {'client': [_(
                         "Selected client does not belong to this sales "
                         "channel's company."
-                    ]},
+                    )]},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             billing = self._billing_from_client(client, billing)
@@ -620,7 +624,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
         employee = order.company.employees.filter(id=employee_id, is_active=True).first()
         if employee is None:
             return Response(
-                {'employee_id': ['No active employee with this id in this company.']},
+                {'employee_id': [_('No active employee with this id in this company.')]},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         OrderAssignmentService.manual_assign(order, employee, actor=request.user)
@@ -640,7 +644,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
         company = getattr(request.user, 'current_company', None)
         if company is None:
             return Response(
-                {'detail': 'No active company. Select a company first.'},
+                {'detail': _('No active company. Select a company first.')},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -656,7 +660,10 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
             invalid = desired - valid_ids
             if invalid:
                 return Response(
-                    {'employee_ids': [f'Not active employees of this company: {sorted(invalid)}.']},
+                    {'employee_ids': [
+                        _('Not active employees of this company: %(ids)s.')
+                        % {'ids': sorted(invalid)}
+                    ]},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             with transaction.atomic():
@@ -712,7 +719,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
                 self._require_permission(request.user, 'delay_orders', order)
                 if not data.get('delay_date'):
                     return Response(
-                        {'delay_date': ['Delay date is required to delay an order.']},
+                        {'delay_date': [_('Delay date is required to delay an order.')]},
                         status=status.HTTP_400_BAD_REQUEST,
                     )
                 order = OrderLifecycleService.delay(
@@ -725,7 +732,10 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
                 self._require_permission(request.user, 'cancel_orders_lifecycle', order)
                 order = OrderLifecycleService.cancel(
                     order, actor=request.user,
-                    reason=data.get('reason', '') or note or 'cancelled',
+                    reason=(
+                        data.get('reason', '') or note
+                        or pgettext('order cancellation reason', 'cancelled')
+                    ),
                     note=note,
                 )
             elif target == S.PACKAGING:
@@ -734,7 +744,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
                 with transaction.atomic():
                     OrderStatusService.transition(
                         Order.all_objects.select_for_update().get(pk=order.pk),
-                        S.PACKAGING, actor=request.user, note=note or 'started packaging',
+                        S.PACKAGING, actor=request.user, note=note or _('started packaging'),
                     )
                 order.refresh_from_db()
             elif target == S.DONE:
@@ -743,7 +753,8 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
                 with transaction.atomic():
                     locked = Order.all_objects.select_for_update().get(pk=order.pk)
                     OrderStatusService.transition(
-                        locked, S.DONE, actor=request.user, note=note or 'marked done',
+                        locked, S.DONE, actor=request.user,
+                        note=note or pgettext('order status note', 'marked done'),
                     )
                     # Realise the sale (idempotent delta engine keyed on done).
                     from apps.orders.service import OrderIngestionError, OrderIngestionService
@@ -767,7 +778,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
                 self._require_permission(request.user, 'manual_status_override', order)
                 order = OrderLifecycleService.manual_transition(
                     order, target=S.NEW, actor=request.user,
-                    reason=note or 'reset to new',
+                    reason=note or pgettext('order status note', 'reset to new'),
                 )
         except _LIFECYCLE_ERRORS as exc:
             return self._lifecycle_error_response(exc)
@@ -799,7 +810,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
             actor=request.user,
             reason=request.data.get('reason', ''),
         )
-        return Response({'detail': 'Order soft-deleted successfully.'})
+        return Response({'detail': _('Order soft-deleted successfully.')})
 
     @action(detail=True, methods=['post'], url_path='restore')
     def restore(self, request, pk=None):
@@ -807,7 +818,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
         try:
             order = Order.all_objects.get(pk=pk)
         except Order.DoesNotExist:
-            return Response({'detail': 'Order not found.'}, status=status.HTTP_404_NOT_FOUND)
+            return Response({'detail': _('Order not found.')}, status=status.HTTP_404_NOT_FOUND)
 
         self._require_permission(request.user, 'restore_soft_deleted_orders', order)
         OrderManagementService.restore_order(order=order, actor=request.user)
@@ -878,7 +889,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
         action_name = request.data.get('action')
         if not isinstance(ids, list) or not ids:
             return Response(
-                {'detail': 'Provide a non-empty "ids" list.'},
+                {'detail': _('Provide a non-empty "ids" list.')},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         perm_by_action = {
@@ -892,7 +903,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
         }
         if action_name not in perm_by_action:
             return Response(
-                {'detail': f'Unknown bulk action "{action_name}".'},
+                {'detail': _('Unknown bulk action "%(action)s".') % {'action': action_name}},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -904,7 +915,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
             ).first()
             if pos_channel is None:
                 return Response(
-                    {'detail': 'pos_sales_channel is required to send orders to POS.'},
+                    {'detail': _('pos_sales_channel is required to send orders to POS.')},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
@@ -914,7 +925,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
             company = getattr(request.user, 'current_company', None)
             if company is None:
                 return Response(
-                    {'detail': 'No active company. Select a company first.'},
+                    {'detail': _('No active company. Select a company first.')},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             if action_name == 'assign':
@@ -923,12 +934,14 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
                 ).first()
                 if assign_employee is None:
                     return Response(
-                        {'detail': 'employee_id is required and must be an active employee of this company.'},
+                        {'detail': _(
+                            'employee_id is required and must be an active employee of this company.'
+                        )},
                         status=status.HTTP_400_BAD_REQUEST,
                     )
             elif not OrderAssignmentService.eligible_employee_ids(company):
                 return Response(
-                    {'detail': 'No employees are in the auto-assignment pool. Configure it first.'},
+                    {'detail': _('No employees are in the auto-assignment pool. Configure it first.')},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
@@ -942,7 +955,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
         for raw_id in ids:
             order = by_id.get(raw_id)
             if order is None:
-                results.append({'id': raw_id, 'ok': False, 'error': 'Not found or not permitted.'})
+                results.append({'id': raw_id, 'ok': False, 'error': _('Not found or not permitted.')})
                 continue
             entry = {'id': order.id, 'order_number': order.order_number}
             # Same rule as the single-order write actions: never act on an order
@@ -958,7 +971,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
                     'ok': False,
                     'skipped': True,
                     'locked_by': holder,
-                    'error': f'Skipped: {holder} is handling this order.',
+                    'error': _('Skipped: %(name)s is handling this order.') % {'name': holder},
                 })
                 results.append(entry)
                 continue
@@ -972,7 +985,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
                     OrderLifecycleService.submit_delivery(order, actor=request.user)
                 elif action_name == 'cancel':
                     OrderLifecycleService.cancel(
-                        order, actor=request.user, reason=reason or 'Bulk cancellation',
+                        order, actor=request.user, reason=reason or _('Bulk cancellation'),
                     )
                 elif action_name == 'assign':
                     OrderAssignmentService.manual_assign(order, assign_employee, actor=request.user)
@@ -982,7 +995,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
                     OrderAssignmentService.unassign(order, actor=request.user)
                 else:  # delete
                     OrderManagementService.soft_delete_order(
-                        order=order, actor=request.user, reason=reason or 'Bulk delete',
+                        order=order, actor=request.user, reason=reason or _('Bulk delete'),
                     )
                 entry['ok'] = True
             except (LifecycleError, DeliveryError) as exc:
@@ -990,7 +1003,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
                 entry['error'] = getattr(exc, 'message', str(exc))
             except DRFPermissionDenied:
                 entry['ok'] = False
-                entry['error'] = 'You do not have permission for this order.'
+                entry['error'] = _('You do not have permission for this order.')
             except Exception as exc:  # noqa: BLE001 — never let one order kill the batch
                 entry['ok'] = False
                 entry['error'] = str(exc)
@@ -1094,7 +1107,10 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
             )
             if active_other and not serializer.validated_data.get('force'):
                 return Response(
-                    {'detail': 'Order is currently being edited.', 'lock': self._lock_payload(locked, request.user)},
+                    {
+                        'detail': _('Order is currently being edited.'),
+                        'lock': self._lock_payload(locked, request.user),
+                    },
                     status=status.HTTP_409_CONFLICT,
                 )
 
@@ -1160,7 +1176,10 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
             )
             if active_other:
                 return Response(
-                    {'detail': 'Another user is editing this order.', 'lock': self._lock_payload(locked, request.user)},
+                    {
+                        'detail': _('Another user is editing this order.'),
+                        'lock': self._lock_payload(locked, request.user),
+                    },
                     status=status.HTTP_409_CONFLICT,
                 )
             # Nobody else holds it → (re)grant and refresh for the caller so a
@@ -1238,7 +1257,8 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
         except DeliveryError as exc:
             response_status = status.HTTP_400_BAD_REQUEST
             if exc.status_code >= 500 or not exc.status_code and (
-                'cannot reach' in exc.message.lower()
+                getattr(exc, 'unreachable', False)
+                or 'cannot reach' in exc.message.lower()
                 or 'timeout' in exc.message.lower()
                 or 'unexpected delivery api error' in exc.message.lower()
             ):
@@ -1260,7 +1280,9 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
 
         return Response(
             {
-                'detail': f'Order {order.order_number} submitted to delivery provider.',
+                'detail': _('Order %(order)s submitted to delivery provider.') % {
+                    'order': order.order_number,
+                },
                 'order_id': order.id,
                 'delivery_reference': order.delivery_reference,
                 'async': False,
@@ -1443,18 +1465,24 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
         order = qs.first()
         if not order:
             return Response(
-                {'detail': 'No order matched this ticket, WooCommerce ID, order code, or delivery code.'},
+                {'detail': _(
+                    'No order matched this ticket, WooCommerce ID, order code, or delivery code.'
+                )},
                 status=status.HTTP_404_NOT_FOUND,
             )
         self._require_permission(request.user, 'view_orders', order)
 
         warnings = []
         if not (order.delivery_code or order.delivery_reference or order.in_store_pickup):
-            warnings.append('This order has no delivery code yet. Send it to delivery before packaging.')
+            warnings.append(
+                _('This order has no delivery code yet. Send it to delivery before packaging.')
+            )
         if order.status == Order.Status.CANCELED:
-            warnings.append('This order is cancelled. Packaging should be blocked unless a manager confirms.')
+            warnings.append(
+                _('This order is cancelled. Packaging should be blocked unless a manager confirms.')
+            )
         if order.status == Order.Status.RETURNED or order.returned_at:
-            warnings.append('This order is already returned.')
+            warnings.append(_('This order is already returned.'))
 
         OrderLoggingService.log(
             order=order,
@@ -1654,7 +1682,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
         self._require_permission(request.user, 'import_orders', order)
         if order.source != Order.Source.WOOCOMMERCE or not order.external_order_id:
             return Response(
-                {'detail': 'Only WooCommerce-sourced orders can be re-synced.'},
+                {'detail': _('Only WooCommerce-sourced orders can be re-synced.')},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         order = WooCommerceSyncService.retry(order, actor=request.user)
@@ -1670,7 +1698,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
         order_ids = request.data.get('order_ids') or []
         if not isinstance(order_ids, list) or not order_ids:
             return Response(
-                {'detail': 'order_ids must be a non-empty list.'},
+                {'detail': _('order_ids must be a non-empty list.')},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         succeeded: list[int] = []
@@ -1679,7 +1707,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
             try:
                 pk = int(raw_id)
             except (TypeError, ValueError):
-                failed.append({'id': raw_id, 'error': 'invalid id'})
+                failed.append({'id': raw_id, 'error': _('invalid id')})
                 continue
             try:
                 qs = self._scope_queryset(
@@ -1687,7 +1715,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
                 )
                 order = qs.get(pk=pk)
             except Order.DoesNotExist:
-                failed.append({'id': pk, 'error': 'not found'})
+                failed.append({'id': pk, 'error': _('not found')})
                 continue
             try:
                 with transaction.atomic():
@@ -1719,7 +1747,9 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
     def bulk_delay(self, request):
         delay_date = request.data.get('delay_date')
         if not delay_date:
-            return Response({'detail': 'delay_date is required.'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(
+                {'detail': _('delay_date is required.')}, status=status.HTTP_400_BAD_REQUEST,
+            )
         reason = request.data.get('delay_reason', '')
         def _do(order, req):
             OrderLifecycleService.delay(
@@ -1760,7 +1790,9 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
         order = qs.first()
         if not order:
             return Response(
-                {'detail': 'No order matched this barcode, QR code, WooCommerce ID, or order code.'},
+                {'detail': _(
+                    'No order matched this barcode, QR code, WooCommerce ID, or order code.'
+                )},
                 status=status.HTTP_404_NOT_FOUND,
             )
         self._require_permission(request.user, 'view_orders', order)
@@ -1899,7 +1931,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
         """Validate and return a WooCommerce SalesChannel."""
         if not sales_channel_id:
             return None, Response(
-                {'detail': 'sales_channel is required.'},
+                {'detail': _('sales_channel is required.')},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         try:
@@ -1908,12 +1940,12 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
             )
         except SalesChannel.DoesNotExist:
             return None, Response(
-                {'detail': 'Sales channel not found.'},
+                {'detail': _('Sales channel not found.')},
                 status=status.HTTP_404_NOT_FOUND,
             )
         if channel.channel_type != SalesChannel.ChannelType.WOOCOMMERCE:
             return None, Response(
-                {'detail': 'Not a WooCommerce channel.'},
+                {'detail': _('Not a WooCommerce channel.')},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         return channel, None
@@ -1954,12 +1986,17 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
             host = urlparse(getattr(wc_api, 'url', '') or '').netloc
         except Exception:  # noqa: BLE001 - message helper only
             pass
+        store = (
+            _('the WooCommerce store at %(host)s') % {'host': host}
+            if host else _('the WooCommerce store')
+        )
         raise ConnectionError(
-            f"Cannot reach the WooCommerce store{f' at {host}' if host else ''} "
-            f"({page_label}). The store domain could not be resolved or the "
-            f"connection failed after 3 attempts — check the Store URL on the "
-            f"sales channel and the server's internet connection. "
-            f"Details: {last_exc}"
+            _(
+                'Cannot reach %(store)s (%(page)s). The store domain could not be '
+                'resolved or the connection failed after 3 attempts — check the '
+                "Store URL on the sales channel and the server's internet "
+                'connection. Details: %(error)s'
+            ) % {'store': store, 'page': page_label, 'error': last_exc}
         ) from last_exc
 
     @staticmethod
@@ -1995,11 +2032,11 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
             params['page'] = page
             try:
                 resp = OrderViewSet._wc_get_with_retry(
-                    wc_api, 'orders', params, page_label=f'sync page {page}',
+                    wc_api, 'orders', params, page_label=_('sync page %(page)s') % {'page': page},
                 )
             except requests_exceptions.Timeout as exc:
                 raise TimeoutError(
-                    f"WooCommerce timed out at page {page}. Retry later."
+                    _('WooCommerce timed out at page %(page)s. Retry later.') % {'page': page}
                 ) from exc
 
             if resp.status_code >= 400:
@@ -2051,11 +2088,11 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
 
         try:
             resp = OrderViewSet._wc_get_with_retry(
-                wc_api, 'orders', params, page_label=f'preview page {page}',
+                wc_api, 'orders', params, page_label=_('preview page %(page)s') % {'page': page},
             )
         except requests_exceptions.Timeout as exc:
             raise TimeoutError(
-                f"WooCommerce timed out while loading preview page {page}."
+                _('WooCommerce timed out while loading preview page %(page)s.') % {'page': page}
             ) from exc
 
         if resp.status_code >= 400:
@@ -2170,7 +2207,9 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
             )
             return Response(
                 {
-                    'detail': f'Sync enqueued for channel "{channel.name}".',
+                    'detail': _('Sync enqueued for channel "%(channel)s".') % {
+                        'channel': channel.name,
+                    },
                     'event_id': event.id,
                     'sales_channel': channel.id,
                     'incremental': incremental,
@@ -2216,7 +2255,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
                 status=OrderSyncEvent.SyncStatus.FAILED,
             )
             return Response(
-                {'detail': f'Failed to fetch orders from WooCommerce: {exc}'},
+                {'detail': _('Failed to fetch orders from WooCommerce: %(error)s') % {'error': exc}},
                 status=status.HTTP_502_BAD_GATEWAY,
             )
 
@@ -2234,7 +2273,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
         event.finish(created=created, updated=updated, errors=errors, error_detail=error_details)
 
         return Response({
-            'detail':   'Sync completed.',
+            'detail':   _('Sync completed.'),
             'event_id': event.id,
             'created':  created,
             'updated':  updated,
@@ -2292,7 +2331,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
         except Exception as exc:
             logger.error("WooCommerce preview fetch failed: %s", exc)
             return Response(
-                {'detail': f'Failed to fetch orders from WooCommerce: {exc}'},
+                {'detail': _('Failed to fetch orders from WooCommerce: %(error)s') % {'error': exc}},
                 status=status.HTTP_502_BAD_GATEWAY,
             )
 
@@ -2368,7 +2407,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
         wc_order_ids = request.data.get('wc_order_ids', [])
         if not wc_order_ids:
             return Response(
-                {'detail': 'wc_order_ids is required and must not be empty.'},
+                {'detail': _('wc_order_ids is required and must not be empty.')},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -2405,7 +2444,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
                 status=OrderSyncEvent.SyncStatus.FAILED,
             )
             return Response(
-                {'detail': f'Failed to fetch orders from WooCommerce: {exc}'},
+                {'detail': _('Failed to fetch orders from WooCommerce: %(error)s') % {'error': exc}},
                 status=status.HTTP_502_BAD_GATEWAY,
             )
 
@@ -2428,7 +2467,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
         event.finish(created=created, updated=updated, errors=errors, error_detail=error_details)
 
         return Response({
-            'detail':   'Selected orders synced.',
+            'detail':   _('Selected orders synced.'),
             'event_id': event.id,
             'created':  created,
             'updated':  updated,
@@ -2448,7 +2487,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
             brand=channel.brand,
             sales_channel=channel,
         ):
-            raise PermissionDenied('You do not have permission to perform this action.')
+            raise PermissionDenied(_('You do not have permission to perform this action.'))
 
 
 # ═════════════════════════════════════════════════════════════════════════════

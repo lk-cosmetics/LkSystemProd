@@ -7,6 +7,7 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
+import i18n from '@/i18n';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -44,7 +45,7 @@ const MUNICIPALITIES_URL = 'https://tn-municipality-api.vercel.app/api/municipal
 
 async function fetchMunicipalities(): Promise<Governorate[]> {
   const res = await fetch(MUNICIPALITIES_URL);
-  if (!res.ok) throw new Error('Failed to fetch municipalities');
+  if (!res.ok) throw new Error(i18n.t('clients:errors.municipalitiesLoad'));
 
   const raw: RawGovernorate[] = await res.json();
 

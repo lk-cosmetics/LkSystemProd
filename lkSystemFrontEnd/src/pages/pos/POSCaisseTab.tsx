@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
@@ -31,6 +32,7 @@ import {
 import { Separator } from '@/components/ui/separator';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
+import { formatDate, formatDateTime, formatTime } from '@/i18n/format';
 import {
   cashMovementService,
   cashSessionService,
@@ -112,12 +114,24 @@ const extractApiError = (error: unknown, fallback: string) => {
 const isNetworkError = (error: unknown) =>
   !(error as { response?: unknown } | null)?.response;
 
-const formatDate = (date: string) =>
-  new Date(`${date}T12:00:00`).toLocaleDateString('fr-FR', {
-    day: '2-digit',
-    month: 'long',
-    year: 'numeric',
-  });
+/** A ``YYYY-MM-DD`` business day, e.g. "20 décembre 2026" / "20 December 2026". */
+const formatBusinessDate = (date: string) =>
+  formatDate(date, { day: '2-digit', month: 'long', year: 'numeric' });
+
+/** Label of a queued (not yet synced) movement, in the current language. */
+const pendingOperationLabel = (operation: PendingCaisseOp) => {
+  // Legacy queued ops carry the category under ``kind`` (see offlineCaisse).
+  const raw = operation.payload as unknown as Record<string, unknown>;
+  const category = raw.category ?? raw.kind;
+  const options =
+    operation.kind === 'deposit'
+      ? DEPOSIT_CATEGORY_OPTIONS
+      : EXPENSE_CATEGORY_OPTIONS;
+  return (
+    options.find(option => option.value === category)?.label ??
+    operation.label
+  );
+};
 
 function Metric({
   label,
@@ -146,40 +160,46 @@ function Metric({
 }
 
 function SessionSummary({ summary }: { summary: CashSessionSummary }) {
+  const { t } = useTranslation('pos');
   return (
     <div className="grid gap-x-5 gap-y-5 sm:grid-cols-2 xl:grid-cols-4">
-      <Metric label="Fond de caisse" value={`${fmtTND(summary.opening)} TND`} />
       <Metric
-        label="Ventes espèces"
+        label={t('caisse.summary.opening')}
+        value={`${fmtTND(summary.opening)} TND`}
+      />
+      <Metric
+        label={t('caisse.summary.cashSales')}
         value={`${fmtTND(summary.cash_sales)} TND`}
         tone="positive"
       />
       <Metric
-        label="Ventes carte"
+        label={t('caisse.summary.cardSales')}
         value={`${fmtTND(summary.card_sales)} TND`}
       />
       <Metric
-        label="Remboursements"
+        label={t('caisse.summary.refunds')}
         value={`-${fmtTND(summary.refunds)} TND`}
         tone={Number(summary.refunds) > 0 ? 'negative' : 'default'}
       />
       <Metric
-        label="Entrées manuelles"
+        label={t('caisse.summary.manualIn')}
         value={`+${fmtTND(summary.manual_cash_in)} TND`}
       />
       <Metric
-        label="Sorties manuelles"
+        label={t('caisse.summary.manualOut')}
         value={`-${fmtTND(summary.manual_cash_out)} TND`}
       />
       <Metric
-        label="Caisse théorique"
+        label={t('caisse.summary.expectedCash')}
         value={`${fmtTND(summary.cash_balance)} TND`}
-        hint="Espèces attendues dans le tiroir"
+        hint={t('caisse.summary.expectedCashHint')}
       />
       <Metric
-        label="Chiffre d’affaires net"
+        label={t('caisse.summary.netRevenue')}
         value={`${fmtTND(summary.revenue)} TND`}
-        hint={`${summary.revenue_count} transaction(s)`}
+        hint={t('caisse.summary.transactions', {
+          count: summary.revenue_count,
+        })}
       />
     </div>
   );
@@ -200,6 +220,7 @@ function MovementForm({
   disabled: boolean;
   submitting: boolean;
 }) {
+  const { t } = useTranslation('pos');
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
   const [category, setCategory] = useState<CashMovementCategory>(
@@ -223,7 +244,9 @@ function MovementForm({
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-2">
           <Label>
-            {type === 'deposit' ? 'Montant ajouté' : 'Montant retiré'}
+            {type === 'deposit'
+              ? t('caisse.form.amountAdded')
+              : t('caisse.form.amountWithdrawn')}
           </Label>
           <div className="relative">
             <Input
@@ -240,7 +263,7 @@ function MovementForm({
           </div>
         </div>
         <div className="space-y-2">
-          <Label>Motif</Label>
+          <Label>{t('caisse.form.reason')}</Label>
           <Select
             value={category}
             onValueChange={value => setCategory(value as CashMovementCategory)}
@@ -261,15 +284,15 @@ function MovementForm({
       </div>
       <div className="space-y-2">
         <Label>
-          Note{' '}
+          {t('caisse.form.note')}{' '}
           <span className="font-normal text-muted-foreground">
-            (optionnelle)
+            {t('caisse.form.optional')}
           </span>
         </Label>
         <Input
           value={note}
           onChange={event => setNote(event.target.value)}
-          placeholder="Justification de l’opération"
+          placeholder={t('caisse.form.notePlaceholder')}
           className="h-11"
           disabled={disabled}
         />
@@ -288,7 +311,9 @@ function MovementForm({
         ) : (
           <ArrowUpFromLine className="size-4" />
         )}
-        {type === 'deposit' ? 'Ajouter les espèces' : 'Enregistrer la sortie'}
+        {type === 'deposit'
+          ? t('caisse.form.addCash')
+          : t('caisse.form.recordCashOut')}
       </Button>
     </div>
   );
@@ -300,6 +325,7 @@ export default function POSCaisseTab({
   refreshSignal = 0,
   onAfterChange,
 }: Props) {
+  const { t } = useTranslation(['pos', 'common']);
   const [current, setCurrent] = useState<CurrentCashSession | null>(null);
   const [history, setHistory] = useState<CashSession[]>([]);
   const [journal, setJournal] = useState<CaisseMovement[]>([]);
@@ -359,12 +385,12 @@ export default function POSCaisseTab({
       setPending(queued);
     } catch (requestError) {
       setError(
-        extractApiError(requestError, 'Impossible de charger la caisse.')
+        extractApiError(requestError, t('caisse.messages.loadFailed'))
       );
     } finally {
       setLoading(false);
     }
-  }, [channelId]);
+  }, [channelId, t]);
 
   useEffect(() => {
     void refresh();
@@ -404,13 +430,15 @@ export default function POSCaisseTab({
       try {
         const result = await offlineCaisseService.sync(channelId);
         if (result.synced > 0)
-          setMessage(`${result.synced} opération(s) synchronisée(s).`);
+          setMessage(
+            t('caisse.messages.synced', { count: result.synced })
+          );
         await refresh();
       } finally {
         syncingRef.current = false;
       }
     })();
-  }, [channelId, online, refresh]);
+  }, [channelId, online, refresh, t]);
 
   const openSession = async () => {
     if (!channelId || !online) return;
@@ -419,13 +447,11 @@ export default function POSCaisseTab({
     try {
       await cashSessionService.open(channelId, parseAmount(openingAmount));
       setOpeningAmount('');
-      setMessage(
-        'Caisse ouverte. Le fond de caisse est enregistré séparément du chiffre d’affaires.'
-      );
+      setMessage(t('caisse.messages.opened'));
       await refresh();
       onAfterChange?.();
     } catch (requestError) {
-      setError(extractApiError(requestError, 'Impossible d’ouvrir la caisse.'));
+      setError(extractApiError(requestError, t('caisse.messages.openFailed')));
     } finally {
       setOpening(false);
     }
@@ -444,14 +470,12 @@ export default function POSCaisseTab({
       setCloseOpen(false);
       setClosingAmount('');
       setClosingNote('');
-      setMessage(
-        'Caisse clôturée. Les montants de cette journée sont maintenant figés.'
-      );
+      setMessage(t('caisse.messages.closed'));
       await refresh();
       onAfterChange?.();
     } catch (requestError) {
       setError(
-        extractApiError(requestError, 'Impossible de clôturer la caisse.')
+        extractApiError(requestError, t('caisse.messages.closeFailed'))
       );
     } finally {
       setClosing(false);
@@ -482,13 +506,13 @@ export default function POSCaisseTab({
         if (type === 'deposit')
           await offlineCaisseService.queueDeposit(payload, label);
         else await offlineCaisseService.queueExpense(payload, label);
-        setMessage('Opération enregistrée hors ligne et mise en attente.');
+        setMessage(t('caisse.messages.savedOffline'));
       } else {
         await cashMovementService.create(payload);
         setMessage(
           type === 'deposit'
-            ? 'Entrée de caisse enregistrée.'
-            : 'Sortie de caisse enregistrée.'
+            ? t('caisse.messages.cashInRecorded')
+            : t('caisse.messages.cashOutRecorded')
         );
       }
       await refresh();
@@ -499,14 +523,11 @@ export default function POSCaisseTab({
           await offlineCaisseService.queueDeposit(payload, label);
         else await offlineCaisseService.queueExpense(payload, label);
         setOnline(false);
-        setMessage('Connexion perdue. Opération conservée hors ligne.');
+        setMessage(t('caisse.messages.connectionLost'));
         await refresh();
       } else {
         setError(
-          extractApiError(
-            requestError,
-            'Impossible d’enregistrer le mouvement.'
-          )
+          extractApiError(requestError, t('caisse.messages.recordFailed'))
         );
       }
     } finally {
@@ -515,19 +536,14 @@ export default function POSCaisseTab({
   };
 
   const removeMovement = async (id: number) => {
-    if (
-      !window.confirm(
-        'Annuler ce mouvement ? Une trace de contrepassation restera dans le journal.'
-      )
-    )
-      return;
+    if (!window.confirm(t('caisse.messages.confirmCancel'))) return;
     try {
       await cashMovementService.remove(id);
       await refresh();
       onAfterChange?.();
     } catch (requestError) {
       setError(
-        extractApiError(requestError, 'Impossible d’annuler ce mouvement.')
+        extractApiError(requestError, t('caisse.messages.cancelFailed'))
       );
     }
   };
@@ -547,10 +563,7 @@ export default function POSCaisseTab({
       setSelectedHistoryJournal(detail.movements);
     } catch (requestError) {
       setError(
-        extractApiError(
-          requestError,
-          'Impossible de charger le journal de cette journée.'
-        )
+        extractApiError(requestError, t('caisse.messages.journalLoadFailed'))
       );
     } finally {
       setHistoryDetailLoading(false);
@@ -575,7 +588,7 @@ export default function POSCaisseTab({
   if (!channelId) {
     return (
       <div className="p-8 text-center text-sm text-muted-foreground">
-        Sélectionnez un point de vente pour ouvrir sa caisse.
+        {t('caisse.selectChannel')}
       </div>
     );
   }
@@ -587,11 +600,15 @@ export default function POSCaisseTab({
           <div className="flex items-center gap-2">
             <Wallet className="size-5" />
             <h2 className="text-lg font-semibold">
-              Caisse {channelName ? `· ${channelName}` : ''}
+              {channelName
+                ? t('caisse.titleWithChannel', { channel: channelName })
+                : t('caisse.title')}
             </h2>
           </div>
           <p className="mt-1 text-sm text-muted-foreground">
-            Journée du {current ? formatDate(current.business_date) : '—'}
+            {t('caisse.businessDay', {
+              date: current ? formatBusinessDate(current.business_date) : '—',
+            })}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -604,7 +621,11 @@ export default function POSCaisseTab({
             ) : (
               <CheckCircle2 className="mr-1.5 size-3.5 text-emerald-600" />
             )}
-            {isClosed ? 'Clôturée' : session ? 'Ouverte' : 'Non ouverte'}
+            {isClosed
+              ? t('caisse.state.closed')
+              : session
+                ? t('caisse.state.open')
+                : t('caisse.state.notOpened')}
           </Badge>
           <Button
             variant="outline"
@@ -612,7 +633,7 @@ export default function POSCaisseTab({
             className="size-10"
             onClick={() => void refresh()}
             disabled={loading}
-            title="Actualiser"
+            title={t('common:actions.refresh')}
           >
             <RefreshCw className={`size-4 ${loading ? 'animate-spin' : ''}`} />
           </Button>
@@ -623,12 +644,15 @@ export default function POSCaisseTab({
         <div className="flex flex-wrap items-center gap-3 rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
           <CloudOff className="size-4 shrink-0" />
           <span className="font-semibold">
-            {online ? 'Synchronisation en attente' : 'Mode hors ligne'}
+            {online
+              ? t('caisse.offline.syncPending')
+              : t('caisse.offline.offlineMode')}
           </span>
           <span>
-            {pending.length} mouvement(s) · impact estimé{' '}
-            {pendingTotal >= 0 ? '+' : ''}
-            {fmtTND(pendingTotal)} TND
+            {t('caisse.offline.pendingSummary', {
+              count: pending.length,
+              impact: `${pendingTotal >= 0 ? '+' : ''}${fmtTND(pendingTotal)}`,
+            })}
           </span>
         </div>
       ) : null}
@@ -651,15 +675,15 @@ export default function POSCaisseTab({
         <Card className="p-5 sm:p-6">
           <div className="grid gap-5 lg:grid-cols-[1fr_320px] lg:items-end">
             <div>
-              <p className="text-base font-semibold">Fond de caisse</p>
+              <p className="text-base font-semibold">
+                {t('caisse.summary.opening')}
+              </p>
               <p className="mt-1 max-w-2xl text-sm leading-6 text-muted-foreground">
-                Saisissez les espèces présentes dans le tiroir au début de la
-                journée. Ce montant ne sera jamais compté comme chiffre
-                d’affaires.
+                {t('caisse.opening.text')}
               </p>
             </div>
             <div className="space-y-2">
-              <Label htmlFor="opening-cash">Montant d’ouverture</Label>
+              <Label htmlFor="opening-cash">{t('caisse.opening.amount')}</Label>
               <div className="flex gap-2">
                 <div className="relative flex-1">
                   <Input
@@ -684,12 +708,12 @@ export default function POSCaisseTab({
                   ) : (
                     <Wallet className="size-4" />
                   )}{' '}
-                  Ouvrir
+                  {t('caisse.opening.open')}
                 </Button>
               </div>
               {!online ? (
                 <p className="text-xs text-amber-700">
-                  La connexion est requise pour ouvrir une journée financière.
+                  {t('caisse.opening.connectionRequired')}
                 </p>
               ) : null}
             </div>
@@ -700,10 +724,11 @@ export default function POSCaisseTab({
       <Card className="p-5 sm:p-6">
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="text-base font-semibold">Situation du jour</p>
+            <p className="text-base font-semibold">
+              {t('caisse.today.title')}
+            </p>
             <p className="mt-1 text-sm text-muted-foreground">
-              Calculée depuis les tickets confirmés, retours et mouvements
-              réels.
+              {t('caisse.today.subtitle')}
             </p>
           </div>
           {canOperate ? (
@@ -715,7 +740,7 @@ export default function POSCaisseTab({
                 setCloseOpen(true);
               }}
             >
-              <LockKeyhole className="size-4" /> Clôturer la caisse
+              <LockKeyhole className="size-4" /> {t('caisse.today.close')}
             </Button>
           ) : null}
         </div>
@@ -725,15 +750,15 @@ export default function POSCaisseTab({
             <Separator className="my-5" />
             <div className="grid gap-4 sm:grid-cols-3">
               <Metric
-                label="Caisse théorique figée"
+                label={t('caisse.today.lockedExpected')}
                 value={`${fmtTND(session.closing_cash_expected || 0)} TND`}
               />
               <Metric
-                label="Montant compté"
+                label={t('caisse.today.counted')}
                 value={`${fmtTND(session.closing_cash_actual || 0)} TND`}
               />
               <Metric
-                label="Écart"
+                label={t('caisse.today.difference')}
                 value={`${Number(session.cash_difference || 0) >= 0 ? '+' : ''}${fmtTND(session.cash_difference || 0)} TND`}
                 tone={
                   Number(session.cash_difference || 0) === 0
@@ -751,13 +776,13 @@ export default function POSCaisseTab({
       <Tabs defaultValue="movements" className="space-y-4">
         <TabsList className="h-11 w-full justify-start overflow-x-auto">
           <TabsTrigger value="movements" className="h-9 gap-2">
-            <Banknote className="size-4" /> Mouvements
+            <Banknote className="size-4" /> {t('caisse.tabs.movements')}
           </TabsTrigger>
           <TabsTrigger value="journal" className="h-9 gap-2">
-            <Receipt className="size-4" /> Journal du jour
+            <Receipt className="size-4" /> {t('caisse.tabs.journal')}
           </TabsTrigger>
           <TabsTrigger value="history" className="h-9 gap-2">
-            <History className="size-4" /> Historique
+            <History className="size-4" /> {t('caisse.tabs.history')}
           </TabsTrigger>
         </TabsList>
 
@@ -765,8 +790,8 @@ export default function POSCaisseTab({
           {!canOperate ? (
             <div className="rounded-md border border-dashed px-5 py-8 text-center text-sm text-muted-foreground">
               {isClosed
-                ? 'La journée est clôturée. Aucun mouvement supplémentaire n’est autorisé.'
-                : 'Ouvrez la caisse pour enregistrer des entrées ou sorties.'}
+                ? t('caisse.movements.dayClosed')
+                : t('caisse.movements.openFirst')}
             </div>
           ) : (
             <div className="grid gap-4 lg:grid-cols-2">
@@ -776,9 +801,11 @@ export default function POSCaisseTab({
                     <ArrowDownToLine className="size-5" />
                   </span>
                   <div>
-                    <p className="font-semibold">Entrée manuelle</p>
+                    <p className="font-semibold">
+                      {t('caisse.movements.manualIn')}
+                    </p>
                     <p className="text-sm text-muted-foreground">
-                      Ajouter de la monnaie au tiroir
+                      {t('caisse.movements.manualInHint')}
                     </p>
                   </div>
                 </div>
@@ -795,9 +822,11 @@ export default function POSCaisseTab({
                     <ArrowUpFromLine className="size-5" />
                   </span>
                   <div>
-                    <p className="font-semibold">Sortie manuelle</p>
+                    <p className="font-semibold">
+                      {t('caisse.movements.manualOut')}
+                    </p>
                     <p className="text-sm text-muted-foreground">
-                      Dépense ou retrait justifié
+                      {t('caisse.movements.manualOutHint')}
                     </p>
                   </div>
                 </div>
@@ -814,7 +843,9 @@ export default function POSCaisseTab({
           {manualMovements.length > 0 || pending.length > 0 ? (
             <Card className="overflow-hidden">
               <div className="border-b px-5 py-4">
-                <p className="font-semibold">Mouvements manuels du jour</p>
+                <p className="font-semibold">
+                  {t('caisse.movements.listTitle')}
+                </p>
               </div>
               <div className="divide-y">
                 {pending.map(operation => (
@@ -825,10 +856,12 @@ export default function POSCaisseTab({
                     <CloudOff className="size-4 shrink-0 text-amber-600" />
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium">
-                        {operation.label}
+                        {pendingOperationLabel(operation)}
                       </p>
                       <p className="truncate text-xs text-muted-foreground">
-                        En attente · {operation.note || 'Sans note'}
+                        {t('caisse.movements.pending', {
+                          note: operation.note || t('caisse.movements.noNote'),
+                        })}
                       </p>
                     </div>
                     <span
@@ -846,7 +879,7 @@ export default function POSCaisseTab({
                           .remove(operation.local_id)
                           .then(refresh);
                       }}
-                      title="Retirer de la file"
+                      title={t('caisse.movements.removeFromQueue')}
                     >
                       <Trash2 className="size-4" />
                     </Button>
@@ -867,8 +900,10 @@ export default function POSCaisseTab({
                         {movement.category_display}
                       </p>
                       <p className="truncate text-xs text-muted-foreground">
-                        {movement.created_by_name || 'Utilisateur'} ·{' '}
-                        {movement.note || 'Sans note'}
+                        {movement.created_by_name ||
+                          t('caisse.movements.unknownUser')}{' '}
+                        ·{' '}
+                        {movement.note || t('caisse.movements.noNote')}
                       </p>
                     </div>
                     <span
@@ -883,7 +918,7 @@ export default function POSCaisseTab({
                       className="size-9"
                       onClick={() => void removeMovement(movement.id)}
                       disabled={isClosed}
-                      title="Annuler le mouvement"
+                      title={t('caisse.movements.cancel')}
                     >
                       <Trash2 className="size-4" />
                     </Button>
@@ -897,27 +932,34 @@ export default function POSCaisseTab({
         <TabsContent value="journal">
           <Card className="overflow-hidden">
             <div className="border-b px-5 py-4">
-              <p className="font-semibold">Toutes les opérations du jour</p>
+              <p className="font-semibold">{t('caisse.journal.title')}</p>
               <p className="mt-1 text-sm text-muted-foreground">
-                Ventes, retours, entrées et sorties, triés du plus récent au
-                plus ancien.
+                {t('caisse.journal.subtitle')}
               </p>
             </div>
             {journal.length === 0 ? (
               <p className="px-5 py-10 text-center text-sm text-muted-foreground">
-                Aucune opération enregistrée.
+                {t('caisse.journal.empty')}
               </p>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[680px] text-sm">
                   <thead>
                     <tr className="border-b bg-muted/30 text-left text-xs text-muted-foreground">
-                      <th className="px-5 py-3 font-medium">Heure</th>
-                      <th className="px-4 py-3 font-medium">Type</th>
-                      <th className="px-4 py-3 font-medium">Détail</th>
-                      <th className="px-4 py-3 font-medium">Utilisateur</th>
+                      <th className="px-5 py-3 font-medium">
+                        {t('caisse.journal.time')}
+                      </th>
+                      <th className="px-4 py-3 font-medium">
+                        {t('common:fields.type')}
+                      </th>
+                      <th className="px-4 py-3 font-medium">
+                        {t('caisse.journal.detail')}
+                      </th>
+                      <th className="px-4 py-3 font-medium">
+                        {t('caisse.journal.user')}
+                      </th>
                       <th className="px-5 py-3 text-right font-medium">
-                        Montant
+                        {t('common:fields.amount')}
                       </th>
                     </tr>
                   </thead>
@@ -925,10 +967,7 @@ export default function POSCaisseTab({
                     {journal.map(row => (
                       <tr key={row.id} className="border-b last:border-0">
                         <td className="whitespace-nowrap px-5 py-3 text-muted-foreground">
-                          {new Date(row.occurred_at).toLocaleTimeString(
-                            'fr-FR',
-                            { hour: '2-digit', minute: '2-digit' }
-                          )}
+                          {formatTime(row.occurred_at)}
                         </td>
                         <td className="px-4 py-3">
                           <Badge variant="outline">{row.type_display}</Badge>
@@ -957,47 +996,53 @@ export default function POSCaisseTab({
         <TabsContent value="history">
           <Card className="overflow-hidden">
             <div className="border-b px-5 py-4">
-              <p className="font-semibold">Historique des journées</p>
+              <p className="font-semibold">{t('caisse.history.title')}</p>
               <p className="mt-1 text-sm text-muted-foreground">
-                Les clôtures restent figées et consultables.
+                {t('caisse.history.subtitle')}
               </p>
             </div>
             {history.length === 0 ? (
               <p className="px-5 py-10 text-center text-sm text-muted-foreground">
-                Aucune journée de caisse enregistrée.
+                {t('caisse.history.empty')}
               </p>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[1240px] text-sm">
                   <thead>
                     <tr className="border-b bg-muted/30 text-left text-xs text-muted-foreground">
-                      <th className="px-5 py-3 font-medium">Date</th>
-                      <th className="px-4 py-3 text-right font-medium">
-                        Ouverture
+                      <th className="px-5 py-3 font-medium">
+                        {t('common:fields.date')}
                       </th>
                       <th className="px-4 py-3 text-right font-medium">
-                        Espèces
+                        {t('caisse.history.opening')}
                       </th>
                       <th className="px-4 py-3 text-right font-medium">
-                        Carte
+                        {t('caisse.history.cash')}
                       </th>
                       <th className="px-4 py-3 text-right font-medium">
-                        CA net
+                        {t('caisse.history.card')}
                       </th>
                       <th className="px-4 py-3 text-right font-medium">
-                        Théorique
+                        {t('caisse.history.netRevenue')}
                       </th>
                       <th className="px-4 py-3 text-right font-medium">
-                        Compté
+                        {t('caisse.history.expected')}
                       </th>
                       <th className="px-4 py-3 text-right font-medium">
-                        Écart
+                        {t('caisse.history.counted')}
                       </th>
                       <th className="px-4 py-3 text-right font-medium">
-                        Tickets
+                        {t('caisse.history.difference')}
                       </th>
-                      <th className="px-4 py-3 font-medium">Caissier</th>
-                      <th className="px-4 py-3 font-medium">Statut</th>
+                      <th className="px-4 py-3 text-right font-medium">
+                        {t('caisse.history.tickets')}
+                      </th>
+                      <th className="px-4 py-3 font-medium">
+                        {t('caisse.history.cashier')}
+                      </th>
+                      <th className="px-4 py-3 font-medium">
+                        {t('common:fields.status')}
+                      </th>
                       <th className="px-5 py-3"></th>
                     </tr>
                   </thead>
@@ -1008,7 +1053,7 @@ export default function POSCaisseTab({
                         className="border-b last:border-0 hover:bg-muted/20"
                       >
                         <td className="whitespace-nowrap px-5 py-3 font-medium">
-                          {formatDate(row.business_date)}
+                          {formatBusinessDate(row.business_date)}
                         </td>
                         <td className="px-4 py-3 text-right tabular-nums">
                           {fmtTND(row.opening_cash)}
@@ -1046,7 +1091,7 @@ export default function POSCaisseTab({
                         <td className="max-w-44 truncate px-4 py-3">
                           {row.closed_by_name ||
                             row.opened_by_name ||
-                            'Automatique'}
+                            t('caisse.history.automatic')}
                         </td>
                         <td className="px-4 py-3">
                           <Badge
@@ -1054,7 +1099,9 @@ export default function POSCaisseTab({
                               row.status === 'CLOSED' ? 'secondary' : 'outline'
                             }
                           >
-                            {row.status === 'CLOSED' ? 'Clôturée' : 'Ouverte'}
+                            {row.status === 'CLOSED'
+                              ? t('caisse.state.closed')
+                              : t('caisse.state.open')}
                           </Badge>
                         </td>
                         <td className="px-5 py-3 text-right">
@@ -1063,7 +1110,7 @@ export default function POSCaisseTab({
                             size="icon"
                             className="size-9"
                             onClick={() => void openHistoryDetail(row)}
-                            title="Voir le détail"
+                            title={t('caisse.history.viewDetail')}
                           >
                             <Eye className="size-4" />
                           </Button>
@@ -1084,21 +1131,25 @@ export default function POSCaisseTab({
       >
         <POSDialogContent size="compact">
           <POSDialogHeader
-            title="Clôture de caisse"
-            description={`Journée du ${current ? formatDate(current.business_date) : ''}`}
+            title={t('caisse.close.title')}
+            description={t('caisse.businessDay', {
+              date: current ? formatBusinessDate(current.business_date) : '',
+            })}
             aside={<LockKeyhole className="size-6" />}
           />
           <POSDialogBody className="space-y-5">
             <div className="flex items-end justify-between gap-4 border-b pb-4">
               <span className="text-sm text-muted-foreground">
-                Caisse théorique
+                {t('caisse.summary.expectedCash')}
               </span>
               <span className="text-2xl font-bold tabular-nums">
                 {fmtTND(summary.cash_balance)} TND
               </span>
             </div>
             <div className="space-y-2">
-              <Label htmlFor="closing-cash">Montant réellement compté</Label>
+              <Label htmlFor="closing-cash">
+                {t('caisse.close.countedLabel')}
+              </Label>
               <div className="relative">
                 <Input
                   id="closing-cash"
@@ -1114,7 +1165,9 @@ export default function POSCaisseTab({
               </div>
             </div>
             <div className="flex items-center justify-between rounded-md border px-4 py-3">
-              <span className="font-semibold">Écart</span>
+              <span className="font-semibold">
+                {t('caisse.today.difference')}
+              </span>
               <span
                 className={`text-xl font-bold tabular-nums ${liveDifference < 0 ? 'text-destructive' : liveDifference > 0 ? 'text-emerald-700' : ''}`}
               >
@@ -1124,16 +1177,16 @@ export default function POSCaisseTab({
             </div>
             <div className="space-y-2">
               <Label htmlFor="closing-note">
-                Note de clôture{' '}
+                {t('caisse.close.noteLabel')}{' '}
                 <span className="font-normal text-muted-foreground">
-                  (optionnelle)
+                  {t('caisse.form.optional')}
                 </span>
               </Label>
               <Textarea
                 id="closing-note"
                 value={closingNote}
                 onChange={event => setClosingNote(event.target.value)}
-                placeholder="Ex. erreur de monnaie…"
+                placeholder={t('caisse.close.notePlaceholder')}
               />
             </div>
           </POSDialogBody>
@@ -1142,7 +1195,7 @@ export default function POSCaisseTab({
               onClick={() => setCloseOpen(false)}
               disabled={closing}
             >
-              Annuler
+              {t('common:actions.cancel')}
             </POSSecondaryButton>
             <POSPrimaryButton
               onClick={() => void closeSession()}
@@ -1153,7 +1206,7 @@ export default function POSCaisseTab({
               ) : (
                 <LockKeyhole className="size-4" />
               )}{' '}
-              Clôturer la caisse
+              {t('caisse.today.close')}
             </POSPrimaryButton>
           </POSDialogFooter>
         </POSDialogContent>
@@ -1170,10 +1223,10 @@ export default function POSCaisseTab({
       >
         <POSDialogContent size="default">
           <POSDialogHeader
-            title="Détail de la journée"
+            title={t('caisse.detail.title')}
             description={
               selectedHistory
-                ? `${formatDate(selectedHistory.business_date)} · ${selectedHistory.sales_channel_name}`
+                ? `${formatBusinessDate(selectedHistory.business_date)} · ${selectedHistory.sales_channel_name}`
                 : ''
             }
             aside={<CalendarDays className="size-6" />}
@@ -1184,25 +1237,24 @@ export default function POSCaisseTab({
               <Separator />
               <div className="grid gap-4 sm:grid-cols-2">
                 <Metric
-                  label="Ouvert par"
-                  value={selectedHistory.opened_by_name || 'Automatique'}
-                  hint={new Date(selectedHistory.opened_at).toLocaleString(
-                    'fr-FR'
-                  )}
+                  label={t('caisse.detail.openedBy')}
+                  value={
+                    selectedHistory.opened_by_name ||
+                    t('caisse.history.automatic')
+                  }
+                  hint={formatDateTime(selectedHistory.opened_at)}
                 />
                 <Metric
-                  label="Clôturé par"
+                  label={t('caisse.detail.closedBy')}
                   value={selectedHistory.closed_by_name || '—'}
                   hint={
                     selectedHistory.closed_at
-                      ? new Date(selectedHistory.closed_at).toLocaleString(
-                          'fr-FR'
-                        )
-                      : 'Journée encore ouverte'
+                      ? formatDateTime(selectedHistory.closed_at)
+                      : t('caisse.detail.stillOpen')
                   }
                 />
                 <Metric
-                  label="Montant compté"
+                  label={t('caisse.today.counted')}
                   value={
                     selectedHistory.closing_cash_actual == null
                       ? '—'
@@ -1210,7 +1262,7 @@ export default function POSCaisseTab({
                   }
                 />
                 <Metric
-                  label="Écart final"
+                  label={t('caisse.detail.finalDifference')}
                   value={
                     selectedHistory.cash_difference == null
                       ? '—'
@@ -1228,7 +1280,7 @@ export default function POSCaisseTab({
               {selectedHistory.closing_note ? (
                 <div className="rounded-md border p-4">
                   <p className="text-xs font-semibold uppercase text-muted-foreground">
-                    Note de clôture
+                    {t('caisse.close.noteLabel')}
                   </p>
                   <p className="mt-2 whitespace-pre-wrap text-sm">
                     {selectedHistory.closing_note}
@@ -1236,10 +1288,11 @@ export default function POSCaisseTab({
                 </div>
               ) : null}
               <section>
-                <h3 className="font-semibold">Journal de la journée</h3>
+                <h3 className="font-semibold">
+                  {t('caisse.detail.journalTitle')}
+                </h3>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  Ventes, retours et mouvements manuels dans l’ordre
-                  chronologique.
+                  {t('caisse.detail.journalSubtitle')}
                 </p>
                 {historyDetailLoading ? (
                   <div className="flex items-center justify-center py-8">
@@ -1247,19 +1300,27 @@ export default function POSCaisseTab({
                   </div>
                 ) : selectedHistoryJournal.length === 0 ? (
                   <p className="py-8 text-center text-sm text-muted-foreground">
-                    Aucune opération enregistrée.
+                    {t('caisse.journal.empty')}
                   </p>
                 ) : (
                   <div className="mt-4 overflow-x-auto border-y">
                     <table className="w-full min-w-[620px] text-sm">
                       <thead>
                         <tr className="border-b bg-muted/30 text-left text-xs text-muted-foreground">
-                          <th className="px-3 py-2 font-medium">Heure</th>
-                          <th className="px-3 py-2 font-medium">Type</th>
-                          <th className="px-3 py-2 font-medium">Détail</th>
-                          <th className="px-3 py-2 font-medium">Utilisateur</th>
+                          <th className="px-3 py-2 font-medium">
+                            {t('caisse.journal.time')}
+                          </th>
+                          <th className="px-3 py-2 font-medium">
+                            {t('common:fields.type')}
+                          </th>
+                          <th className="px-3 py-2 font-medium">
+                            {t('caisse.journal.detail')}
+                          </th>
+                          <th className="px-3 py-2 font-medium">
+                            {t('caisse.journal.user')}
+                          </th>
                           <th className="px-3 py-2 text-right font-medium">
-                            Montant
+                            {t('common:fields.amount')}
                           </th>
                         </tr>
                       </thead>
@@ -1267,10 +1328,7 @@ export default function POSCaisseTab({
                         {selectedHistoryJournal.map(row => (
                           <tr key={row.id} className="border-b last:border-0">
                             <td className="whitespace-nowrap px-3 py-2 text-muted-foreground">
-                              {new Date(row.occurred_at).toLocaleTimeString(
-                                'fr-FR',
-                                { hour: '2-digit', minute: '2-digit' }
-                              )}
+                              {formatTime(row.occurred_at)}
                             </td>
                             <td className="px-3 py-2">{row.type_display}</td>
                             <td className="max-w-72 break-words px-3 py-2">
@@ -1296,7 +1354,7 @@ export default function POSCaisseTab({
           ) : null}
           <POSDialogFooter className="sm:justify-end">
             <POSPrimaryButton onClick={() => setSelectedHistory(null)}>
-              Fermer
+              {t('common:actions.close')}
             </POSPrimaryButton>
           </POSDialogFooter>
         </POSDialogContent>

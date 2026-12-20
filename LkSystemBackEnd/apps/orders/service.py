@@ -37,6 +37,7 @@ from django.db import models, transaction, IntegrityError
 from django.db.models import F, Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
+from django.utils.translation import gettext as _
 
 from apps.clients.models import Client
 from apps.clients.utils import phone_identity_key
@@ -420,7 +421,8 @@ class OrderIngestionService:
         from apps.orders.status_service import OrderStatusService
         OrderStatusService.transition(
             order, target, actor=created_by,
-            note=f'WooCommerce webhook: {payload.get("status")}', force=True,
+            note=_('WooCommerce webhook: %(status)s') % {'status': payload.get('status')},
+            force=True,
         )
         return True
 
@@ -459,11 +461,11 @@ class OrderIngestionService:
                     'local_status': order.status,
                     'applied': False,
                     'conflict': True,
-                    'reason': (
-                        f'WooCommerce reports "{wc_status}" but the order is already '
-                        f'done locally. Not cancelled, stock untouched: check with the '
-                        f'customer and process a return if the goods come back.'
-                    ),
+                    'reason': _(
+                        'WooCommerce reports "%(wc_status)s" but the order is already '
+                        'done locally. Not cancelled, stock untouched: check with the '
+                        'customer and process a return if the goods come back.'
+                    ) % {'wc_status': wc_status},
                 },
             )
             logger.warning(
@@ -474,15 +476,19 @@ class OrderIngestionService:
                 from apps.notifications.services import (
                     AUDIENCE_MANAGEMENT, Category, NotificationService, Priority,
                 )
+                # Lambdas: the notifications service renders them once per
+                # reader language, so each manager reads it in their own.
                 NotificationService.notify(
                     company=order.company_id, category=Category.SYNC,
                     priority=Priority.HIGH, role_names=AUDIENCE_MANAGEMENT,
-                    title=f'Website {wc_status} after completion · {order.order_number}',
-                    body=(
-                        f'WooCommerce marked order {order.order_number} as {wc_status} '
-                        f'but it is already done here. It was not cancelled; check it '
-                        f'and process a return if the goods come back.'
-                    ),
+                    title=lambda: _('Website %(wc_status)s after completion · %(order)s') % {
+                        'wc_status': wc_status, 'order': order.order_number,
+                    },
+                    body=lambda: _(
+                        'WooCommerce marked order %(order)s as %(wc_status)s '
+                        'but it is already done here. It was not cancelled; check it '
+                        'and process a return if the goods come back.'
+                    ) % {'order': order.order_number, 'wc_status': wc_status},
                     link_url='/dashboard/orders', entity_type='order',
                     entity_id=order.id, exclude_actor=False,
                 )
@@ -494,8 +500,10 @@ class OrderIngestionService:
         try:
             OrderLifecycleService.cancel(
                 order, actor=created_by,
-                reason=f'Cancelled on the website (WooCommerce: {wc_status})',
-                note='Applied from WooCommerce',
+                reason=_('Cancelled on the website (WooCommerce: %(wc_status)s)') % {
+                    'wc_status': wc_status,
+                },
+                note=_('Applied from WooCommerce'),
             )
         except (LifecycleError, TransitionError) as exc:
             logger.warning(
@@ -526,7 +534,7 @@ class OrderIngestionService:
                 'local_status': order.status,
                 'applied': True,
                 **({'courier_parcel': order.delivery_reference,
-                    'note': 'Cancel the courier parcel too.'} if had_parcel else {}),
+                    'note': _('Cancel the courier parcel too.')} if had_parcel else {}),
             },
         )
         return True
@@ -536,9 +544,9 @@ class OrderIngestionService:
     @staticmethod
     def _validate_payload(payload: Dict[str, Any]) -> None:
         if not isinstance(payload, dict):
-            raise OrderIngestionError("Payload must be a JSON object.")
+            raise OrderIngestionError(_('Payload must be a JSON object.'))
         if not payload.get('line_items'):
-            raise OrderIngestionError("Order must contain at least one line_item.")
+            raise OrderIngestionError(_('Order must contain at least one line_item.'))
 
     # ─── idempotency ──────────────────────────────────────────────────────────
 
@@ -732,7 +740,9 @@ class OrderIngestionService:
         if ticket_id and not client_ticket_uuid:
             match |= Q(ticket_id=ticket_id)
         if not match:
-            raise OrderIngestionError('Duplicate order detected but no idempotency key was available.')
+            raise OrderIngestionError(
+                _('Duplicate order detected but no idempotency key was available.')
+            )
         return Order.all_objects.select_for_update().get(filters & match)
 
     # ─── client auto-registration ─────────────────────────────────────────────
@@ -1095,7 +1105,9 @@ class OrderIngestionService:
                 )
                 if submitted is not None and submitted < server_price:
                     raise OrderIngestionError(
-                        f'Price for "{product.name}" is below the allowed price.',
+                        _('Price for "%(name)s" is below the allowed price.') % {
+                            'name': product.name,
+                        },
                         {
                             'error_code': 'PRICE_BELOW_MINIMUM',
                             'product_id': product.id,
@@ -1359,13 +1371,15 @@ class OrderIngestionService:
         pack = line.product
         if not pack or not pack.pack_items:
             raise OrderIngestionError(
-                f'Impossible de vendre ce pack: composant manquant ou stock insuffisant.',
+                _('Cannot sell this pack: a component is missing or out of stock.'),
                 {
                     'error_code': 'PACK_COMPONENTS_INVALID',
                     'pack_errors': [{
                         'pack_product_id': line.product_id,
                         'pack_name': line.product_name,
-                        'message': f'Le pack {line.product_name} ne contient aucun composant valide.',
+                        'message': _('Pack %(pack)s has no valid component.') % {
+                            'pack': line.product_name,
+                        },
                     }],
                 },
             )
@@ -1376,7 +1390,9 @@ class OrderIngestionService:
                 component_errors.append({
                     'pack_product_id': pack.id,
                     'pack_name': pack.name,
-                    'message': f'Le pack {pack.name} contient une ligne composant invalide.',
+                    'message': _('Pack %(pack)s has an invalid component row.') % {
+                        'pack': pack.name,
+                    },
                 })
                 continue
 
@@ -1390,7 +1406,9 @@ class OrderIngestionService:
                     'pack_product_id': pack.id,
                     'pack_name': pack.name,
                     'component_id': component_id,
-                    'message': f'Le pack {pack.name} contient une quantité composant invalide.',
+                    'message': _('Pack %(pack)s has an invalid component quantity.') % {
+                        'pack': pack.name,
+                    },
                 })
                 continue
 
@@ -1400,7 +1418,9 @@ class OrderIngestionService:
                     'pack_product_id': pack.id,
                     'pack_name': pack.name,
                     'component_id': component_id,
-                    'message': f'Impossible de vendre ce pack: composant {component_id} manquant.',
+                    'message': _('Cannot sell this pack: component %(id)s is missing.') % {
+                        'id': component_id,
+                    },
                 })
                 continue
 
@@ -1417,7 +1437,7 @@ class OrderIngestionService:
 
         if component_errors:
             raise OrderIngestionError(
-                f'Impossible de vendre ce pack: composant manquant ou stock insuffisant.',
+                _('Cannot sell this pack: a component is missing or out of stock.'),
                 {
                     'error_code': 'PACK_COMPONENTS_INVALID',
                     'pack_errors': component_errors,
@@ -1513,7 +1533,7 @@ class OrderIngestionService:
                     if source_packs:
                         pack_name = source_packs[0]
                         raise OrderIngestionError(
-                            f'Impossible de vendre ce pack: composant manquant ou stock insuffisant.',
+                            _('Cannot sell this pack: a component is missing or out of stock.'),
                             {
                                 'error_code': 'PACK_STOCK_INSUFFICIENT',
                                 'pack_errors': [{
@@ -1522,20 +1542,26 @@ class OrderIngestionService:
                                     'component_name': product.name,
                                     'required': delta,
                                     'available': 0,
-                                    'message': f'Le produit {product.name} est insuffisant dans ce pack.',
+                                    'message': _('Not enough %(product)s for this pack.') % {
+                                        'product': product.name,
+                                    },
                                 }],
-                                'message': f'Stock insuffisant pour le pack {pack_name}.',
+                                'message': _('Insufficient stock for pack %(pack)s.') % {
+                                    'pack': pack_name,
+                                },
                             },
                         )
                     raise OrderIngestionError(
-                        f'Product "{product.name}" has no inventory in channel {sales_channel.name}.',
+                        _('Product "%(name)s" has no inventory in channel %(channel)s.') % {
+                            'name': product.name, 'channel': sales_channel.name,
+                        },
                         {'product_id': product_id, 'required': delta, 'available': 0},
                     )
                 if inventory.available_quantity < delta:
                     if source_packs:
                         pack_name = source_packs[0]
                         raise OrderIngestionError(
-                            f'Stock insuffisant pour le pack {pack_name}.',
+                            _('Insufficient stock for pack %(pack)s.') % {'pack': pack_name},
                             {
                                 'error_code': 'PACK_STOCK_INSUFFICIENT',
                                 'pack_errors': [{
@@ -1544,12 +1570,21 @@ class OrderIngestionService:
                                     'component_name': product.name,
                                     'required': delta,
                                     'available': inventory.available_quantity,
-                                    'message': f'Le produit {product.name} est insuffisant dans ce pack.',
+                                    'message': _('Not enough %(product)s for this pack.') % {
+                                        'product': product.name,
+                                    },
                                 }],
                             },
                         )
                     raise OrderIngestionError(
-                        f'Insufficient stock for "{product.name}". Required: {delta}, available: {inventory.available_quantity}.',
+                        _(
+                            'Insufficient stock for "%(name)s". '
+                            'Required: %(required)s, available: %(available)s.'
+                        ) % {
+                            'name': product.name,
+                            'required': delta,
+                            'available': inventory.available_quantity,
+                        },
                         {
                             'product_id': product_id,
                             'required': delta,
@@ -1572,10 +1607,12 @@ class OrderIngestionService:
                     total_cost=line_data.get('total_cost'),
                     external_reference=order.order_number,
                     notes=(
-                        f"Auto sale movement for order {order.order_number}"
+                        _('Auto sale movement for order %(order)s') % {
+                            'order': order.order_number,
+                        }
                         + (
-                            f" (pack: {', '.join(source_packs)})"
-                            if source_packs else ""
+                            ' ' + _('(pack: %(pack)s)') % {'pack': ', '.join(source_packs)}
+                            if source_packs else ''
                         )
                     ),
                     created_by=created_by,
@@ -1596,7 +1633,9 @@ class OrderIngestionService:
                     quantity_before=quantity_before,
                     quantity_after=quantity_after,
                     external_reference=order.order_number,
-                    notes=f"Auto stock reversal for order {order.order_number}",
+                    notes=_('Auto stock reversal for order %(order)s') % {
+                        'order': order.order_number,
+                    },
                     created_by=created_by,
                     completed_at=timezone.now(),
                 )

@@ -24,6 +24,8 @@ import {
   Tag,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import { Trans } from '@/i18n/Trans';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -85,6 +87,21 @@ import {
   useCategoryProducts,
 } from '@/hooks/queries';
 import type { CategoryListItem, ProductListItem } from '@/types';
+import { formatDate } from '@/i18n/format';
+
+/** Product types with a short badge label in `categories:productTypes`. */
+const PRODUCT_TYPES = ['resell_product', 'pack', 'component', 'packaging_item'] as const;
+type KnownProductType = (typeof PRODUCT_TYPES)[number];
+const isKnownProductType = (type: string): type is KnownProductType =>
+  (PRODUCT_TYPES as readonly string[]).includes(type);
+
+/** Fields the category API may report validation errors on (labels in `categories:apiFields`). */
+const API_FIELDS = [
+  'name', 'slug', 'description', 'parent', 'sales_channel', 'display_order', 'image_url', 'image',
+] as const;
+type ApiField = (typeof API_FIELDS)[number];
+const isApiField = (field: string): field is ApiField =>
+  (API_FIELDS as readonly string[]).includes(field);
 
 /** Image upload + live preview for the category add/edit forms. */
 function CategoryImageUpload({
@@ -96,17 +113,18 @@ function CategoryImageUpload({
   onFile: (f: File | null) => void;
   currentUrl?: string;
 }) {
+  const { t } = useTranslation('categories');
   const objectUrl = useMemo(() => (file ? URL.createObjectURL(file) : ''), [file]);
   useEffect(() => () => { if (objectUrl) URL.revokeObjectURL(objectUrl); }, [objectUrl]);
   const preview = objectUrl || (currentUrl ? getMediaUrl(currentUrl) || '' : '');
 
   return (
     <div className="space-y-2">
-      <Label>Category image</Label>
+      <Label>{t('form.image')}</Label>
       <div className="flex items-center gap-3">
         <div className="size-16 shrink-0 rounded-lg overflow-hidden bg-l-bg-2 dark:bg-d-bg-2 border border-l-border dark:border-d-border flex items-center justify-center">
           {preview ? (
-            <img src={preview} alt="Category" className="size-full object-cover" />
+            <img src={preview} alt={t('form.imageAlt')} className="size-full object-cover" />
           ) : (
             <ImageIcon className="size-5 text-l-text-3 dark:text-d-text-3" />
           )}
@@ -124,10 +142,10 @@ function CategoryImageUpload({
               onClick={() => onFile(null)}
               className="text-[11px] text-red-600 hover:underline"
             >
-              Remove selected image
+              {t('form.removeImage')}
             </button>
           ) : (
-            <p className="text-[11px] text-l-text-3 dark:text-d-text-3">PNG/JPG. Replaces the current image on save.</p>
+            <p className="text-[11px] text-l-text-3 dark:text-d-text-3">{t('form.imageHint')}</p>
           )}
         </div>
       </div>
@@ -158,6 +176,7 @@ const CategoryRow = memo(function CategoryRow({
   onEdit,
   onDelete,
 }: CategoryRowProps) {
+  const { t } = useTranslation(['categories', 'common']);
   const handleRowClick = useCallback((e: React.MouseEvent<HTMLTableRowElement>) => {
     // Check if click is on interactive elements
     const target = e.target as HTMLElement;
@@ -239,20 +258,20 @@ const CategoryRow = memo(function CategoryRow({
             <span className="text-l-text-2 dark:text-d-text-2">{category.parent_name}</span>
           </div>
         ) : (
-          <Badge variant="outline">Root</Badge>
+          <Badge variant="outline">{t('table.root')}</Badge>
         )}
       </TableCell>
 
       {/* Products Count — resell products first (what's sellable), total as a hint */}
       <TableCell>
         <div className="flex items-center gap-1.5">
-          <Badge variant="secondary" className="gap-1" title="Resell products in this category">
+          <Badge variant="secondary" className="gap-1" title={t('table.resellProductsHint')}>
             <Package className="size-3" />
             {category.resell_products_count ?? 0}
           </Badge>
           {(category.products_count ?? 0) > (category.resell_products_count ?? 0) && (
             <span className="text-[11px] text-l-text-3 dark:text-d-text-3">
-              / {category.products_count} total
+              {t('table.totalProducts', { count: category.products_count ?? 0 })}
             </span>
           )}
         </div>
@@ -278,24 +297,24 @@ const CategoryRow = memo(function CategoryRow({
       <TableCell className="text-right" onClick={handleCheckboxClick}>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon-sm" className="opacity-0 group-hover:opacity-100 transition-opacity">
+            <Button variant="ghost" size="icon-sm" className="opacity-0 group-hover:opacity-100 transition-opacity" aria-label={t('common:fields.actions')}>
               <MoreVertical className="size-4" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuLabel>Actions</DropdownMenuLabel>
+            <DropdownMenuLabel>{t('common:fields.actions')}</DropdownMenuLabel>
             <DropdownMenuSeparator />
             <DropdownMenuItem onClick={() => onView(category)}>
               <Eye className="size-4 mr-2" />
-              View Details
+              {t('menu.viewDetails')}
             </DropdownMenuItem>
             <DropdownMenuItem onClick={() => onViewProducts(category)}>
               <Package className="size-4 mr-2" />
-              View Products
+              {t('menu.viewProducts')}
             </DropdownMenuItem>
             <DropdownMenuItem onClick={() => onEdit(category)}>
               <Pencil className="size-4 mr-2" />
-              Edit Category
+              {t('menu.edit')}
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem 
@@ -303,7 +322,7 @@ const CategoryRow = memo(function CategoryRow({
               className="text-red-600 focus:text-red-600"
             >
               <Trash2 className="size-4 mr-2" />
-              Delete
+              {t('common:actions.delete')}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -334,6 +353,7 @@ const initialFormData: CategoryFormData = {
 };
 
 export default function CategoriesPage() {
+  const { t } = useTranslation(['categories', 'common']);
   const { user } = useAuthStore();
 
   // React Query - Fetch data with caching
@@ -398,7 +418,7 @@ export default function CategoriesPage() {
 
   // Helper function to extract error messages
   const extractErrorMessage = (error: unknown): string => {
-    const defaultMsg = 'An error occurred. Please try again.';
+    const defaultMsg = t('common:errors.generic');
     
     if (!error || typeof error !== 'object') {
       return defaultMsg;
@@ -410,17 +430,22 @@ export default function CategoriesPage() {
       const data = err.response.data;
       
       if (typeof data === 'object' && data !== null && !Array.isArray(data)) {
+        // Field validation errors: the messages come translated from the server.
         const fieldErrors = Object.entries(data as Record<string, unknown>)
           .flatMap(([field, messages]) => {
-            const fieldName = field.split('_').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
+            const fieldName = isApiField(field)
+              ? t(`apiFields.${field}`)
+              : field.split('_').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
             if (Array.isArray(messages)) {
-              return messages.map(msg => `${fieldName}: ${msg}`);
+              return messages.map(msg => t('errors.fieldMessage', { field: fieldName, message: String(msg) }));
             }
-            return typeof messages === 'string' ? [`${fieldName}: ${messages}`] : [];
+            return typeof messages === 'string'
+              ? [t('errors.fieldMessage', { field: fieldName, message: messages })]
+              : [];
           });
-        
+
         if (fieldErrors.length > 0) {
-          return 'Validation errors:\n\n' + fieldErrors.join('\n');
+          return `${t('errors.validation')}\n\n${fieldErrors.join('\n')}`;
         }
         
         const dataObj = data as { detail?: string; message?: string };
@@ -430,8 +455,9 @@ export default function CategoriesPage() {
       if (typeof data === 'string') return data;
     }
     
-    if (err.message?.includes('Network Error')) return 'Network error. Please check your connection.';
-    if (err.message?.includes('timeout')) return 'Request timeout. Please try again.';
+    // axios' own (untranslated) messages
+    if (err.message?.includes('Network Error')) return t('common:errors.network');
+    if (err.message?.includes('timeout')) return t('errors.timeout');
     
     return err.message ?? defaultMsg;
   };
@@ -542,7 +568,7 @@ export default function CategoriesPage() {
 
   const handleAddCategory = async () => {
     if (!formData.name.trim() || !formData.sales_channel) {
-      setErrorMessage('Please fill in all required fields (Name, Sales Channel).');
+      setErrorMessage(t('form.requiredNameChannel'));
       setErrorDialog(true);
       return;
     }
@@ -573,7 +599,7 @@ export default function CategoriesPage() {
           image_url: formData.image_url || undefined,
         });
       }
-      setSuccessMessage('Category created successfully!');
+      setSuccessMessage(t('feedback.created'));
       setSuccessDialog(true);
       setAddDialog(false);
       setFormData(initialFormData);
@@ -588,7 +614,7 @@ export default function CategoriesPage() {
 
   const handleSaveEdit = async () => {
     if (!formData.id || !formData.name.trim()) {
-      setErrorMessage('Please fill in all required fields.');
+      setErrorMessage(t('form.requiredFields'));
       setErrorDialog(true);
       return;
     }
@@ -619,7 +645,7 @@ export default function CategoriesPage() {
           },
         });
       }
-      setSuccessMessage('Category updated successfully!');
+      setSuccessMessage(t('feedback.updated'));
       setSuccessDialog(true);
       setEditDialog(false);
       setImageFile(null);
@@ -636,7 +662,7 @@ export default function CategoriesPage() {
 
     try {
       await deleteCategoryMutation.mutateAsync(categoryToDelete.id);
-      setSuccessMessage('Category deleted successfully!');
+      setSuccessMessage(t('feedback.deleted'));
       setSuccessDialog(true);
       setDeleteDialog(false);
     } catch (err) {
@@ -692,9 +718,9 @@ export default function CategoriesPage() {
       setSelectedCategories([]);
       
       if (errorCount > 0) {
-        setSuccessMessage(`Deleted ${successCount} categories. ${errorCount} failed.`);
+        setSuccessMessage(t('feedback.bulkDeletedPartial', { count: successCount, failed: errorCount }));
       } else {
-        setSuccessMessage(`Successfully deleted ${successCount} categories!`);
+        setSuccessMessage(t('feedback.bulkDeleted', { count: successCount }));
       }
       setSuccessDialog(true);
     } catch (err) {
@@ -713,14 +739,14 @@ export default function CategoriesPage() {
 
   const handleConfirmSync = async () => {
     if (!selectedSyncChannel) {
-      setErrorMessage('Please select a sales channel to sync from.');
+      setErrorMessage(t('sync.selectChannel'));
       setErrorDialog(true);
       return;
     }
 
     try {
       await syncMutation.mutateAsync(Number(selectedSyncChannel));
-      setSuccessMessage('Categories synchronized successfully from WooCommerce!');
+      setSuccessMessage(t('sync.synced'));
       setSuccessDialog(true);
       setSyncDialog(false);
       setSelectedSyncChannel('');
@@ -735,7 +761,7 @@ export default function CategoriesPage() {
   // Preview categories from WooCommerce (without saving)
   const handlePreviewCategories = async () => {
     if (!selectedSyncChannel) {
-      setErrorMessage('Please select a sales channel first.');
+      setErrorMessage(t('sync.selectChannelFirst'));
       setErrorDialog(true);
       return;
     }
@@ -777,7 +803,7 @@ export default function CategoriesPage() {
   // Sync selected categories only
   const handleSyncSelected = async () => {
     if (!previewData || selectedWcCategories.length === 0) {
-      setErrorMessage('Please select at least one category to sync.');
+      setErrorMessage(t('sync.selectAtLeastOne'));
       setErrorDialog(true);
       return;
     }
@@ -788,7 +814,7 @@ export default function CategoriesPage() {
         wcCategoryIds: selectedWcCategories,
       });
       setSuccessMessage(
-        `Sync complete! Created: ${result.created || 0}, Updated: ${result.updated || 0}`
+        t('sync.syncComplete', { created: result.created || 0, updated: result.updated || 0 })
       );
       setSuccessDialog(true);
       setPreviewDialog(false);
@@ -807,7 +833,7 @@ export default function CategoriesPage() {
 
     try {
       await syncMutation.mutateAsync(previewData.sales_channel);
-      setSuccessMessage('All categories synchronized successfully!');
+      setSuccessMessage(t('sync.syncedAll'));
       setSuccessDialog(true);
       setPreviewDialog(false);
       setPreviewData(null);
@@ -827,7 +853,7 @@ export default function CategoriesPage() {
       <div className="flex flex-1 items-center justify-center p-4">
         <div className="text-center">
           <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto mb-4"></div>
-          <p className="text-l-text-2 dark:text-d-text-2">Loading categories...</p>
+          <p className="text-l-text-2 dark:text-d-text-2">{t('page.loading')}</p>
         </div>
       </div>
     );
@@ -837,9 +863,9 @@ export default function CategoriesPage() {
     return (
       <div className="flex flex-1 items-center justify-center p-4">
         <Card className="p-8 max-w-md text-center">
-          <p className="text-red-500">{fetchError instanceof Error ? fetchError.message : 'Failed to load categories'}</p>
+          <p className="text-red-500">{fetchError instanceof Error ? fetchError.message : t('page.loadFailed')}</p>
           <Button onClick={() => refetch()} className="mt-4">
-            Retry
+            {t('common:actions.retry')}
           </Button>
         </Card>
       </div>
@@ -852,19 +878,19 @@ export default function CategoriesPage() {
       <div className="flex flex-col gap-4">
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-3xl font-bold tracking-tight">Categories Manager</h1>
+            <h1 className="text-3xl font-bold tracking-tight">{t('page.title')}</h1>
             <p className="text-l-text-2 dark:text-d-text-2 mt-2">
-              Manage categories synced from WooCommerce
+              {t('page.subtitle')}
             </p>
           </div>
           <div className="flex items-center gap-3">
             <Button onClick={handleAdd} className="gap-2">
               <Plus className="size-4" />
-              Add Category
+              {t('page.add')}
             </Button>
             <Button onClick={handleSync} variant="outline" className="gap-2">
               <RefreshCw className="size-4" />
-              Sync with WooCommerce
+              {t('page.sync')}
             </Button>
           </div>
         </div>
@@ -876,7 +902,7 @@ export default function CategoriesPage() {
             <div className="flex-1 relative">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
               <Input
-                placeholder="Search by name, slug, or description..."
+                placeholder={t('page.searchPlaceholder')}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="pl-10"
@@ -888,10 +914,10 @@ export default function CategoriesPage() {
               <Select value={salesChannelFilter} onValueChange={setSalesChannelFilter}>
                 <SelectTrigger className="w-full md:w-[200px]">
                   <Store className="size-4 mr-2" />
-                  <SelectValue placeholder="Sales Channel" />
+                  <SelectValue placeholder={t('page.salesChannel')} />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">All Channels</SelectItem>
+                  <SelectItem value="all">{t('page.allChannels')}</SelectItem>
                   {salesChannels.map((channel) => (
                     <SelectItem key={channel.id} value={String(channel.id)}>
                       {channel.name}
@@ -905,14 +931,14 @@ export default function CategoriesPage() {
             <Select value={parentFilter} onValueChange={setParentFilter}>
               <SelectTrigger className="w-full md:w-[180px]">
                 <Layers className="size-4 mr-2" />
-                <SelectValue placeholder="Hierarchy" />
+                <SelectValue placeholder={t('page.hierarchy')} />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Categories</SelectItem>
-                <SelectItem value="root">Root Categories</SelectItem>
+                <SelectItem value="all">{t('page.allCategories')}</SelectItem>
+                <SelectItem value="root">{t('page.rootCategories')}</SelectItem>
                 {parentCategories.map((cat) => (
                   <SelectItem key={cat.id} value={String(cat.id)}>
-                    Children of: {cat.name}
+                    {t('page.childrenOf', { name: cat.name })}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -920,7 +946,7 @@ export default function CategoriesPage() {
           </div>
 
           <div className="mt-4 flex items-center gap-2 text-sm text-l-text-2 dark:text-d-text-2">
-            <span>Showing {filteredCategories.length} of {categories.length} categories</span>
+            <span>{t('page.showing', { shown: filteredCategories.length, count: categories.length })}</span>
           </div>
         </Card>
 
@@ -934,7 +960,7 @@ export default function CategoriesPage() {
                   <span className="text-sm font-bold text-primary">{selectedCategories.length}</span>
                 </div>
                 <span className="font-medium">
-                  categor{selectedCategories.length > 1 ? 'ies' : 'y'} selected
+                  {t('bulk.selected', { count: selectedCategories.length })}
                 </span>
               </div>
               <div className="flex items-center gap-2">
@@ -944,7 +970,7 @@ export default function CategoriesPage() {
                   onClick={deselectAllCategories}
                   className="text-l-text-2 dark:text-d-text-2 hover:text-l-text-1 dark:hover:text-d-text-1"
                 >
-                  Clear Selection
+                  {t('bulk.clearSelection')}
                 </Button>
                 <Button 
                   variant="destructive" 
@@ -953,7 +979,7 @@ export default function CategoriesPage() {
                   className="gap-2 shadow-sm"
                 >
                   <Trash2 className="size-4" />
-                  Delete ({selectedCategories.length})
+                  {t('bulk.deleteCount', { count: selectedCategories.length })}
                 </Button>
               </div>
             </div>
@@ -977,13 +1003,13 @@ export default function CategoriesPage() {
                   />
                 </div>
               </TableHead>
-              <TableHead className="font-semibold">Category</TableHead>
-              <TableHead className="font-semibold">Channel</TableHead>
-              <TableHead className="font-semibold">Parent</TableHead>
-              <TableHead className="font-semibold">Products</TableHead>
-              <TableHead className="font-semibold">Children</TableHead>
-              <TableHead className="font-semibold">Order</TableHead>
-              <TableHead className="text-right font-semibold">Actions</TableHead>
+              <TableHead className="font-semibold">{t('table.category')}</TableHead>
+              <TableHead className="font-semibold">{t('table.channel')}</TableHead>
+              <TableHead className="font-semibold">{t('table.parent')}</TableHead>
+              <TableHead className="font-semibold">{t('table.products')}</TableHead>
+              <TableHead className="font-semibold">{t('table.children')}</TableHead>
+              <TableHead className="font-semibold">{t('table.order')}</TableHead>
+              <TableHead className="text-right font-semibold">{t('common:fields.actions')}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -992,7 +1018,7 @@ export default function CategoriesPage() {
                 <TableCell colSpan={8} className="text-center py-12 text-l-text-2 dark:text-d-text-2">
                   <div className="flex flex-col items-center gap-3">
                     <FolderTree className="size-10 text-l-text-3 dark:text-d-text-3" />
-                    <p>No categories found</p>
+                    <p>{t('table.empty')}</p>
                   </div>
                 </TableCell>
               </TableRow>
@@ -1021,9 +1047,9 @@ export default function CategoriesPage() {
           <DialogHeader className="pb-4 border-b">
             <DialogTitle className="flex items-center gap-2">
               <FolderTree className="size-5 text-primary" />
-              Category Details
+              {t('details.title')}
             </DialogTitle>
-            <DialogDescription>View complete category information</DialogDescription>
+            <DialogDescription>{t('details.description')}</DialogDescription>
           </DialogHeader>
 
           {selectedCategory && (
@@ -1064,7 +1090,7 @@ export default function CategoriesPage() {
                 <div className="space-y-2">
                   <h4 className="font-semibold flex items-center gap-2 text-sm text-l-text-2 dark:text-d-text-2">
                     <FileText className="size-4" />
-                    Description
+                    {t('common:fields.description')}
                   </h4>
                   <p className="text-sm text-l-text-2 dark:text-d-text-2 bg-l-bg-2/50 dark:bg-d-bg-2/50 p-3 rounded-lg">
                     {selectedCategory.description}
@@ -1075,19 +1101,19 @@ export default function CategoriesPage() {
               {/* Info Grid */}
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                 <div className="p-3 rounded-lg bg-l-bg-2/50 dark:bg-d-bg-2/50 space-y-1">
-                  <p className="text-xs text-l-text-3 dark:text-d-text-3 uppercase tracking-wide">WC ID</p>
+                  <p className="text-xs text-l-text-3 dark:text-d-text-3 uppercase tracking-wide">{t('details.wcId')}</p>
                   <p className="font-semibold text-primary">#{selectedCategory.wc_category_id}</p>
                 </div>
                 <div className="p-3 rounded-lg bg-l-bg-2/50 dark:bg-d-bg-2/50 space-y-1">
-                  <p className="text-xs text-l-text-3 dark:text-d-text-3 uppercase tracking-wide">Order</p>
+                  <p className="text-xs text-l-text-3 dark:text-d-text-3 uppercase tracking-wide">{t('details.order')}</p>
                   <p className="font-semibold">{selectedCategory.display_order}</p>
                 </div>
                 <div className="p-3 rounded-lg bg-l-bg-2/50 dark:bg-d-bg-2/50 space-y-1">
-                  <p className="text-xs text-l-text-3 dark:text-d-text-3 uppercase tracking-wide">Parent</p>
-                  <p className="font-medium truncate">{selectedCategory.parent_name || 'Root'}</p>
+                  <p className="text-xs text-l-text-3 dark:text-d-text-3 uppercase tracking-wide">{t('details.parent')}</p>
+                  <p className="font-medium truncate">{selectedCategory.parent_name || t('details.root')}</p>
                 </div>
                 <div className="p-3 rounded-lg bg-l-bg-2/50 dark:bg-d-bg-2/50 space-y-1">
-                  <p className="text-xs text-l-text-3 dark:text-d-text-3 uppercase tracking-wide">Company</p>
+                  <p className="text-xs text-l-text-3 dark:text-d-text-3 uppercase tracking-wide">{t('common:fields.company')}</p>
                   <p className="font-medium truncate">{selectedCategory.company_name}</p>
                 </div>
               </div>
@@ -1096,22 +1122,22 @@ export default function CategoriesPage() {
               <div className="space-y-3">
                 <h4 className="font-semibold flex items-center gap-2 text-sm text-l-text-2 dark:text-d-text-2">
                   <Layers className="size-4" />
-                  Statistics
+                  {t('details.statistics')}
                 </h4>
                 <div className="grid grid-cols-3 gap-3">
                   <div className="p-4 bg-primary/5 rounded-xl text-center border border-primary/20">
                     <Package className="size-6 text-primary mx-auto mb-2" />
-                    <p className="text-xs text-l-text-3 dark:text-d-text-3 mb-1">Resell products</p>
+                    <p className="text-xs text-l-text-3 dark:text-d-text-3 mb-1">{t('details.resellProducts')}</p>
                     <p className="text-2xl font-bold text-primary">{selectedCategory.resell_products_count ?? 0}</p>
                   </div>
                   <div className="p-4 bg-l-bg-2 dark:bg-d-bg-2 rounded-xl text-center border border-l-border dark:border-d-border">
                     <Package className="size-6 text-l-text-2 dark:text-d-text-2 mx-auto mb-2" />
-                    <p className="text-xs text-l-text-3 dark:text-d-text-3 mb-1">All products</p>
+                    <p className="text-xs text-l-text-3 dark:text-d-text-3 mb-1">{t('details.allProducts')}</p>
                     <p className="text-2xl font-bold">{selectedCategory.products_count ?? 0}</p>
                   </div>
                   <div className="p-4 bg-l-bg-2 dark:bg-d-bg-2 rounded-xl text-center border border-l-border dark:border-d-border">
                     <FolderTree className="size-6 text-l-text-2 dark:text-d-text-2 mx-auto mb-2" />
-                    <p className="text-xs text-l-text-3 dark:text-d-text-3 mb-1">Subcategories</p>
+                    <p className="text-xs text-l-text-3 dark:text-d-text-3 mb-1">{t('details.subcategories')}</p>
                     <p className="text-2xl font-bold">{selectedCategory.children_count ?? 0}</p>
                   </div>
                 </div>
@@ -1122,7 +1148,7 @@ export default function CategoriesPage() {
                 <div className="flex items-center justify-between gap-2">
                   <h4 className="font-semibold flex items-center gap-2 text-sm text-l-text-2 dark:text-d-text-2">
                     <Package className="size-4" />
-                    Products in this category
+                    {t('details.productsInCategory')}
                     {categoryProducts && (
                       <Badge variant="secondary" className="tabular-nums">{categoryProducts.count}</Badge>
                     )}
@@ -1136,7 +1162,7 @@ export default function CategoriesPage() {
                       navigate(`/dashboard/products?category=${selectedCategory.id}`);
                     }}
                   >
-                    Open in Products <ChevronRight className="size-3.5" />
+                    {t('details.openInProducts')} <ChevronRight className="size-3.5" />
                   </Button>
                 </div>
 
@@ -1149,9 +1175,9 @@ export default function CategoriesPage() {
                 ) : !categoryProducts || categoryProducts.results.length === 0 ? (
                   <div className="flex flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-l-border dark:border-d-border py-8 text-center">
                     <Package className="size-6 text-l-text-3 dark:text-d-text-3" />
-                    <p className="text-sm text-l-text-2 dark:text-d-text-2">No products linked to this category yet</p>
+                    <p className="text-sm text-l-text-2 dark:text-d-text-2">{t('details.noProducts')}</p>
                     <p className="text-xs text-l-text-3 dark:text-d-text-3 max-w-xs">
-                      Link products to this category from the product page (or a WooCommerce sync) and they'll appear here.
+                      {t('details.noProductsHint')}
                     </p>
                   </div>
                 ) : (
@@ -1178,10 +1204,12 @@ export default function CategoriesPage() {
                                   : 'bg-slate-100 text-slate-600 dark:bg-slate-500/15 dark:text-slate-300'
                               }`}
                             >
-                              {p.product_type === 'resell_product' ? 'Resell' : p.product_type.replace('_', ' ')}
+                              {isKnownProductType(p.product_type)
+                                ? t(`productTypes.${p.product_type}`)
+                                : String(p.product_type).replace('_', ' ')}
                             </span>
                           </div>
-                          <p className="truncate text-xs text-l-text-3 dark:text-d-text-3">{p.barcode || 'No barcode'}</p>
+                          <p className="truncate text-xs text-l-text-3 dark:text-d-text-3">{p.barcode || t('details.noBarcode')}</p>
                         </div>
                         <p className="shrink-0 text-sm font-semibold tabular-nums">
                           {Number(p.sales_price || 0).toFixed(3)}
@@ -1190,7 +1218,7 @@ export default function CategoriesPage() {
                     ))}
                     {categoryProducts.count > categoryProducts.results.length && (
                       <div className="px-3 py-2 text-center text-[11px] text-l-text-3 dark:text-d-text-3">
-                        Showing {categoryProducts.results.length} of {categoryProducts.count}
+                        {t('details.showingProducts', { shown: categoryProducts.results.length, total: categoryProducts.count })}
                       </div>
                     )}
                   </div>
@@ -1201,11 +1229,11 @@ export default function CategoriesPage() {
               <div className="flex items-center justify-between text-xs text-l-text-3 dark:text-d-text-3 pt-4 border-t">
                 <div className="flex items-center gap-1.5">
                   <Calendar className="size-3.5" />
-                  <span>Created: {new Date(selectedCategory.created_at).toLocaleDateString()}</span>
+                  <span>{t('details.createdOn', { date: formatDate(selectedCategory.created_at) })}</span>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <Calendar className="size-3.5" />
-                  <span>Updated: {new Date(selectedCategory.updated_at).toLocaleDateString()}</span>
+                  <span>{t('details.updatedOn', { date: formatDate(selectedCategory.updated_at) })}</span>
                 </div>
               </div>
             </div>
@@ -1216,10 +1244,10 @@ export default function CategoriesPage() {
             <div className="flex gap-3 pt-4 border-t mt-auto">
               <Button onClick={() => { setViewDialog(false); handleEdit(selectedCategory); }} className="flex-1 gap-2">
                 <Pencil className="size-4" />
-                Edit Category
+                {t('menu.edit')}
               </Button>
               <Button variant="outline" onClick={() => setViewDialog(false)} className="flex-1">
-                Close
+                {t('common:actions.close')}
               </Button>
             </div>
           )}
@@ -1232,13 +1260,13 @@ export default function CategoriesPage() {
           <DialogHeader className="pb-4 border-b">
             <DialogTitle className="flex items-center gap-2">
               <Plus className="size-5 text-primary" />
-              Add New Category
+              {t('form.addTitle')}
             </DialogTitle>
-            <DialogDescription>Create a new category in the system</DialogDescription>
+            <DialogDescription>{t('form.addDescription')}</DialogDescription>
           </DialogHeader>
           <div className="flex-1 space-y-4 max-h-[65vh] overflow-y-auto pr-2 py-4">
             <div className="space-y-2">
-              <Label htmlFor="add-name">Category Name *</Label>
+              <Label htmlFor="add-name">{t('form.name')}</Label>
               <div className="relative">
                 <Type className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
                 <Input
@@ -1246,13 +1274,13 @@ export default function CategoriesPage() {
                   value={formData.name}
                   onChange={(e) => handleNameChange(e.target.value)}
                   className="pl-10"
-                  placeholder="Enter category name"
+                  placeholder={t('form.namePlaceholder')}
                 />
               </div>
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="add-slug">Slug</Label>
+              <Label htmlFor="add-slug">{t('form.slug')}</Label>
               <div className="relative">
                 <Link2 className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
                 <Input
@@ -1260,17 +1288,17 @@ export default function CategoriesPage() {
                   value={formData.slug}
                   onChange={(e) => handleFormChange('slug', e.target.value)}
                   className="pl-10"
-                  placeholder="category-slug"
+                  placeholder={t('form.slugPlaceholder')}
                 />
               </div>
             </div>
 
             <div className="space-y-2">
-              <Label>Sales Channel *</Label>
+              <Label>{t('form.salesChannel')}</Label>
               <Select value={formData.sales_channel} onValueChange={(v) => handleFormChange('sales_channel', v)}>
                 <SelectTrigger>
                   <Store className="size-4 mr-2" />
-                  <SelectValue placeholder="Select channel" />
+                  <SelectValue placeholder={t('form.selectChannel')} />
                 </SelectTrigger>
                 <SelectContent>
                   {salesChannels.map((ch) => (
@@ -1281,14 +1309,14 @@ export default function CategoriesPage() {
             </div>
 
             <div className="space-y-2">
-              <Label>Parent Category</Label>
+              <Label>{t('form.parent')}</Label>
               <Select value={formData.parent} onValueChange={(v) => handleFormChange('parent', v)}>
                 <SelectTrigger>
                   <Layers className="size-4 mr-2" />
-                  <SelectValue placeholder="None (Root)" />
+                  <SelectValue placeholder={t('form.noParent')} />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="none">None (Root)</SelectItem>
+                  <SelectItem value="none">{t('form.noParent')}</SelectItem>
                   {categories.filter(c => !formData.id || c.id !== formData.id).map((cat) => (
                     <SelectItem key={cat.id} value={String(cat.id)}>{cat.name}</SelectItem>
                   ))}
@@ -1297,7 +1325,7 @@ export default function CategoriesPage() {
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="add-order">Display Order</Label>
+              <Label htmlFor="add-order">{t('form.displayOrder')}</Label>
               <div className="relative">
                 <ListOrdered className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
                 <Input
@@ -1311,7 +1339,7 @@ export default function CategoriesPage() {
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="add-image">Image URL</Label>
+              <Label htmlFor="add-image">{t('form.imageUrl')}</Label>
               <div className="relative">
                 <ImageIcon className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
                 <Input
@@ -1325,7 +1353,7 @@ export default function CategoriesPage() {
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="add-description">Description</Label>
+              <Label htmlFor="add-description">{t('common:fields.description')}</Label>
               <div className="relative">
                 <FileText className="absolute left-3 top-3 size-4 text-l-text-3 dark:text-d-text-3" />
                 <Textarea
@@ -1333,7 +1361,7 @@ export default function CategoriesPage() {
                   value={formData.description}
                   onChange={(e) => handleFormChange('description', e.target.value)}
                   className="pl-10 min-h-[80px]"
-                  placeholder="Category description..."
+                  placeholder={t('form.descriptionPlaceholder')}
                 />
               </div>
             </div>
@@ -1343,10 +1371,10 @@ export default function CategoriesPage() {
           <div className="flex gap-3 pt-4 border-t">
             <Button onClick={handleAddCategory} disabled={createCategoryMutation.isPending} className="flex-1 gap-2">
               <Plus className="size-4" />
-              {createCategoryMutation.isPending ? 'Creating...' : 'Create Category'}
+              {createCategoryMutation.isPending ? t('form.creating') : t('form.create')}
             </Button>
             <Button variant="outline" onClick={() => setAddDialog(false)} className="flex-1">
-              Cancel
+              {t('common:actions.cancel')}
             </Button>
           </div>
         </DialogContent>
@@ -1356,12 +1384,12 @@ export default function CategoriesPage() {
       <Dialog open={editDialog} onOpenChange={setEditDialog}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
-            <DialogTitle>Edit Category</DialogTitle>
-            <DialogDescription>Update category information</DialogDescription>
+            <DialogTitle>{t('form.editTitle')}</DialogTitle>
+            <DialogDescription>{t('form.editDescription')}</DialogDescription>
           </DialogHeader>
           <div className="space-y-4 max-h-[65vh] overflow-y-auto pr-2">
             <div className="space-y-2">
-              <Label htmlFor="edit-name">Category Name *</Label>
+              <Label htmlFor="edit-name">{t('form.name')}</Label>
               <div className="relative">
                 <Type className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
                 <Input
@@ -1369,13 +1397,13 @@ export default function CategoriesPage() {
                   value={formData.name}
                   onChange={(e) => handleFormChange('name', e.target.value)}
                   className="pl-10"
-                  placeholder="Enter category name"
+                  placeholder={t('form.namePlaceholder')}
                 />
               </div>
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="edit-slug">Slug</Label>
+              <Label htmlFor="edit-slug">{t('form.slug')}</Label>
               <div className="relative">
                 <Link2 className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
                 <Input
@@ -1383,20 +1411,20 @@ export default function CategoriesPage() {
                   value={formData.slug}
                   onChange={(e) => handleFormChange('slug', e.target.value)}
                   className="pl-10"
-                  placeholder="category-slug"
+                  placeholder={t('form.slugPlaceholder')}
                 />
               </div>
             </div>
 
             <div className="space-y-2">
-              <Label>Parent Category</Label>
+              <Label>{t('form.parent')}</Label>
               <Select value={formData.parent} onValueChange={(v) => handleFormChange('parent', v)}>
                 <SelectTrigger>
                   <Layers className="size-4 mr-2" />
-                  <SelectValue placeholder="None (Root)" />
+                  <SelectValue placeholder={t('form.noParent')} />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="none">None (Root)</SelectItem>
+                  <SelectItem value="none">{t('form.noParent')}</SelectItem>
                   {categories.filter(c => c.id !== formData.id).map((cat) => (
                     <SelectItem key={cat.id} value={String(cat.id)}>{cat.name}</SelectItem>
                   ))}
@@ -1405,7 +1433,7 @@ export default function CategoriesPage() {
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="edit-order">Display Order</Label>
+              <Label htmlFor="edit-order">{t('form.displayOrder')}</Label>
               <div className="relative">
                 <ListOrdered className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
                 <Input
@@ -1419,7 +1447,7 @@ export default function CategoriesPage() {
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="edit-image">Image URL</Label>
+              <Label htmlFor="edit-image">{t('form.imageUrl')}</Label>
               <div className="relative">
                 <ImageIcon className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
                 <Input
@@ -1427,7 +1455,7 @@ export default function CategoriesPage() {
                   value={formData.image_url}
                   onChange={(e) => handleFormChange('image_url', e.target.value)}
                   className="pl-10"
-                  placeholder="https://... (or upload below)"
+                  placeholder={t('form.imageUrlOrUpload')}
                 />
               </div>
             </div>
@@ -1435,7 +1463,7 @@ export default function CategoriesPage() {
             <CategoryImageUpload file={imageFile} onFile={setImageFile} currentUrl={formData.image_url} />
 
             <div className="space-y-2">
-              <Label htmlFor="edit-description">Description</Label>
+              <Label htmlFor="edit-description">{t('common:fields.description')}</Label>
               <div className="relative">
                 <FileText className="absolute left-3 top-3 size-4 text-l-text-3 dark:text-d-text-3" />
                 <Textarea
@@ -1443,7 +1471,7 @@ export default function CategoriesPage() {
                   value={formData.description}
                   onChange={(e) => handleFormChange('description', e.target.value)}
                   className="pl-10 min-h-[80px]"
-                  placeholder="Category description..."
+                  placeholder={t('form.descriptionPlaceholder')}
                 />
               </div>
             </div>
@@ -1451,10 +1479,10 @@ export default function CategoriesPage() {
           <div className="flex gap-3 pt-4 border-t">
             <Button onClick={handleSaveEdit} disabled={updateCategoryMutation.isPending} className="flex-1 gap-2">
               <Pencil className="size-4" />
-              {updateCategoryMutation.isPending ? 'Saving...' : 'Save Changes'}
+              {updateCategoryMutation.isPending ? t('common:states.saving') : t('common:actions.saveChanges')}
             </Button>
             <Button variant="outline" onClick={() => setEditDialog(false)} className="flex-1">
-              Cancel
+              {t('common:actions.cancel')}
             </Button>
           </div>
         </DialogContent>
@@ -1466,27 +1494,32 @@ export default function CategoriesPage() {
           <AlertDialogHeader>
             <AlertDialogTitle className="flex items-center gap-2 text-red-600">
               <Trash2 className="size-5" />
-              Delete Category
+              {t('delete.title')}
             </AlertDialogTitle>
             <AlertDialogDescription className="pt-2">
-              Are you sure you want to delete <strong className="text-foreground">{categoryToDelete?.name}</strong>?
+              <Trans
+                t={t}
+                i18nKey="delete.confirm"
+                values={{ name: categoryToDelete?.name ?? '' }}
+                components={{ b: <strong className="text-foreground" /> }}
+              />
               <br />
-              <span className="text-red-500 text-sm">This action cannot be undone.</span>
+              <span className="text-red-500 text-sm">{t('common:confirm.irreversible')}</span>
               {categoryToDelete && categoryToDelete.children_count > 0 && (
                 <span className="block mt-3 p-2 bg-amber-50 dark:bg-amber-950/30 rounded border border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-400 text-sm">
-                  ⚠️ This category has {categoryToDelete.children_count} subcategories that may be affected.
+                  {t('delete.childrenWarning', { count: categoryToDelete.children_count })}
                 </span>
               )}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="gap-2">
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{t('common:actions.cancel')}</AlertDialogCancel>
             <AlertDialogAction
               onClick={confirmDelete}
               className="bg-red-600 hover:bg-red-700 gap-2"
             >
               <Trash2 className="size-4" />
-              Delete Category
+              {t('delete.action')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -1498,22 +1531,27 @@ export default function CategoriesPage() {
           <AlertDialogHeader>
             <AlertDialogTitle className="flex items-center gap-2 text-red-600">
               <Trash2 className="size-5" />
-              Delete {selectedCategories.length} Categories
+              {t('delete.bulkTitle', { count: selectedCategories.length })}
             </AlertDialogTitle>
             <AlertDialogDescription className="pt-2">
-              Are you sure you want to delete <strong className="text-foreground">{selectedCategories.length}</strong> selected categories?
+              <Trans
+                t={t}
+                i18nKey="delete.bulkConfirm"
+                count={selectedCategories.length}
+                components={{ b: <strong className="text-foreground" /> }}
+              />
               <br />
-              <span className="text-red-500 text-sm">This action cannot be undone.</span>
+              <span className="text-red-500 text-sm">{t('common:confirm.irreversible')}</span>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="gap-2">
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{t('common:actions.cancel')}</AlertDialogCancel>
             <AlertDialogAction 
               onClick={confirmBulkDelete} 
               className="bg-red-600 hover:bg-red-700 gap-2"
             >
               <Trash2 className="size-4" />
-              Delete ({selectedCategories.length})
+              {t('bulk.deleteCount', { count: selectedCategories.length })}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -1527,7 +1565,7 @@ export default function CategoriesPage() {
               <Check className="size-7 text-green-600" />
             </div>
             <AlertDialogTitle className="text-center text-green-600 dark:text-green-500">
-              Success!
+              {t('feedback.successTitle')}
             </AlertDialogTitle>
             <AlertDialogDescription className="text-center">
               {successMessage}
@@ -1535,7 +1573,7 @@ export default function CategoriesPage() {
           </AlertDialogHeader>
           <AlertDialogFooter className="justify-center sm:justify-center">
             <AlertDialogAction onClick={() => setSuccessDialog(false)} className="min-w-24">
-              OK
+              {t('feedback.ok')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -1546,7 +1584,7 @@ export default function CategoriesPage() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle className="text-red-600 dark:text-red-500">
-              ✗ Error
+              {t('feedback.errorTitle')}
             </AlertDialogTitle>
             <AlertDialogDescription className="whitespace-pre-line">
               {errorMessage}
@@ -1554,7 +1592,7 @@ export default function CategoriesPage() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogAction onClick={() => setErrorDialog(false)}>
-              OK
+              {t('feedback.ok')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -1566,29 +1604,29 @@ export default function CategoriesPage() {
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <RefreshCw className="size-5" />
-              Sync Categories from WooCommerce
+              {t('sync.title')}
             </DialogTitle>
             <DialogDescription>
-              Select the WooCommerce sales channel to sync categories from
+              {t('sync.description')}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-4">
             {wooCommerceChannels.length === 0 ? (
               <div className="text-center py-8">
                 <Globe className="size-12 mx-auto text-l-text-3 dark:text-d-text-3 mb-4" />
-                <p className="text-l-text-2 dark:text-d-text-2">No WooCommerce channels available</p>
+                <p className="text-l-text-2 dark:text-d-text-2">{t('sync.noChannels')}</p>
                 <p className="text-sm text-l-text-3 dark:text-d-text-3 mt-2">
-                  Please create a WooCommerce sales channel first
+                  {t('sync.noChannelsHint')}
                 </p>
               </div>
             ) : (
               <>
                 <div className="space-y-2">
-                  <Label>Select WooCommerce Store</Label>
+                  <Label>{t('sync.store')}</Label>
                   <Select value={selectedSyncChannel} onValueChange={setSelectedSyncChannel}>
                     <SelectTrigger>
                       <Store className="size-4 mr-2" />
-                      <SelectValue placeholder="Select a store to sync from" />
+                      <SelectValue placeholder={t('sync.storePlaceholder')} />
                     </SelectTrigger>
                     <SelectContent>
                       {wooCommerceChannels.map((channel) => (
@@ -1613,18 +1651,18 @@ export default function CategoriesPage() {
                   <div className="p-4 bg-l-bg-2 dark:bg-d-bg-2 rounded-lg space-y-2">
                     <div className="flex items-center gap-2">
                       <FolderTree className="size-4 text-primary" />
-                      <span className="text-sm font-medium">Brand:</span>
+                      <span className="text-sm font-medium">{t('sync.brandLabel')}</span>
                       <Badge>{wooCommerceChannels.find(ch => String(ch.id) === selectedSyncChannel)?.brand_name}</Badge>
                     </div>
                     <div className="flex items-center gap-2">
                       <Store className="size-4 text-primary" />
-                      <span className="text-sm font-medium">Store:</span>
+                      <span className="text-sm font-medium">{t('sync.storeLabel')}</span>
                       <span className="text-sm">{wooCommerceChannels.find(ch => String(ch.id) === selectedSyncChannel)?.name}</span>
                     </div>
                     {wooCommerceChannels.find(ch => String(ch.id) === selectedSyncChannel)?.wc_store_url && (
                       <div className="flex items-center gap-2">
                         <Globe className="size-4 text-primary" />
-                        <span className="text-sm font-medium">URL:</span>
+                        <span className="text-sm font-medium">{t('sync.urlLabel')}</span>
                         <span className="text-xs text-l-text-3 dark:text-d-text-3">
                           {wooCommerceChannels.find(ch => String(ch.id) === selectedSyncChannel)?.wc_store_url}
                         </span>
@@ -1644,7 +1682,7 @@ export default function CategoriesPage() {
                 className="flex-1 gap-2"
               >
                 <Eye className={`size-4 ${previewMutation.isPending ? 'animate-pulse' : ''}`} />
-                {previewMutation.isPending ? 'Loading...' : 'Preview & Select'}
+                {previewMutation.isPending ? t('common:states.loading') : t('sync.preview')}
               </Button>
               <Button 
                 onClick={handleConfirmSync} 
@@ -1652,11 +1690,11 @@ export default function CategoriesPage() {
                 className="flex-1 gap-2"
               >
                 <RefreshCw className={`size-4 ${syncMutation.isPending ? 'animate-spin' : ''}`} />
-                {syncMutation.isPending ? 'Syncing...' : 'Sync All'}
+                {syncMutation.isPending ? t('sync.syncing') : t('sync.syncAll')}
               </Button>
             </div>
             <Button variant="ghost" onClick={() => { setSyncDialog(false); setSelectedSyncChannel(''); }} className="w-full">
-              Cancel
+              {t('common:actions.cancel')}
             </Button>
           </div>
         </DialogContent>
@@ -1668,10 +1706,10 @@ export default function CategoriesPage() {
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <FolderTree className="size-5" />
-              WooCommerce Categories - {previewData?.sales_channel_name}
+              {t('preview.title', { channel: previewData?.sales_channel_name ?? '' })}
             </DialogTitle>
             <DialogDescription>
-              Select categories to sync from WooCommerce. Categories marked "Exists" will be updated.
+              {t('preview.description')}
             </DialogDescription>
           </DialogHeader>
           
@@ -1680,33 +1718,33 @@ export default function CategoriesPage() {
               {/* Stats */}
               <div className="flex gap-4 py-2">
                 <Badge variant="outline" className="gap-1">
-                  Total: {previewData.total_count}
+                  {t('preview.total', { value: previewData.total_count })}
                 </Badge>
                 <Badge variant="default" className="gap-1 bg-green-600">
-                  New: {previewData.new_count}
+                  {t('preview.new', { value: previewData.new_count })}
                 </Badge>
                 <Badge variant="secondary" className="gap-1">
-                  Existing: {previewData.existing_count}
+                  {t('preview.existing', { value: previewData.existing_count })}
                 </Badge>
                 <Badge variant="outline" className="gap-1">
-                  Selected: {selectedWcCategories.length}
+                  {t('preview.selected', { value: selectedWcCategories.length })}
                 </Badge>
               </div>
 
               {/* Selection controls */}
               <div className="flex gap-2 pb-2">
                 <Button variant="outline" size="sm" onClick={selectAllWcCategories}>
-                  Select All
+                  {t('common:actions.selectAll')}
                 </Button>
                 <Button variant="outline" size="sm" onClick={deselectAllWcCategories}>
-                  Deselect All
+                  {t('preview.deselectAll')}
                 </Button>
                 <Button 
                   variant="outline" 
                   size="sm" 
                   onClick={() => setSelectedWcCategories(previewData.categories.filter((c: any) => !c.exists_locally).map((c: any) => c.wc_id))}
                 >
-                  Select New Only
+                  {t('preview.selectNewOnly')}
                 </Button>
               </div>
 
@@ -1724,11 +1762,11 @@ export default function CategoriesPage() {
                           }}
                         />
                       </TableHead>
-                      <TableHead>Category</TableHead>
-                      <TableHead>Slug</TableHead>
-                      <TableHead>Products</TableHead>
-                      <TableHead>Parent</TableHead>
-                      <TableHead>Status</TableHead>
+                      <TableHead>{t('table.category')}</TableHead>
+                      <TableHead>{t('preview.slug')}</TableHead>
+                      <TableHead>{t('table.products')}</TableHead>
+                      <TableHead>{t('table.parent')}</TableHead>
+                      <TableHead>{t('common:fields.status')}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -1779,14 +1817,14 @@ export default function CategoriesPage() {
                               {previewData.categories.find((c: any) => c.wc_id === category.parent_id)?.name || `#${category.parent_id}`}
                             </Badge>
                           ) : (
-                            <span className="text-sm text-l-text-3 dark:text-d-text-3">Root</span>
+                            <span className="text-sm text-l-text-3 dark:text-d-text-3">{t('table.root')}</span>
                           )}
                         </TableCell>
                         <TableCell>
                           {category.exists_locally ? (
-                            <Badge variant="secondary" className="text-xs">Exists</Badge>
+                            <Badge variant="secondary" className="text-xs">{t('preview.exists')}</Badge>
                           ) : (
-                            <Badge variant="default" className="text-xs bg-green-600">New</Badge>
+                            <Badge variant="default" className="text-xs bg-green-600">{t('preview.newBadge')}</Badge>
                           )}
                         </TableCell>
                       </TableRow>
@@ -1803,7 +1841,7 @@ export default function CategoriesPage() {
                   className="flex-1 gap-2"
                 >
                   <RefreshCw className={`size-4 ${syncSelectedMutation.isPending ? 'animate-spin' : ''}`} />
-                  {syncSelectedMutation.isPending ? 'Syncing...' : `Sync Selected (${selectedWcCategories.length})`}
+                  {syncSelectedMutation.isPending ? t('sync.syncing') : t('preview.syncSelected', { count: selectedWcCategories.length })}
                 </Button>
                 <Button 
                   onClick={handleSyncAllFromPreview}
@@ -1812,13 +1850,13 @@ export default function CategoriesPage() {
                   className="flex-1 gap-2"
                 >
                   <RefreshCw className={`size-4 ${syncMutation.isPending ? 'animate-spin' : ''}`} />
-                  Sync All ({previewData.total_count})
+                  {t('preview.syncAll', { count: previewData.total_count })}
                 </Button>
                 <Button 
                   variant="ghost" 
                   onClick={() => { setPreviewDialog(false); setPreviewData(null); setSelectedWcCategories([]); }}
                 >
-                  Cancel
+                  {t('common:actions.cancel')}
                 </Button>
               </div>
             </>

@@ -9,6 +9,10 @@
  *   - MessageAlert       — Success / error feedback
  */
 import { useMemo, useState, useCallback, useRef, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Trans } from '@/i18n/Trans';
+import i18n from '@/i18n';
+import { formatDate, formatDateTime } from '@/i18n/format';
 import {
   CheckCircle, XCircle, RefreshCw, Eye, History, Undo2,
   Trash2, Plus, Loader2, Pencil, Store, Globe, Check,
@@ -229,21 +233,22 @@ function StockStat({
 
 /* ── Stock badge + Customer overview tab ──────────────────────────────────── */
 
-const STOCK_BADGE: Record<StockStatus, { label: string; cls: string; icon: LucideIcon }> = {
-  in:      { label: 'In stock',     cls: 'border-emerald-300 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400', icon: CheckCircle },
-  low:     { label: 'Low stock',    cls: 'border-amber-300 bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400',          icon: AlertTriangle },
-  out:     { label: 'Out of stock', cls: 'border-rose-300 bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-400',                icon: Ban },
-  unknown: { label: 'Not tracked',  cls: 'border-slate-300 bg-slate-50 text-slate-600 dark:bg-slate-900/40 dark:text-slate-400',           icon: AlertCircle },
-};
+const STOCK_BADGE = {
+  in:      { labelKey: 'stockBadge.in',      cls: 'border-emerald-300 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400', icon: CheckCircle },
+  low:     { labelKey: 'stockBadge.low',     cls: 'border-amber-300 bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400',          icon: AlertTriangle },
+  out:     { labelKey: 'stockBadge.out',     cls: 'border-rose-300 bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-400',                icon: Ban },
+  unknown: { labelKey: 'stockBadge.unknown', cls: 'border-slate-300 bg-slate-50 text-slate-600 dark:bg-slate-900/40 dark:text-slate-400',           icon: AlertCircle },
+} as const satisfies Record<StockStatus, { labelKey: string; cls: string; icon: LucideIcon }>;
 
 /** Clear stock chip: state colour + (when tracked) available/required counts. */
 function StockBadge({ status, available, required }: Readonly<{ status: StockStatus; available?: number; required?: number }>) {
+  const { t } = useTranslation('orderDialogs');
   const cfg = STOCK_BADGE[status];
   const Icon = cfg.icon;
   return (
     <Badge variant="outline" className={`shrink-0 gap-1 text-[10px] font-medium ${cfg.cls}`}>
       <Icon className="size-3" />
-      {cfg.label}
+      {t(cfg.labelKey)}
       {status !== 'unknown' && available != null && required != null && (
         <span className="font-normal opacity-75 tabular-nums">· {available}/{required}</span>
       )}
@@ -253,6 +258,7 @@ function StockBadge({ status, available, required }: Readonly<{ status: StockSta
 
 /** One product (or pack) in the Customer tab, with its live stock status. */
 function OrderProductCard({ line, stock, currency }: Readonly<{ line: OrderLine; stock: OrderChannelStock | null; currency: string }>) {
+  const { t } = useTranslation('orderDialogs');
   const isPack = Boolean(line.is_pack || line.product_type === 'pack');
   const components = isPack ? (line.pack_items_detail ?? []) : [];
   const lineItem = stockItemFor(stock, line.product_id ?? line.product);
@@ -267,7 +273,7 @@ function OrderProductCard({ line, stock, currency }: Readonly<{ line: OrderLine;
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-1.5">
                 <p className="whitespace-normal break-words text-sm font-medium leading-snug">{line.product_name}</p>
-                {isPack && <Badge variant="secondary" className="text-[9px]">Pack</Badge>}
+                {isPack && <Badge variant="secondary" className="text-[9px]">{t('productCard.pack')}</Badge>}
               </div>
               {line.barcode && <p className="font-mono text-[11px] text-muted-foreground">{line.barcode}</p>}
             </div>
@@ -278,9 +284,9 @@ function OrderProductCard({ line, stock, currency }: Readonly<{ line: OrderLine;
             />
           </div>
           <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-            <span>Qty <span className="font-semibold text-foreground tabular-nums">{line.quantity}</span></span>
+            <span>{t('shared.qty')} <span className="font-semibold text-foreground tabular-nums">{line.quantity}</span></span>
             <span aria-hidden>·</span>
-            <span className="tabular-nums">{currency} {line.unit_price} each</span>
+            <span className="tabular-nums">{t('productCard.each', { currency, price: line.unit_price })}</span>
             <span className="ml-auto font-semibold text-foreground tabular-nums">{currency} {line.total}</span>
           </div>
         </div>
@@ -288,7 +294,7 @@ function OrderProductCard({ line, stock, currency }: Readonly<{ line: OrderLine;
 
       {isPack && components.length > 0 && (
         <div className="mt-2.5 rounded-md border bg-muted/20 p-2">
-          <p className="mb-1.5 px-0.5 text-[11px] font-semibold text-muted-foreground">Contains</p>
+          <p className="mb-1.5 px-0.5 text-[11px] font-semibold text-muted-foreground">{t('productCard.contains')}</p>
           <ul className="space-y-1.5">
             {components.map(comp => {
               const compItem = stockItemFor(stock, comp.product_id);
@@ -330,12 +336,13 @@ function CustomerOverviewTab({
   hasClient: boolean;
   onOpenClient: () => void;
 }>) {
+  const { t } = useTranslation('orderDialogs');
   const stock = getFulfilmentChannelStock(order);
   // Genuine shortages (tracked but insufficient) drive the warning + amber
   // banner; untracked products can't be verified so they only get a soft note.
   const shortCount = stock ? stock.items.filter(it => it.has_inventory_row && !it.is_sufficient).length : 0;
   const hasUntracked = stock ? stock.items.some(it => !it.has_inventory_row) : false;
-  const customerName = order.client_name || order.delivery_name || order.client_email || 'Walk-in customer';
+  const customerName = order.client_name || order.delivery_name || order.client_email || t('customer.walkIn');
   const phone = order.delivery_phone || order.client_phone || '';
   const address = order.delivery_address || '';
 
@@ -346,13 +353,13 @@ function CustomerOverviewTab({
         <div className="flex items-start gap-2.5 rounded-lg border border-red-300 bg-red-50 px-3.5 py-3 dark:border-red-500/40 dark:bg-red-500/10">
           <ShieldAlert className="mt-0.5 size-4 shrink-0 text-red-600 dark:text-red-400" />
           <div className="min-w-0 text-sm">
-            <p className="font-semibold text-red-800 dark:text-red-300">This client is blocked</p>
+            <p className="font-semibold text-red-800 dark:text-red-300">{t('customer.blockedTitle')}</p>
             <p className="mt-0.5 break-words text-red-700/90 dark:text-red-300/80">
-              {order.client_blocked_reason || 'No reason provided.'}
+              {order.client_blocked_reason || t('customer.noReason')}
             </p>
             {(order.client_return_count ?? 0) > 0 && (
               <p className="mt-0.5 text-xs text-red-600/80 dark:text-red-400/70">
-                {order.client_return_count} returned order{order.client_return_count === 1 ? '' : 's'} on record.
+                {t('customer.returnsOnRecord', { count: order.client_return_count ?? 0 })}
               </p>
             )}
           </div>
@@ -370,7 +377,7 @@ function CustomerOverviewTab({
               <div className="flex flex-wrap items-center gap-1.5">
                 <p className="truncate text-sm font-semibold">{customerName}</p>
                 {order.client_is_blocked && (
-                  <Badge variant="destructive" className="h-4 px-1 text-[9px]">Blocked</Badge>
+                  <Badge variant="destructive" className="h-4 px-1 text-[9px]">{t('customer.blocked')}</Badge>
                 )}
               </div>
               <div className="mt-1 space-y-0.5 text-xs text-muted-foreground">
@@ -380,7 +387,7 @@ function CustomerOverviewTab({
                 {address && (
                   <p className="flex items-start gap-1.5"><MapPin className="mt-0.5 size-3 shrink-0" /><span className="min-w-0 break-words">{address}</span></p>
                 )}
-                {!phone && !address && <p className="italic">No contact details on this order.</p>}
+                {!phone && !address && <p className="italic">{t('customer.noContact')}</p>}
               </div>
             </div>
           </div>
@@ -390,18 +397,18 @@ function CustomerOverviewTab({
               onClick={onOpenClient}
               className="flex shrink-0 items-center gap-0.5 text-xs text-muted-foreground transition-colors hover:text-indigo-600"
             >
-              <span className="hidden sm:inline">Profile</span><ChevronRight className="size-4" />
+              <span className="hidden sm:inline">{t('customer.profile')}</span><ChevronRight className="size-4" />
             </button>
           )}
         </div>
         {/* History stats */}
         <div className="mt-3 grid grid-cols-3 gap-2">
           {[
-            { icon: Package, label: 'Orders', value: order.client_order_count ?? 0, tone: 'text-foreground' },
-            { icon: Award, label: 'Points', value: order.client_points ?? 0, tone: 'text-amber-600' },
-            { icon: RotateCcw, label: 'Returns', value: order.client_return_count ?? 0, tone: (order.client_return_count ?? 0) > 0 ? 'text-rose-600' : 'text-foreground' },
+            { id: 'orders', icon: Package, label: t('customer.statOrders'), value: order.client_order_count ?? 0, tone: 'text-foreground' },
+            { id: 'points', icon: Award, label: t('customer.statPoints'), value: order.client_points ?? 0, tone: 'text-amber-600' },
+            { id: 'returns', icon: RotateCcw, label: t('customer.statReturns'), value: order.client_return_count ?? 0, tone: (order.client_return_count ?? 0) > 0 ? 'text-rose-600' : 'text-foreground' },
           ].map(stat => (
-            <div key={stat.label} className="rounded-md border bg-muted/20 px-2 py-1.5 text-center">
+            <div key={stat.id} className="rounded-md border bg-muted/20 px-2 py-1.5 text-center">
               <p className={`flex items-center justify-center gap-1 text-sm font-bold tabular-nums ${stat.tone}`}>
                 <stat.icon className="size-3.5 opacity-70" />{stat.value}
               </p>
@@ -415,35 +422,40 @@ function CustomerOverviewTab({
       {!stock ? (
         <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
           <AlertCircle className="size-4 shrink-0" />
-          Stock isn&apos;t tracked for this order&apos;s channel — availability can&apos;t be verified.
+          {t('customer.stockNotTracked')}
         </div>
       ) : shortCount > 0 ? (
         <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" />
           <span>
-            <span className="font-semibold">{shortCount} product{shortCount === 1 ? '' : 's'} short</span> on {stock.sales_channel.name}.
-            You can still confirm, but you&apos;ll be asked to review first.
+            <Trans
+              t={t}
+              i18nKey="customer.shortBanner"
+              count={shortCount}
+              values={{ channel: stock.sales_channel.name }}
+              components={{ b: <span className="font-semibold" /> }}
+            />
           </span>
         </div>
       ) : hasUntracked ? (
         <div className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
           <AlertCircle className="mt-0.5 size-4 shrink-0" />
-          Some products aren&apos;t linked to stock — availability couldn&apos;t be fully verified.
+          {t('customer.partlyUntracked')}
         </div>
       ) : (
         <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700">
           <CheckCircle className="size-4 shrink-0" />
-          All products are in stock — safe to confirm and dispatch.
+          {t('customer.allInStock')}
         </div>
       )}
 
       {/* ── Ordered products ─────────────────────────────────────────── */}
       <div className="flex items-center gap-2 pt-1 text-xs font-semibold text-muted-foreground">
-        <Package className="size-3.5" /> Ordered products
+        <Package className="size-3.5" /> {t('customer.orderedProducts')}
         <Badge variant="secondary" className="text-[10px]">{customerLines.length}</Badge>
       </div>
       {customerLines.length === 0 ? (
-        <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">No products on this order.</div>
+        <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">{t('customer.noProducts')}</div>
       ) : (
         <div className="space-y-2">
           {customerLines.map(line => (
@@ -461,6 +473,7 @@ function CustomerOverviewTab({
  * Desktop renders a dense table; mobile renders stacked metric cards.
  */
 function ChannelStockPanel({ data }: Readonly<{ data?: OrderStockByChannel }>) {
+  const { t } = useTranslation(['orderDialogs', 'common']);
   const channels = data?.channels ?? [];
   const [active, setActive] = useState<string>(
     () => (channels[0] ? String(channels[0].sales_channel.id) : ''),
@@ -477,11 +490,11 @@ function ChannelStockPanel({ data }: Readonly<{ data?: OrderStockByChannel }>) {
     return (
       <div className="rounded-lg border border-dashed p-8 text-center">
         <Boxes className="mx-auto size-8 text-muted-foreground/40" />
-        <p className="mt-3 text-sm font-medium">No stock-tracked products</p>
+        <p className="mt-3 text-sm font-medium">{t('channelStock.emptyTitle')}</p>
         <p className="mx-auto mt-1 max-w-sm text-xs text-muted-foreground">
-          This order has no linked products to check against channel inventory.
+          {t('channelStock.emptyText')}
           {data && data.unlinked_lines.length > 0 &&
-            ` ${data.unlinked_lines.length} unlinked line(s) are not stock-checked.`}
+            ` ${t('channelStock.emptyUnlinked', { count: data.unlinked_lines.length })}`}
         </p>
       </div>
     );
@@ -493,12 +506,13 @@ function ChannelStockPanel({ data }: Readonly<{ data?: OrderStockByChannel }>) {
     <div className="space-y-3">
       <div className="space-y-1">
         <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-          Stock by sales channel
+          {t('channelStock.title')}
         </h4>
         <p className="text-xs text-muted-foreground">
-          {data.tracked_product_count} product{data.tracked_product_count === 1 ? '' : 's'} checked
-          across {channels.length} channel{channels.length === 1 ? '' : 's'}. The order channel is
-          used for delivery; the assigned POS is used for in-store fulfilment.
+          {t('channelStock.summary', {
+            products: t('channelStock.productsChecked', { count: data.tracked_product_count }),
+            channels: t('channelStock.channels', { count: channels.length }),
+          })}
         </p>
       </div>
 
@@ -506,12 +520,13 @@ function ChannelStockPanel({ data }: Readonly<{ data?: OrderStockByChannel }>) {
         <div className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2">
           <AlertCircle className="mt-0.5 size-4 flex-shrink-0 text-amber-600" />
           <p className="text-xs text-amber-800">
-            <span className="font-medium">
-              {data.unlinked_lines.length} line{data.unlinked_lines.length === 1 ? '' : 's'} not
-              stock-checked.
-            </span>{' '}
-            Unlinked products (no local match) never move stock and don&apos;t block fulfilment:{' '}
-            {data.unlinked_lines.map(l => l.product_name).join(', ')}
+            <Trans
+              t={t}
+              i18nKey="channelStock.unlinked"
+              count={data.unlinked_lines.length}
+              values={{ names: data.unlinked_lines.map(l => l.product_name).join(', ') }}
+              components={{ b: <span className="font-medium" /> }}
+            />
           </p>
         </div>
       )}
@@ -554,13 +569,13 @@ function ChannelStockPanel({ data }: Readonly<{ data?: OrderStockByChannel }>) {
                     <div className="flex flex-wrap items-center gap-1.5">
                       <p className="truncate text-sm font-medium">{ch.sales_channel.name}</p>
                       {ch.is_order_channel && (
-                        <Badge variant="secondary" className="text-[10px]">Order channel</Badge>
+                        <Badge variant="secondary" className="text-[10px]">{t('channelStock.orderChannel')}</Badge>
                       )}
                       {ch.is_pos_channel && (
-                        <Badge variant="secondary" className="text-[10px]">Assigned POS</Badge>
+                        <Badge variant="secondary" className="text-[10px]">{t('channelStock.assignedPos')}</Badge>
                       )}
                       {!ch.sales_channel.is_active && (
-                        <Badge variant="outline" className="text-[10px] text-muted-foreground">Inactive</Badge>
+                        <Badge variant="outline" className="text-[10px] text-muted-foreground">{t('common:states.inactive')}</Badge>
                       )}
                     </div>
                     <p className="text-[11px] text-muted-foreground">
@@ -572,7 +587,7 @@ function ChannelStockPanel({ data }: Readonly<{ data?: OrderStockByChannel }>) {
                 </div>
                 <Badge variant={ch.can_fulfill ? 'default' : 'destructive'} className="w-fit gap-1 text-[11px]">
                   {ch.can_fulfill ? <CheckCircle className="size-3" /> : <XCircle className="size-3" />}
-                  {ch.can_fulfill ? 'Can fulfil order' : 'Insufficient stock'}
+                  {ch.can_fulfill ? t('channelStock.canFulfil') : t('channelStock.insufficient')}
                 </Badge>
               </div>
 
@@ -581,12 +596,12 @@ function ChannelStockPanel({ data }: Readonly<{ data?: OrderStockByChannel }>) {
                 <Table>
                   <TableHeader>
                     <TableRow className="hover:bg-transparent">
-                      <TableHead className="h-8 text-xs">Product</TableHead>
-                      <TableHead className="h-8 w-16 text-center text-xs">Required</TableHead>
-                      <TableHead className="h-8 w-16 text-center text-xs">On hand</TableHead>
-                      <TableHead className="h-8 w-16 text-center text-xs">Reserved</TableHead>
-                      <TableHead className="h-8 w-20 text-center text-xs">Sale stock</TableHead>
-                      <TableHead className="h-8 w-24 text-center text-xs">Status</TableHead>
+                      <TableHead className="h-8 text-xs">{t('shared.product')}</TableHead>
+                      <TableHead className="h-8 w-16 text-center text-xs">{t('channelStock.required')}</TableHead>
+                      <TableHead className="h-8 w-16 text-center text-xs">{t('channelStock.onHand')}</TableHead>
+                      <TableHead className="h-8 w-16 text-center text-xs">{t('channelStock.reserved')}</TableHead>
+                      <TableHead className="h-8 w-20 text-center text-xs">{t('channelStock.saleStock')}</TableHead>
+                      <TableHead className="h-8 w-24 text-center text-xs">{t('common:fields.status')}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -598,7 +613,7 @@ function ChannelStockPanel({ data }: Readonly<{ data?: OrderStockByChannel }>) {
                             <p className="mt-0.5 font-mono text-[10px] text-muted-foreground">{item.barcode}</p>
                           )}
                           {!item.has_inventory_row && (
-                            <p className="mt-0.5 text-[10px] text-amber-700">No inventory row in this channel</p>
+                            <p className="mt-0.5 text-[10px] text-amber-700">{t('channelStock.noInventoryRow')}</p>
                           )}
                         </TableCell>
                         <TableCell className="text-center text-xs tabular-nums">{item.required_quantity}</TableCell>
@@ -610,10 +625,10 @@ function ChannelStockPanel({ data }: Readonly<{ data?: OrderStockByChannel }>) {
                         <TableCell className="text-center">
                           {item.is_sufficient ? (
                             <Badge variant="outline" className="gap-1 border-emerald-200 text-[10px] text-emerald-700">
-                              <Check className="size-3" />OK
+                              <Check className="size-3" />{t('channelStock.ok')}
                             </Badge>
                           ) : (
-                            <Badge variant="destructive" className="text-[10px]">Short {item.shortfall}</Badge>
+                            <Badge variant="destructive" className="text-[10px]">{t('channelStock.short', { qty: item.shortfall })}</Badge>
                           )}
                         </TableCell>
                       </TableRow>
@@ -635,20 +650,20 @@ function ChannelStockPanel({ data }: Readonly<{ data?: OrderStockByChannel }>) {
                       </div>
                       {item.is_sufficient ? (
                         <Badge variant="outline" className="gap-1 border-emerald-200 text-[10px] text-emerald-700">
-                          <Check className="size-3" />OK
+                          <Check className="size-3" />{t('channelStock.ok')}
                         </Badge>
                       ) : (
-                        <Badge variant="destructive" className="flex-shrink-0 text-[10px]">Short {item.shortfall}</Badge>
+                        <Badge variant="destructive" className="flex-shrink-0 text-[10px]">{t('channelStock.short', { qty: item.shortfall })}</Badge>
                       )}
                     </div>
                     <div className="mt-2 grid grid-cols-4 gap-1 text-center">
-                      <StockStat label="Req" value={item.required_quantity} />
-                      <StockStat label="On hand" value={item.quantity} />
-                      <StockStat label="Reserved" value={item.reserved_quantity} />
-                      <StockStat label="Sale" value={item.available_quantity} tone={item.is_sufficient ? 'ok' : 'bad'} />
+                      <StockStat label={t('channelStock.requiredShort')} value={item.required_quantity} />
+                      <StockStat label={t('channelStock.onHand')} value={item.quantity} />
+                      <StockStat label={t('channelStock.reserved')} value={item.reserved_quantity} />
+                      <StockStat label={t('channelStock.saleShort')} value={item.available_quantity} tone={item.is_sufficient ? 'ok' : 'bad'} />
                     </div>
                     {!item.has_inventory_row && (
-                      <p className="mt-1.5 text-[10px] text-amber-700">No inventory row in this channel</p>
+                      <p className="mt-1.5 text-[10px] text-amber-700">{t('channelStock.noInventoryRow')}</p>
                     )}
                   </div>
                 ))}
@@ -674,6 +689,7 @@ function ProductSearchSelect({
   loading?: boolean;
   allowManual?: boolean;
 }>) {
+  const { t } = useTranslation(['orderDialogs', 'common']);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
@@ -720,7 +736,7 @@ function ProductSearchSelect({
             </span>
           </>
         ) : (
-          <span className="text-muted-foreground flex-1">Select product...</span>
+          <span className="text-muted-foreground flex-1">{t('productSelect.placeholder')}</span>
         )}
         <ChevronDown className={`size-3.5 text-muted-foreground flex-shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
@@ -734,7 +750,7 @@ function ProductSearchSelect({
                 ref={inputRef}
                 value={query}
                 onChange={e => setQuery(e.target.value)}
-                placeholder="Search products..."
+                placeholder={t('productSelect.search')}
                 className="h-8 pl-8 text-sm border-0 bg-muted/40 focus-visible:ring-0"
               />
             </div>
@@ -749,17 +765,17 @@ function ProductSearchSelect({
                 <div className="size-8 rounded-lg bg-muted flex items-center justify-center">
                   <Plus className="size-3.5 text-muted-foreground" />
                 </div>
-                <span className="text-muted-foreground">Manual entry</span>
+                <span className="text-muted-foreground">{t('productSelect.manualEntry')}</span>
               </button>
             )}
 
             {loading ? (
               <div className="flex items-center justify-center py-6 gap-2">
                 <Loader2 className="size-4 animate-spin text-muted-foreground" />
-                <span className="text-xs text-muted-foreground">Loading...</span>
+                <span className="text-xs text-muted-foreground">{t('common:states.loading')}</span>
               </div>
             ) : filtered.length === 0 ? (
-              <div className="text-center py-6 text-xs text-muted-foreground">No products found</div>
+              <div className="text-center py-6 text-xs text-muted-foreground">{t('productSelect.noProducts')}</div>
             ) : (
               filtered.map(p => (
                 <button
@@ -833,6 +849,7 @@ function PackagingItemsPicker({
   onPackageOrder: (items: Array<{ product_id: number; quantity: number }>, allowUpdate: boolean) => void;
   onUnpackageOrder: () => void;
 }>) {
+  const { t } = useTranslation(['orderDialogs', 'common']);
   const packagingLines = order.packaging_lines ?? order.lines.filter(line => line.product_type === 'packaging_item');
 
   // Multi-select packaging: product_id → quantity. Lets the user tick (or scan)
@@ -904,12 +921,12 @@ function PackagingItemsPicker({
       p => p.barcode && p.barcode.toLowerCase() === code.toLowerCase()
     );
     if (!match) {
-      setPackagingScanFeedback({ message: `No packaging product matches "${code}"`, type: 'error' });
+      setPackagingScanFeedback({ message: t('packaging.noMatch', { code }), type: 'error' });
       return;
     }
     addPackagingProduct(match.id);
-    setPackagingScanFeedback({ message: `Added ${match.name}`, type: 'success' });
-  }, [packagingProducts, addPackagingProduct]);
+    setPackagingScanFeedback({ message: t('packaging.added', { name: match.name }), type: 'success' });
+  }, [packagingProducts, addPackagingProduct, t]);
 
   // Smart search/scan box. A hardware barcode reader types the full code then
   // fires Enter; pressing Enter adds an exact barcode match (the scanner case)
@@ -923,21 +940,21 @@ function PackagingItemsPicker({
     );
     if (exact) {
       addPackagingProduct(exact.id);
-      setPackagingScanFeedback({ message: `Added ${exact.name}`, type: 'success' });
+      setPackagingScanFeedback({ message: t('packaging.added', { name: exact.name }), type: 'success' });
       setPackagingSearch('');
       return;
     }
     if (filteredPackagingProducts.length === 1) {
       const only = filteredPackagingProducts[0];
       addPackagingProduct(only.id);
-      setPackagingScanFeedback({ message: `Added ${only.name}`, type: 'success' });
+      setPackagingScanFeedback({ message: t('packaging.added', { name: only.name }), type: 'success' });
       setPackagingSearch('');
       return;
     }
     if (filteredPackagingProducts.length === 0) {
-      setPackagingScanFeedback({ message: `No packaging product matches "${code}"`, type: 'error' });
+      setPackagingScanFeedback({ message: t('packaging.noMatch', { code }), type: 'error' });
     }
-  }, [packagingSearch, packagingProducts, filteredPackagingProducts, addPackagingProduct]);
+  }, [packagingSearch, packagingProducts, filteredPackagingProducts, addPackagingProduct, t]);
 
   const submitPackaging = useCallback(() => {
     if (selectedPackagingCount === 0) return;
@@ -974,20 +991,21 @@ function PackagingItemsPicker({
       <div className="rounded-lg border bg-muted/20 p-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Packaging step</p>
-            <p className="mt-1 text-sm font-medium">{order.packaged_at ? 'Packaged' : 'Not packaged'}</p>
+            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t('packaging.step')}</p>
+            <p className="mt-1 text-sm font-medium">{order.packaged_at ? t('packaging.packaged') : t('packaging.notPackaged')}</p>
             <p className="mt-1 text-xs text-muted-foreground">
-              Packaging affects packaging/store stock only. When saved, this order is marked done locally.
+              {t('packaging.stockNote')}
             </p>
             {order.packaged_at && (
               <p className="mt-1 text-xs text-muted-foreground">
-                Packaged {new Date(order.packaged_at).toLocaleString('en-GB')}
-                {order.packaged_by_name ? ` by ${order.packaged_by_name}` : ''}
+                {order.packaged_by_name
+                  ? t('packaging.packagedAtBy', { date: formatDateTime(order.packaged_at), name: order.packaged_by_name })
+                  : t('packaging.packagedAt', { date: formatDateTime(order.packaged_at) })}
               </p>
             )}
           </div>
           <Badge variant={order.packaged_at ? 'default' : 'outline'} className="w-fit">
-            {order.packaged_at ? 'Packaged' : 'Waiting packaging'}
+            {order.packaged_at ? t('packaging.packaged') : t('packaging.waiting')}
           </Badge>
         </div>
       </div>
@@ -997,15 +1015,15 @@ function PackagingItemsPicker({
         <Table>
           <TableHeader>
             <TableRow className="hover:bg-transparent">
-              <TableHead className="h-9 text-xs font-medium">Packaging item</TableHead>
-              <TableHead className="h-9 text-xs font-medium text-center w-20">Qty</TableHead>
+              <TableHead className="h-9 text-xs font-medium">{t('packaging.itemColumn')}</TableHead>
+              <TableHead className="h-9 text-xs font-medium text-center w-20">{t('shared.qty')}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {packagingLines.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={2} className="py-8 text-center text-sm text-muted-foreground">
-                  No packaging items added yet.
+                  {t('packaging.noneYet')}
                 </TableCell>
               </TableRow>
             ) : packagingLines.map(line => (
@@ -1030,14 +1048,13 @@ function PackagingItemsPicker({
         <div className="rounded-lg border p-4 space-y-3">
           <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Add packaging items</p>
+              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t('packaging.addTitle')}</p>
               <p className="mt-1 text-xs text-muted-foreground">
-                Scan with a barcode reader (type / scan then press Enter), use the camera, or tick the
-                packaging products — set each quantity, then Save.
+                {t('packaging.addHelp')}
               </p>
             </div>
             {selectedPackagingCount > 0 && (
-              <Badge variant="secondary" className="w-fit">{selectedPackagingCount} selected</Badge>
+              <Badge variant="secondary" className="w-fit">{t('shared.selected', { count: selectedPackagingCount })}</Badge>
             )}
           </div>
 
@@ -1052,7 +1069,7 @@ function PackagingItemsPicker({
                 onKeyDown={event => {
                   if (event.key === 'Enter') { event.preventDefault(); handleSearchEnter(); }
                 }}
-                placeholder="Scan barcode or search packaging products..."
+                placeholder={t('packaging.scanPlaceholder')}
                 className="h-9 pl-8"
                 autoFocus
               />
@@ -1065,7 +1082,7 @@ function PackagingItemsPicker({
               onClick={() => { setPackagingScanFeedback(null); setPackagingScannerOpen(true); }}
             >
               <ScanLine className="size-3.5" />
-              Camera
+              {t('shared.camera')}
             </Button>
           </div>
 
@@ -1083,10 +1100,10 @@ function PackagingItemsPicker({
                 onCheckedChange={toggleSelectAllPackaging}
                 disabled={filteredPackagingProducts.length === 0}
               />
-              Select all{packagingSearch.trim() ? ' matching' : ''}
+              {packagingSearch.trim() ? t('packaging.selectAllMatching') : t('common:actions.selectAll')}
             </span>
             <span className="text-xs text-muted-foreground">
-              {filteredPackagingProducts.length} product{filteredPackagingProducts.length === 1 ? '' : 's'}
+              {t('shared.products', { count: filteredPackagingProducts.length })}
             </span>
           </label>
 
@@ -1095,11 +1112,11 @@ function PackagingItemsPicker({
             {loadingPackagingProducts ? (
               <div className="flex items-center justify-center gap-2 py-8">
                 <Loader2 className="size-4 animate-spin text-muted-foreground" />
-                <span className="text-xs text-muted-foreground">Loading packaging products...</span>
+                <span className="text-xs text-muted-foreground">{t('packaging.loadingProducts')}</span>
               </div>
             ) : filteredPackagingProducts.length === 0 ? (
               <div className="py-8 text-center text-sm text-muted-foreground">
-                No packaging products found.
+                {t('packaging.noProducts')}
               </div>
             ) : filteredPackagingProducts.map(product => {
               const selectedQty = packagingSelection[product.id];
@@ -1121,7 +1138,7 @@ function PackagingItemsPicker({
                     <ProductImage src={product.image_url} alt={product.name} size="md" />
                     <div className="min-w-0 flex-1">
                       <p className="text-[13px] font-medium leading-snug whitespace-normal break-words">{product.name}</p>
-                      <p className="text-[11px] text-muted-foreground font-mono">{product.barcode || 'No barcode'}</p>
+                      <p className="text-[11px] text-muted-foreground font-mono">{product.barcode || t('shared.noBarcode')}</p>
                     </div>
                   </button>
                   {isSelected && (
@@ -1131,7 +1148,7 @@ function PackagingItemsPicker({
                       type="number"
                       min={1}
                       className="h-8 w-16 text-center"
-                      aria-label={`Quantity for ${product.name}`}
+                      aria-label={t('shared.quantityFor', { name: product.name })}
                     />
                   )}
                 </div>
@@ -1149,7 +1166,9 @@ function PackagingItemsPicker({
               disabled={isLoading || selectedPackagingCount === 0}
             >
               {isLoading ? <Loader2 className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
-              Save{selectedPackagingCount > 0 ? ` (${selectedPackagingCount})` : ''}
+              {selectedPackagingCount > 0
+                ? t('shared.saveCount', { n: selectedPackagingCount })
+                : t('common:actions.save')}
             </Button>
             {packagingLines.length > 0 && (
               <Button
@@ -1161,7 +1180,7 @@ function PackagingItemsPicker({
                 disabled={isLoading}
               >
                 <Undo2 className="size-3.5" />
-                Reverse packaging stock
+                {t('packaging.reverse')}
               </Button>
             )}
           </div>
@@ -1208,14 +1227,15 @@ export function PackagingDialog({
   onPackageOrder: (items: Array<{ product_id: number; quantity: number }>, allowUpdate: boolean) => void;
   onUnpackageOrder: () => void;
 }>) {
+  const { t } = useTranslation('orderDialogs');
   const customerLines = order
     ? (order.customer_lines ?? order.lines.filter(line => line.product_type !== 'packaging_item'))
     : [];
-  const title = order ? `Pack order ${order.order_number}` : 'Packaging';
+  const title = order ? t('packDialog.title', { number: order.order_number }) : t('packDialog.titleFallback');
   const desc = order
     ? (order.delivery_code
-        ? `Delivery code ${order.delivery_code}`
-        : (order.delivery_reference ? `Delivery ref ${order.delivery_reference}` : undefined))
+        ? t('packDialog.deliveryCode', { code: order.delivery_code })
+        : (order.delivery_reference ? t('packDialog.deliveryRef', { ref: order.delivery_reference }) : undefined))
     : undefined;
 
   return (
@@ -1229,10 +1249,10 @@ export function PackagingDialog({
               <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/20 px-3 py-2">
                 <Truck className="size-4 text-muted-foreground" />
                 <span className="text-sm font-medium">
-                  {order.sent_to_pos_at ? 'Sent to POS' : 'Sent to delivery'}
+                  {order.sent_to_pos_at ? t('packDialog.sentToPos') : t('packDialog.sentToDelivery')}
                 </span>
                 {order.delivery_code && <Badge variant="secondary" className="font-mono">{order.delivery_code}</Badge>}
-                {order.delivery_reference && <Badge variant="outline">Ref {order.delivery_reference}</Badge>}
+                {order.delivery_reference && <Badge variant="outline">{t('shared.ref', { ref: order.delivery_reference })}</Badge>}
               </div>
             )}
 
@@ -1250,21 +1270,21 @@ export function PackagingDialog({
             <div className="rounded-lg border overflow-hidden">
               <div className="border-b bg-muted/20 px-3 py-2">
                 <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  Items to pack ({customerLines.length})
+                  {t('packDialog.itemsToPack', { n: customerLines.length })}
                 </p>
               </div>
               <Table>
                 <TableHeader>
                   <TableRow className="hover:bg-transparent">
-                    <TableHead className="h-9 text-xs font-medium">Product</TableHead>
-                    <TableHead className="h-9 text-xs font-medium text-center w-16">Qty</TableHead>
+                    <TableHead className="h-9 text-xs font-medium">{t('shared.product')}</TableHead>
+                    <TableHead className="h-9 text-xs font-medium text-center w-16">{t('shared.qty')}</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {customerLines.length === 0 ? (
                     <TableRow>
                       <TableCell colSpan={2} className="py-6 text-center text-sm text-muted-foreground">
-                        No items on this order.
+                        {t('packDialog.noItems')}
                       </TableCell>
                     </TableRow>
                   ) : customerLines.map(line => (
@@ -1346,6 +1366,7 @@ function OrderViewMode({
   packagingProducts: ProductListItem[];
   loadingPackagingProducts?: boolean;
 }>) {
+  const { t } = useTranslation(['orderDialogs', 'common']);
   const directPOSCompleted =
     order.source === 'POS' && order.status === 'done' && !order.in_store_pickup;
   const [clientInfoOpen, setClientInfoOpen] = useState(false);
@@ -1356,12 +1377,12 @@ function OrderViewMode({
     // delivery_fee, but older rows may only have shipping_total).
     const fee = parseFloat(order.delivery_fee) > 0 ? order.delivery_fee : order.shipping_total;
     return [
-      { label: 'Subtotal', value: order.subtotal },
-      { label: 'Tax', value: order.tax_total },
-      { label: 'Delivery fee', value: fee },
-      ...(parseFloat(order.discount_total) > 0 ? [{ label: 'Discount', value: `-${order.discount_total}` }] : []),
+      { id: 'subtotal', label: t('view.subtotal'), value: order.subtotal },
+      { id: 'tax', label: t('view.tax'), value: order.tax_total },
+      { id: 'fee', label: t('view.deliveryFee'), value: fee },
+      ...(parseFloat(order.discount_total) > 0 ? [{ id: 'discount', label: t('view.discount'), value: `-${order.discount_total}` }] : []),
     ];
-  }, [order]);
+  }, [order, t]);
   const customerLines = order.customer_lines ?? order.lines.filter(line => line.product_type !== 'packaging_item');
   const packagingCount = (order.packaging_lines ?? order.lines.filter(line => line.product_type === 'packaging_item')).length;
   const notAnsweredAttempts = order.not_answered_attempts ?? 0;
@@ -1414,23 +1435,23 @@ function OrderViewMode({
         <Tabs defaultValue="items" className="gap-4">
           <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1 sm:w-auto">
             <TabsTrigger value="items" className="text-xs gap-1.5">
-              <User className="size-3.5" /> Customer ({customerLines.length})
+              <User className="size-3.5" /> {t('view.tabCustomer', { n: customerLines.length })}
             </TabsTrigger>
             <TabsTrigger value="details" className="text-xs gap-1.5">
-              <FileText className="size-3.5" /> Details
+              <FileText className="size-3.5" /> {t('view.tabDetails')}
             </TabsTrigger>
             <TabsTrigger value="packaging" className="text-xs gap-1.5">
-              <Package className="size-3.5" /> Packaging ({packagingCount})
+              <Package className="size-3.5" /> {t('view.tabPackaging', { n: packagingCount })}
             </TabsTrigger>
             <TabsTrigger value="stock" className="text-xs gap-1.5">
-              <Boxes className="size-3.5" /> Stock
+              <Boxes className="size-3.5" /> {t('view.tabStock')}
               {stockBlocked && (
                 <span className="ml-0.5 inline-block size-1.5 rounded-full bg-red-500" aria-hidden />
               )}
             </TabsTrigger>
             {(order.customer_note || order.internal_note) && (
               <TabsTrigger value="notes" className="text-xs gap-1.5">
-                <MessageSquare className="size-3.5" /> Notes
+                <MessageSquare className="size-3.5" /> {t('common:fields.notes')}
               </TabsTrigger>
             )}
           </TabsList>
@@ -1444,7 +1465,7 @@ function OrderViewMode({
                   <MapPin className="size-4 text-cyan-600" />
                 </div>
                 <div className="flex-1 min-w-0">
-                  <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-0.5">Channel</p>
+                  <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-0.5">{t('view.channel')}</p>
                   <p className="text-sm font-medium text-foreground">{order.sales_channel_name}</p>
                 </div>
               </div>
@@ -1455,11 +1476,11 @@ function OrderViewMode({
                     <Store className="size-4 text-emerald-600" />
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-0.5">Assigned POS</p>
+                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-0.5">{t('channelStock.assignedPos')}</p>
                     <p className="text-sm font-medium text-foreground truncate">{order.pos_sales_channel_name}</p>
                     {order.sent_to_pos_at && (
                       <p className="text-xs text-muted-foreground mt-1">
-                        Sent {new Date(order.sent_to_pos_at).toLocaleString('en-GB')}
+                        {t('view.sentAt', { date: formatDateTime(order.sent_to_pos_at) })}
                       </p>
                     )}
                   </div>
@@ -1472,24 +1493,24 @@ function OrderViewMode({
                 onClick={() => hasClient && setClientInfoOpen(true)}
                 disabled={!hasClient}
                 aria-haspopup="dialog"
-                title={hasClient ? 'Voir les détails du client' : undefined}
+                title={hasClient ? t('view.clientDetailsTitle') : undefined}
                 className={`group flex w-full items-start gap-3 rounded-lg border p-4 text-left transition-colors ${order.client_is_blocked ? 'border-red-200 bg-red-50' : 'bg-gradient-to-br from-indigo-50/30 to-transparent'} ${hasClient ? 'cursor-pointer hover:border-indigo-300 hover:bg-indigo-50/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40' : 'cursor-default'}`}
               >
                 <div className={`size-9 rounded-lg flex items-center justify-center flex-shrink-0 mt-0.5 ${order.client_is_blocked ? 'bg-red-100' : 'bg-indigo-600/10'}`}>
                   {order.client_is_blocked ? <ShieldAlert className="size-4 text-red-700" /> : <User className="size-4 text-indigo-600" />}
                 </div>
                 <div className="flex-1 min-w-0">
-                  <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-0.5">Client</p>
+                  <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-0.5">{t('view.client')}</p>
                   <p className="text-sm font-medium text-foreground truncate">{order.client_name ?? order.client_email ?? '—'}</p>
                   {order.client_is_blocked && (
                     <p className="mt-1 text-xs text-red-700">
-                      Blocked client warning. Returned {order.client_return_count ?? 0} times.
+                      {t('view.blockedWarning', { count: order.client_return_count ?? 0 })}
                     </p>
                   )}
                 </div>
                 {hasClient && (
                   <span className="flex items-center gap-1 self-center text-xs text-muted-foreground transition-colors group-hover:text-indigo-600">
-                    <span className="hidden sm:inline">Détails</span>
+                    <span className="hidden sm:inline">{t('view.tabDetails')}</span>
                     <ChevronRight className="size-4" />
                   </span>
                 )}
@@ -1503,7 +1524,7 @@ function OrderViewMode({
                     <Truck className="size-4 text-teal-600" />
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-0.5">Delivery contact</p>
+                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-0.5">{t('view.deliveryContact')}</p>
                     <p className="text-sm font-medium text-foreground truncate">{order.delivery_name || '—'}</p>
                     {order.delivery_phone && (
                       <a
@@ -1529,7 +1550,7 @@ function OrderViewMode({
                     <Store className="size-4 text-violet-600" />
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1">Source</p>
+                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1">{t('view.source')}</p>
                     <Badge variant="secondary" className="text-[10px]">{order.source}</Badge>
                   </div>
                 </div>
@@ -1538,34 +1559,34 @@ function OrderViewMode({
                     <TrendingUp className="size-4 text-orange-600" />
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1">Local Order Status</p>
+                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1">{t('view.localStatus')}</p>
                     <OrderStatusBadge status={order.status} label={order.status_display} />
                   </div>
                 </div>
               </div>
 
               <div className="rounded-lg border p-4">
-                <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-3">Status Breakdown</p>
+                <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-3">{t('view.statusBreakdown')}</p>
                 <div className="grid gap-2 sm:grid-cols-2">
                   <div className="rounded-md bg-muted/30 px-3 py-2">
-                    <p className="text-[11px] text-muted-foreground">WooCommerce Status</p>
+                    <p className="text-[11px] text-muted-foreground">{t('view.wcStatus')}</p>
                     <Badge variant="outline" className="mt-1 text-[10px]">{order.wc_status || '—'}</Badge>
                   </div>
                   <div className="rounded-md bg-muted/30 px-3 py-2">
-                    <p className="text-[11px] text-muted-foreground">Payment</p>
+                    <p className="text-[11px] text-muted-foreground">{t('view.payment')}</p>
                     <Badge variant="outline" className="mt-1 text-[10px]">{order.payment_status}</Badge>
                   </div>
                   <div className="rounded-md bg-muted/30 px-3 py-2">
-                    <p className="text-[11px] text-muted-foreground">Sync</p>
+                    <p className="text-[11px] text-muted-foreground">{t('view.sync')}</p>
                     <Badge variant="outline" className="mt-1 text-[10px]">{order.sync_status.replace('_', ' ')}</Badge>
                   </div>
                   <div className="rounded-md bg-muted/30 px-3 py-2">
-                    <p className="text-[11px] text-muted-foreground">Delivery Reference</p>
+                    <p className="text-[11px] text-muted-foreground">{t('view.deliveryReference')}</p>
                     <Badge variant="outline" className="mt-1 text-[10px]">{order.delivery_reference || '—'}</Badge>
                   </div>
                   <div className="rounded-md bg-muted/30 px-3 py-2">
-                    <p className="text-[11px] text-muted-foreground">Packaged</p>
-                    <Badge variant="outline" className="mt-1 text-[10px]">{order.packaged_at ? 'Yes' : 'No'}</Badge>
+                    <p className="text-[11px] text-muted-foreground">{t('packaging.packaged')}</p>
+                    <Badge variant="outline" className="mt-1 text-[10px]">{order.packaged_at ? t('common:actions.yes') : t('common:actions.no')}</Badge>
                   </div>
                 </div>
               </div>
@@ -1576,7 +1597,7 @@ function OrderViewMode({
                   <CreditCard className="size-4 text-green-600" />
                 </div>
                 <div className="flex-1 min-w-0">
-                  <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-0.5">Payment</p>
+                  <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-0.5">{t('view.payment')}</p>
                   <p className="text-sm font-medium text-foreground">{order.payment_method || '—'}</p>
                   <p className="text-xs text-muted-foreground mt-1">{order.payment_status}</p>
                 </div>
@@ -1589,9 +1610,9 @@ function OrderViewMode({
                     <Calendar className="size-4 text-rose-600" />
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-0.5">Created</p>
+                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-0.5">{t('common:fields.createdAt')}</p>
                     <p className="text-sm font-medium text-foreground">
-                      {new Date(order.created_at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
+                      {formatDate(order.created_at, { day: '2-digit', month: 'short', year: 'numeric' })}
                     </p>
                   </div>
                 </div>
@@ -1601,7 +1622,7 @@ function OrderViewMode({
                       <Globe className="size-4 text-slate-600" />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-0.5">External ID</p>
+                      <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-0.5">{t('view.externalId')}</p>
                       <code className="text-xs bg-muted/60 px-2 py-1 rounded-md font-mono block truncate">{order.external_order_id}</code>
                     </div>
                   </div>
@@ -1646,13 +1667,13 @@ function OrderViewMode({
               <div className="space-y-3">
                 {order.customer_note && (
                   <div className="rounded-lg border p-3">
-                    <p className="text-xs font-medium text-muted-foreground mb-1.5">Customer Note</p>
+                    <p className="text-xs font-medium text-muted-foreground mb-1.5">{t('view.customerNote')}</p>
                     <p className="text-sm leading-relaxed">{order.customer_note}</p>
                   </div>
                 )}
                 {order.internal_note && (
                   <div className="rounded-lg border border-amber-200 bg-amber-50/50 p-3">
-                    <p className="text-xs font-medium text-amber-700 mb-1.5">Internal Note</p>
+                    <p className="text-xs font-medium text-amber-700 mb-1.5">{t('view.internalNote')}</p>
                     <p className="text-sm leading-relaxed">{order.internal_note}</p>
                   </div>
                 )}
@@ -1665,40 +1686,40 @@ function OrderViewMode({
         <div className="space-y-4">
           {/* Totals */}
           <div className="rounded-lg border p-4 space-y-2">
-            <h4 className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Summary</h4>
+            <h4 className="text-xs font-medium text-muted-foreground uppercase tracking-wide">{t('view.summary')}</h4>
             {totalsRows.map(r => (
-              <div key={r.label} className="flex justify-between text-sm">
+              <div key={r.id} className="flex justify-between text-sm">
                 <span className="text-muted-foreground">{r.label}</span>
                 <span className="tabular-nums">{order.currency} {r.value}</span>
               </div>
             ))}
             <Separator />
             <div className="flex justify-between items-baseline pt-1">
-              <span className="text-sm font-semibold">Total</span>
+              <span className="text-sm font-semibold">{t('common:fields.total')}</span>
               <span className="text-lg font-bold tabular-nums text-emerald-600">{order.currency} {order.total}</span>
             </div>
           </div>
 
           {/* Lifecycle status */}
           <div className="rounded-lg border p-4 space-y-2">
-            <h4 className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Status</h4>
+            <h4 className="text-xs font-medium text-muted-foreground uppercase tracking-wide">{t('common:fields.status')}</h4>
             <OrderStatusBadge status={order.status} label={order.status_display} />
             {order.status === 'delayed' && order.delay_date && (
               <div className="mt-2 space-y-1">
                 <p className="text-xs text-muted-foreground">
-                  <span className="font-medium">Follow-up:</span>{' '}
-                  {new Date(order.delay_date + 'T00:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
+                  <span className="font-medium">{t('view.followUp')}</span>{' '}
+                  {formatDate(order.delay_date, { day: '2-digit', month: 'short', year: 'numeric' })}
                 </p>
                 {order.delay_reason && (
                   <p className="text-xs text-muted-foreground">
-                    <span className="font-medium">Reason:</span> {order.delay_reason}
+                    <span className="font-medium">{t('view.reason')}</span> {order.delay_reason}
                   </p>
                 )}
               </div>
             )}
             {order.status === 'canceled' && order.cancellation_reason && (
               <p className="text-xs text-muted-foreground mt-2">
-                <span className="font-medium">Reason:</span> {order.cancellation_reason}
+                <span className="font-medium">{t('view.reason')}</span> {order.cancellation_reason}
               </p>
             )}
             {order.outcome_note && (
@@ -1706,11 +1727,11 @@ function OrderViewMode({
             )}
             {order.status === 'not_answered' && (
               <div className="mt-2 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
-                <p className="font-medium">Unanswered attempts: {notAnsweredAttempts}</p>
+                <p className="font-medium">{t('view.unansweredAttempts', { n: notAnsweredAttempts })}</p>
                 <p className="mt-0.5 text-rose-700">
                   {notAnsweredAttempts >= CANCEL_REVEAL_THRESHOLD
-                    ? 'The customer has been unreachable 3 times — you can now cancel the order, or delay it for a later follow-up.'
-                    : 'Keep trying to reach the customer, or delay the order for a later follow-up.'}
+                    ? t('view.unreachableCanCancel', { n: CANCEL_REVEAL_THRESHOLD })
+                    : t('view.keepTrying')}
                 </p>
               </div>
             )}
@@ -1718,17 +1739,17 @@ function OrderViewMode({
 
           {(order.delivery_reference || order.delivery_code) && (
             <div className="rounded-lg border p-4 space-y-2">
-              <h4 className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Delivery</h4>
+              <h4 className="text-xs font-medium text-muted-foreground uppercase tracking-wide">{t('view.delivery')}</h4>
               {(order.delivery_code || order.delivery_reference) && (
                 <code className="block truncate rounded-md bg-muted px-2 py-1 text-[11px]">
                   {order.delivery_code || order.delivery_reference}
                 </code>
               )}
               {order.delivery_status_id !== null && order.delivery_status_id !== undefined && (
-                <p className="text-xs text-muted-foreground">JAX status ID: {order.delivery_status_id}</p>
+                <p className="text-xs text-muted-foreground">{t('view.jaxStatusId', { id: order.delivery_status_id })}</p>
               )}
               {order.delivery_order_id && (
-                <p className="text-xs text-muted-foreground">JAX order ID: {order.delivery_order_id}</p>
+                <p className="text-xs text-muted-foreground">{t('view.jaxOrderId', { id: order.delivery_order_id })}</p>
               )}
             </div>
           )}
@@ -1736,7 +1757,7 @@ function OrderViewMode({
           {/* Contact customer */}
           {(order.billing_phone || order.billing_address?.phone) && (
             <div className="rounded-lg border p-4 space-y-2">
-              <h4 className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Contact Customer</h4>
+              <h4 className="text-xs font-medium text-muted-foreground uppercase tracking-wide">{t('view.contactCustomer')}</h4>
               <div className="flex gap-2">
                 <Button
                   size="sm" variant="outline"
@@ -1746,7 +1767,7 @@ function OrderViewMode({
                     window.open(`tel:${phone}`, '_self');
                   }}
                 >
-                  <Phone className="size-3" /> Call
+                  <Phone className="size-3" /> {t('view.call')}
                 </Button>
                 <Button
                   size="sm" variant="outline"
@@ -1776,7 +1797,7 @@ function OrderViewMode({
                   disabled={isLoading}
                 >
                   {isLoading && activeAction === 'confirm' ? <Loader2 className="size-3.5 animate-spin" /> : <ThumbsUp className="size-3.5" />}
-                  Confirm Order
+                  {t('view.confirmOrder')}
                 </Button>
               )}
               {permissions?.noAnswer && (
@@ -1788,7 +1809,7 @@ function OrderViewMode({
                   disabled={isLoading}
                 >
                   {isLoading && activeAction === 'notAnswered' ? <Loader2 className="size-3.5 animate-spin" /> : <Phone className="size-3.5" />}
-                  No Answer {notAnsweredAttempts ? `(${notAnsweredAttempts})` : ''}
+                  {notAnsweredAttempts ? t('view.noAnswerCount', { n: notAnsweredAttempts }) : t('view.noAnswer')}
                 </Button>
               )}
               {isDelayed && permissions?.delay && (
@@ -1799,7 +1820,7 @@ function OrderViewMode({
                   onClick={() => onRunAction('restoreDelayed', onRestoreDelayed)}
                   disabled={isLoading}
                 >
-                  {isLoading && activeAction === 'restoreDelayed' ? <Loader2 className="size-3.5 animate-spin" /> : <Undo2 className="size-3.5" />} Back to &ldquo;To confirm&rdquo;
+                  {isLoading && activeAction === 'restoreDelayed' ? <Loader2 className="size-3.5 animate-spin" /> : <Undo2 className="size-3.5" />} {t('view.backToConfirm')}
                 </Button>
               )}
               {permissions?.delay && (
@@ -1809,7 +1830,7 @@ function OrderViewMode({
                   onClick={onOpenDelay}
                   disabled={isLoading}
                 >
-                  <CalendarClock className="size-3.5" /> Delay Order
+                  <CalendarClock className="size-3.5" /> {t('view.delayOrder')}
                 </Button>
               )}
               {showCancel && (
@@ -1819,15 +1840,14 @@ function OrderViewMode({
                   onClick={onOpenCancel}
                   disabled={isLoading}
                 >
-                  <Ban className="size-3.5" /> Cancel Order
+                  <Ban className="size-3.5" /> {t('view.cancelOrder')}
                 </Button>
               )}
               {/* Discoverability: once an action has failed at least once but
                   the Cancel threshold isn't reached, show how close we are. */}
               {permissions?.cancel && !showCancel && failedActionAttempts > 0 && (
                 <p className="text-center text-[11px] text-muted-foreground">
-                  Confirm/Delay failed {failedActionAttempts}/{CANCEL_REVEAL_THRESHOLD} — the
-                  Cancel button appears after {CANCEL_REVEAL_THRESHOLD} failed attempts.
+                  {t('view.failedAttempts', { failed: failedActionAttempts, max: CANCEL_REVEAL_THRESHOLD })}
                 </p>
               )}
             </div>
@@ -1836,7 +1856,7 @@ function OrderViewMode({
           {['confirmed', 'packaging', 'done'].includes(order.status) && !order.is_deleted && !directPOSCompleted && (
             <div className="space-y-2">
               <Separator />
-              <h4 className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Fulfillment</h4>
+              <h4 className="text-xs font-medium text-muted-foreground uppercase tracking-wide">{t('view.fulfillment')}</h4>
               {/* Routing is only possible from confirmed (the backend rejects it otherwise). */}
               {isConfirmed && permissions?.sendToDelivery && !order.sent_to_pos_at && !order.delivery_reference && (
                 <Button
@@ -1846,7 +1866,7 @@ function OrderViewMode({
                   disabled={isLoading}
                 >
                   {isLoading && activeAction === 'delivery' ? <Loader2 className="size-3.5 animate-spin" /> : <Truck className="size-3.5" />}
-                  Send to Delivery
+                  {t('view.sendToDelivery')}
                 </Button>
               )}
               {isConfirmed && permissions?.sendToPos && !order.sent_to_pos_at && !order.delivery_reference && (
@@ -1858,7 +1878,7 @@ function OrderViewMode({
                   disabled={isLoading}
                 >
                   <Store className="size-3.5" />
-                  Send to POS
+                  {t('view.sendToPos')}
                 </Button>
               )}
               {isConfirmed && permissions?.delay && !order.delivery_reference && (
@@ -1868,13 +1888,13 @@ function OrderViewMode({
                   onClick={onOpenDelay}
                   disabled={isLoading}
                 >
-                  <CalendarClock className="size-3.5" /> Delay Order
+                  <CalendarClock className="size-3.5" /> {t('view.delayOrder')}
                 </Button>
               )}
               {waitingAtPos && (
                 <div className="rounded-md border bg-muted/30 px-3 py-2 text-xs">
-                  <p className="font-medium">Waiting POS checkout</p>
-                  <p className="text-muted-foreground">{order.pos_sales_channel_name ?? 'POS location selected'}</p>
+                  <p className="font-medium">{t('view.waitingPos')}</p>
+                  <p className="text-muted-foreground">{order.pos_sales_channel_name ?? t('view.posSelected')}</p>
                 </div>
               )}
               {waitingAtPos && permissions?.validatePos && onValidatePos && (
@@ -1886,7 +1906,7 @@ function OrderViewMode({
                   disabled={isLoading}
                 >
                   {isLoading && activeAction === 'validatePos' ? <Loader2 className="size-3.5 animate-spin" /> : <PackageCheck className="size-3.5" />}
-                  Validate POS checkout
+                  {t('view.validatePos')}
                 </Button>
               )}
               {permissions?.processReturn && !order.returned_at && canProcessAfterDone && (
@@ -1898,7 +1918,7 @@ function OrderViewMode({
                   disabled={isLoading}
                 >
                   <RefreshCw className="size-3.5" />
-                  Process Return
+                  {t('view.processReturn')}
                 </Button>
               )}
               {/* Cancelling after confirmation: reason + confirmation dialog. */}
@@ -1909,7 +1929,7 @@ function OrderViewMode({
                   onClick={onOpenCancel}
                   disabled={isLoading}
                 >
-                  <Ban className="size-3.5" /> Cancel Order
+                  <Ban className="size-3.5" /> {t('view.cancelOrder')}
                 </Button>
               )}
             </div>
@@ -1917,9 +1937,9 @@ function OrderViewMode({
 
           {directPOSCompleted && !order.is_deleted && (
             <div className="rounded-md border bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
-              <p className="font-medium">Direct POS sale completed</p>
+              <p className="font-medium">{t('view.directPosDone')}</p>
               <p className="mt-0.5 text-emerald-700">
-                This order is already paid and does not need client confirmation or delivery routing.
+                {t('view.directPosDoneText')}
               </p>
             </div>
           )}
@@ -1973,6 +1993,7 @@ function OrderEditMode({
   onAddLine, onRemoveLine, onSaveEdit, onCancel,
   onChangeDiscount, onChangeNote, onChangeBilling, isSaving,
 }: Readonly<OrderEditModeProps>) {
+  const { t } = useTranslation(['orderDialogs', 'common']);
   const liveSubtotal = useMemo(() =>
     editForm.lines.reduce((s, l) => s + (Number(l.quantity) || 0) * (Number(l.unit_price) || 0), 0),
   [editForm.lines]);
@@ -1995,8 +2016,8 @@ function OrderEditMode({
               <Package className="size-3.5 sm:size-4 text-gray-700" />
             </div>
             <div className="min-w-0">
-              <h3 className="text-sm font-semibold text-gray-900">Line Items</h3>
-              <p className="text-xs text-gray-500 mt-0.5">Manage products in this order</p>
+              <h3 className="text-sm font-semibold text-gray-900">{t('edit.lineItems')}</h3>
+              <p className="text-xs text-gray-500 mt-0.5">{t('edit.lineItemsHint')}</p>
             </div>
           </div>
         </div>
@@ -2006,7 +2027,7 @@ function OrderEditMode({
           {loadingEditProducts && (
             <div className="flex items-center gap-2.5 text-xs text-gray-600 py-4 px-4 bg-gray-50 rounded-lg border border-gray-200 animate-pulse">
               <Loader2 className="size-4 animate-spin" /> 
-              <span>Loading products...</span>
+              <span>{t('edit.loadingProducts')}</span>
             </div>
           )}
 
@@ -2015,8 +2036,8 @@ function OrderEditMode({
               <div className="flex justify-center">
                 <Package className="size-12 text-gray-300" />
               </div>
-              <p className="text-sm font-medium text-gray-600">No items added yet</p>
-              <p className="text-xs text-gray-500">Click &ldquo;Add Item&rdquo; to start adding products to this order</p>
+              <p className="text-sm font-medium text-gray-600">{t('edit.noItems')}</p>
+              <p className="text-xs text-gray-500">{t('edit.noItemsHint')}</p>
             </div>
           ) : (
             <div className="space-y-3">
@@ -2027,7 +2048,7 @@ function OrderEditMode({
                     {/* Product Selection Row */}
                     <div className="flex items-start gap-2.5">
                       <div className="flex-1 min-w-0">
-                        <Label className="text-xs font-semibold text-gray-700 mb-1.5 block">Product</Label>
+                        <Label className="text-xs font-semibold text-gray-700 mb-1.5 block">{t('shared.product')}</Label>
                         <ProductSearchSelect
                           products={editProducts}
                           value={line.product}
@@ -2039,8 +2060,8 @@ function OrderEditMode({
                         type="button"
                         onClick={() => onRemoveLine(i)}
                         disabled={editForm.lines.length <= 1}
-                        aria-label="Remove this product from the order"
-                        title="Remove product"
+                        aria-label={t('edit.removeLineAria')}
+                        title={t('edit.removeLine')}
                         className="mt-6 flex size-9 shrink-0 items-center justify-center rounded-lg border border-red-200 text-red-500 hover:bg-red-50 hover:text-red-600 active:scale-90 disabled:cursor-not-allowed disabled:opacity-30 transition-all duration-150"
                       >
                         <Trash2 className="size-4" />
@@ -2050,7 +2071,7 @@ function OrderEditMode({
                     {/* Quantity, Price, Subtotal Row */}
                     <div className="grid grid-cols-3 gap-2 sm:gap-3">
                       <div>
-                        <Label className="text-xs font-semibold text-gray-700 mb-1.5 block">Qty</Label>
+                        <Label className="text-xs font-semibold text-gray-700 mb-1.5 block">{t('shared.qty')}</Label>
                         <Input
                           type="number"
                           inputMode="numeric"
@@ -2061,7 +2082,7 @@ function OrderEditMode({
                         />
                       </div>
                       <div>
-                        <Label className="text-xs font-semibold text-gray-700 mb-1.5 block">Price</Label>
+                        <Label className="text-xs font-semibold text-gray-700 mb-1.5 block">{t('common:fields.price')}</Label>
                         <Input
                           type="number"
                           inputMode="decimal"
@@ -2073,7 +2094,7 @@ function OrderEditMode({
                         />
                       </div>
                       <div>
-                        <Label className="text-xs font-semibold text-gray-700 mb-1.5 block">Total</Label>
+                        <Label className="text-xs font-semibold text-gray-700 mb-1.5 block">{t('common:fields.total')}</Label>
                         <div className="h-10 flex items-center justify-end text-sm font-semibold text-gray-900 bg-gray-50 border border-gray-200 rounded-lg px-2.5 tabular-nums">
                           {currency} {lineTotal}
                         </div>
@@ -2090,7 +2111,7 @@ function OrderEditMode({
                 disabled={loadingEditProducts}
                 className="w-full flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium border-2 border-dashed border-gray-300 text-gray-700 bg-gray-50 hover:bg-gray-100 hover:border-gray-400 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-all duration-150"
               >
-                <Plus className="size-4" /> Add Item
+                <Plus className="size-4" /> {t('edit.addItem')}
               </button>
             </div>
           )}
@@ -2100,8 +2121,8 @@ function OrderEditMode({
             <div className="mt-5 pt-4 border-t border-gray-200">
               <div className="flex items-center justify-between gap-3 bg-gradient-to-r from-gray-50 to-white border border-gray-200 rounded-lg px-4 py-3.5 sm:py-4">
                 <div className="flex flex-col gap-0.5">
-                  <span className="text-xs font-medium text-gray-500 uppercase tracking-wide">Order Subtotal</span>
-                  <p className="text-xs text-gray-600">Before discount and shipping</p>
+                  <span className="text-xs font-medium text-gray-500 uppercase tracking-wide">{t('edit.orderSubtotal')}</span>
+                  <p className="text-xs text-gray-600">{t('edit.beforeDiscount')}</p>
                 </div>
                 <div className="text-right">
                   <span className="block text-xl sm:text-2xl font-bold text-gray-900 tabular-nums">
@@ -2121,27 +2142,27 @@ function OrderEditMode({
             <Percent className="size-3.5 sm:size-4 text-gray-700" />
           </div>
           <div className="min-w-0">
-            <h4 className="text-sm font-semibold text-gray-900">Discount</h4>
-            <p className="text-xs text-gray-500 mt-0.5">Optional order-level discount (before shipping)</p>
+            <h4 className="text-sm font-semibold text-gray-900">{t('view.discount')}</h4>
+            <p className="text-xs text-gray-500 mt-0.5">{t('edit.discountHint')}</p>
           </div>
         </div>
         <div className="px-4 sm:px-6 py-5">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <Label className="text-xs font-semibold text-gray-700 mb-2 block">Type</Label>
+              <Label className="text-xs font-semibold text-gray-700 mb-2 block">{t('common:fields.type')}</Label>
               <Select value={editForm.discount_type ?? 'NONE'} onValueChange={v => onChangeDiscount('type', v as OrderDiscountType)}>
                 <SelectTrigger className="h-9 text-sm border-gray-200 focus:border-gray-400 focus:ring-1 focus:ring-gray-200 rounded-lg">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="NONE">No Discount</SelectItem>
-                  <SelectItem value="FIXED">Fixed Amount</SelectItem>
-                  <SelectItem value="PERCENTAGE">Percentage (%)</SelectItem>
+                  <SelectItem value="NONE">{t('edit.noDiscount')}</SelectItem>
+                  <SelectItem value="FIXED">{t('edit.fixedAmount')}</SelectItem>
+                  <SelectItem value="PERCENTAGE">{t('edit.percentage')}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
             <div>
-              <Label className="text-xs font-semibold text-gray-700 mb-2 block">Value</Label>
+              <Label className="text-xs font-semibold text-gray-700 mb-2 block">{t('edit.value')}</Label>
               <Input
                 type="number"
                 min={0}
@@ -2163,8 +2184,8 @@ function OrderEditMode({
             <Truck className="size-3.5 sm:size-4 text-gray-700" />
           </div>
           <div className="min-w-0">
-            <h4 className="text-sm font-semibold text-gray-900">Delivery fee</h4>
-            <p className="text-xs text-gray-500 mt-0.5">Flat shipping fee added to the order total</p>
+            <h4 className="text-sm font-semibold text-gray-900">{t('view.deliveryFee')}</h4>
+            <p className="text-xs text-gray-500 mt-0.5">{t('edit.deliveryFeeHint')}</p>
           </div>
         </div>
         <div className="px-4 sm:px-6 py-5 space-y-3">
@@ -2178,11 +2199,11 @@ function OrderEditMode({
               }}
               disabled={isSaving}
             />
-            Charge a delivery fee for this order
+            {t('edit.chargeFee')}
           </label>
           {deliveryFeeEnabled && (
             <div className="max-w-[220px]">
-              <Label className="text-xs font-semibold text-gray-700 mb-2 block">Amount ({currency})</Label>
+              <Label className="text-xs font-semibold text-gray-700 mb-2 block">{t('edit.amountCurrency', { currency })}</Label>
               <Input
                 type="number"
                 min={0}
@@ -2205,40 +2226,40 @@ function OrderEditMode({
             <MapPin className="size-3.5 sm:size-4 text-gray-700" />
           </div>
           <div className="min-w-0">
-            <h4 className="text-sm font-semibold text-gray-900">Order customer details</h4>
+            <h4 className="text-sm font-semibold text-gray-900">{t('edit.customerDetails')}</h4>
             <p className="text-xs text-gray-500 mt-0.5">
-              Updates this order only; the shared client profile remains unchanged
+              {t('edit.customerDetailsHint')}
             </p>
           </div>
         </div>
         <div className="px-4 sm:px-6 py-5 grid gap-4 sm:grid-cols-2">
           <div>
-            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">First name</Label>
-            <Input value={editForm.billing_first_name ?? ''} onChange={e => onChangeBilling('billing_first_name', e.target.value)} className="h-9 text-sm" placeholder="First name" />
+            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">{t('fields.firstName')}</Label>
+            <Input value={editForm.billing_first_name ?? ''} onChange={e => onChangeBilling('billing_first_name', e.target.value)} className="h-9 text-sm" placeholder={t('fields.firstName')} />
           </div>
           <div>
-            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">Last name</Label>
-            <Input value={editForm.billing_last_name ?? ''} onChange={e => onChangeBilling('billing_last_name', e.target.value)} className="h-9 text-sm" placeholder="Last name" />
+            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">{t('fields.lastName')}</Label>
+            <Input value={editForm.billing_last_name ?? ''} onChange={e => onChangeBilling('billing_last_name', e.target.value)} className="h-9 text-sm" placeholder={t('fields.lastName')} />
           </div>
           <div>
-            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">Phone</Label>
+            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">{t('common:fields.phone')}</Label>
             <Input type="tel" inputMode="tel" value={editForm.billing_phone ?? ''} onChange={e => onChangeBilling('billing_phone', e.target.value)} className="h-9 text-sm" placeholder="+216 ..." />
           </div>
           <div>
-            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">City</Label>
-            <Input value={editForm.billing_city ?? ''} onChange={e => onChangeBilling('billing_city', e.target.value)} className="h-9 text-sm" placeholder="City" />
+            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">{t('common:fields.city')}</Label>
+            <Input value={editForm.billing_city ?? ''} onChange={e => onChangeBilling('billing_city', e.target.value)} className="h-9 text-sm" placeholder={t('common:fields.city')} />
           </div>
           <div className="sm:col-span-2">
-            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">Address</Label>
-            <Input value={editForm.billing_address_1 ?? ''} onChange={e => onChangeBilling('billing_address_1', e.target.value)} className="h-9 text-sm" placeholder="Street address" />
+            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">{t('common:fields.address')}</Label>
+            <Input value={editForm.billing_address_1 ?? ''} onChange={e => onChangeBilling('billing_address_1', e.target.value)} className="h-9 text-sm" placeholder={t('fields.streetAddress')} />
           </div>
           <div>
-            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">Address (line 2)</Label>
-            <Input value={editForm.billing_address_2 ?? ''} onChange={e => onChangeBilling('billing_address_2', e.target.value)} className="h-9 text-sm" placeholder="Apt, suite… (optional)" />
+            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">{t('fields.address2')}</Label>
+            <Input value={editForm.billing_address_2 ?? ''} onChange={e => onChangeBilling('billing_address_2', e.target.value)} className="h-9 text-sm" placeholder={t('fields.address2Placeholder')} />
           </div>
           <div>
-            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">Postcode</Label>
-            <Input value={editForm.billing_postcode ?? ''} onChange={e => onChangeBilling('billing_postcode', e.target.value)} className="h-9 text-sm" placeholder="Postcode" />
+            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">{t('fields.postcode')}</Label>
+            <Input value={editForm.billing_postcode ?? ''} onChange={e => onChangeBilling('billing_postcode', e.target.value)} className="h-9 text-sm" placeholder={t('fields.postcode')} />
           </div>
         </div>
       </div>
@@ -2250,44 +2271,44 @@ function OrderEditMode({
             <Truck className="size-3.5 sm:size-4 text-gray-700" />
           </div>
           <div className="min-w-0">
-            <h4 className="text-sm font-semibold text-gray-900">Delivery address</h4>
-            <p className="text-xs text-gray-500 mt-0.5">Where this order ships — used to generate the delivery label</p>
+            <h4 className="text-sm font-semibold text-gray-900">{t('fields.deliveryAddress')}</h4>
+            <p className="text-xs text-gray-500 mt-0.5">{t('edit.deliveryAddressHint')}</p>
           </div>
         </div>
         <div className="px-4 sm:px-6 py-5 grid gap-4 sm:grid-cols-2">
           <div>
-            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">First name</Label>
-            <Input value={editForm.shipping_first_name ?? ''} onChange={e => onChangeBilling('shipping_first_name', e.target.value)} className="h-9 text-sm" placeholder="First name" />
+            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">{t('fields.firstName')}</Label>
+            <Input value={editForm.shipping_first_name ?? ''} onChange={e => onChangeBilling('shipping_first_name', e.target.value)} className="h-9 text-sm" placeholder={t('fields.firstName')} />
           </div>
           <div>
-            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">Last name</Label>
-            <Input value={editForm.shipping_last_name ?? ''} onChange={e => onChangeBilling('shipping_last_name', e.target.value)} className="h-9 text-sm" placeholder="Last name" />
+            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">{t('fields.lastName')}</Label>
+            <Input value={editForm.shipping_last_name ?? ''} onChange={e => onChangeBilling('shipping_last_name', e.target.value)} className="h-9 text-sm" placeholder={t('fields.lastName')} />
           </div>
           <div className="sm:col-span-2">
-            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">Address</Label>
-            <Input value={editForm.shipping_address_1 ?? ''} onChange={e => onChangeBilling('shipping_address_1', e.target.value)} className="h-9 text-sm" placeholder="Street address" />
+            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">{t('common:fields.address')}</Label>
+            <Input value={editForm.shipping_address_1 ?? ''} onChange={e => onChangeBilling('shipping_address_1', e.target.value)} className="h-9 text-sm" placeholder={t('fields.streetAddress')} />
           </div>
           <div>
-            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">Governorate</Label>
+            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">{t('fields.governorate')}</Label>
             <SearchSelect
               value={editForm.shipping_state ?? ''}
               onChange={val => onChangeBilling('shipping_state', val)}
               options={TUNISIA_GOVERNORATE_OPTIONS}
-              placeholder="Search governorate…"
+              placeholder={t('fields.searchGovernorate')}
               className="h-9 text-sm"
             />
           </div>
           <div>
-            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">City / Délégation</Label>
-            <Input value={editForm.shipping_city ?? ''} onChange={e => onChangeBilling('shipping_city', e.target.value)} className="h-9 text-sm" placeholder="City" />
+            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">{t('fields.cityDelegation')}</Label>
+            <Input value={editForm.shipping_city ?? ''} onChange={e => onChangeBilling('shipping_city', e.target.value)} className="h-9 text-sm" placeholder={t('common:fields.city')} />
           </div>
           <div>
-            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">Delivery phone</Label>
-            <Input type="tel" inputMode="tel" value={editForm.shipping_phone ?? ''} onChange={e => onChangeBilling('shipping_phone', e.target.value)} className="h-9 text-sm" placeholder="Recipient phone — courier calls this number" />
+            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">{t('fields.deliveryPhone')}</Label>
+            <Input type="tel" inputMode="tel" value={editForm.shipping_phone ?? ''} onChange={e => onChangeBilling('shipping_phone', e.target.value)} className="h-9 text-sm" placeholder={t('fields.deliveryPhonePlaceholder')} />
           </div>
           <div>
-            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">Postcode</Label>
-            <Input value={editForm.shipping_postcode ?? ''} onChange={e => onChangeBilling('shipping_postcode', e.target.value)} className="h-9 text-sm" placeholder="Postcode" />
+            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">{t('fields.postcode')}</Label>
+            <Input value={editForm.shipping_postcode ?? ''} onChange={e => onChangeBilling('shipping_postcode', e.target.value)} className="h-9 text-sm" placeholder={t('fields.postcode')} />
           </div>
         </div>
       </div>
@@ -2299,8 +2320,8 @@ function OrderEditMode({
             <MessageSquare className="size-3.5 sm:size-4 text-gray-700" />
           </div>
           <div className="min-w-0">
-            <h4 className="text-sm font-semibold text-gray-900">Notes</h4>
-            <p className="text-xs text-gray-500 mt-0.5">Add notes for customer and internal use</p>
+            <h4 className="text-sm font-semibold text-gray-900">{t('common:fields.notes')}</h4>
+            <p className="text-xs text-gray-500 mt-0.5">{t('edit.notesHint')}</p>
           </div>
         </div>
         <div className="px-4 sm:px-6 py-5 space-y-5">
@@ -2308,30 +2329,30 @@ function OrderEditMode({
           <div>
             <Label className="text-xs font-semibold text-gray-700 mb-2 flex items-center gap-2 block">
               <Globe className="size-4 text-gray-600" />
-              Customer Note
+              {t('view.customerNote')}
             </Label>
             <Textarea
               value={editForm.customer_note ?? ''}
               onChange={e => onChangeNote('customer', e.target.value)}
-              placeholder="This note will be visible to the customer in their order confirmation..."
+              placeholder={t('edit.customerNotePlaceholder')}
               className="min-h-20 text-sm resize-none border-gray-200 focus-visible:border-gray-400 focus-visible:ring-1 focus-visible:ring-gray-200 rounded-lg transition-colors p-3"
             />
-            <p className="text-xs text-gray-500 mt-2">Visible to customer in email and order page</p>
+            <p className="text-xs text-gray-500 mt-2">{t('edit.customerNoteHint')}</p>
           </div>
 
           {/* Internal Note */}
           <div>
             <Label className="text-xs font-semibold text-gray-700 mb-2 flex items-center gap-2 block">
               <AlertCircle className="size-4 text-gray-600" />
-              Internal Note
+              {t('view.internalNote')}
             </Label>
             <Textarea
               value={editForm.internal_note ?? ''}
               onChange={e => onChangeNote('internal', e.target.value)}
-              placeholder="Internal notes only (not visible to customer)..."
+              placeholder={t('edit.internalNotePlaceholder')}
               className="min-h-20 text-sm resize-none border-gray-200 focus-visible:border-gray-400 focus-visible:ring-1 focus-visible:ring-gray-200 rounded-lg transition-colors p-3"
             />
-            <p className="text-xs text-gray-500 mt-2">For internal use and staff communication only</p>
+            <p className="text-xs text-gray-500 mt-2">{t('edit.internalNoteHint')}</p>
           </div>
         </div>
       </div>
@@ -2339,8 +2360,8 @@ function OrderEditMode({
       {/* Sticky Save Bar */}
       <div className="fixed bottom-0 left-0 right-0 border-t border-gray-200 bg-white/95 backdrop-blur-sm supports-[backdrop-filter]:bg-white/80 px-4 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shadow-lg animate-in fade-in duration-300">
         <div className="text-xs sm:text-sm text-gray-600">
-          <p className="font-medium">Unsaved changes</p>
-          <p className="text-gray-500 text-xs">Changes will be saved immediately when you click save</p>
+          <p className="font-medium">{t('edit.unsaved')}</p>
+          <p className="text-gray-500 text-xs">{t('edit.unsavedHint')}</p>
         </div>
         <div className="flex gap-2 w-full sm:w-auto">
           <button
@@ -2349,7 +2370,7 @@ function OrderEditMode({
             disabled={isSaving}
             className="flex-1 sm:flex-none px-4 h-9 text-sm font-medium border border-gray-300 text-gray-700 bg-white hover:bg-gray-50 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-all duration-150"
           >
-            Cancel
+            {t('common:actions.cancel')}
           </button>
           <button
             type="button"
@@ -2360,12 +2381,12 @@ function OrderEditMode({
             {isSaving ? (
               <>
                 <Loader2 className="size-4 animate-spin" />
-                <span>Saving...</span>
+                <span>{t('common:states.saving')}</span>
               </>
             ) : (
               <>
                 <Check className="size-4" />
-                <span>Save Changes</span>
+                <span>{t('common:actions.saveChanges')}</span>
               </>
             )}
           </button>
@@ -2453,6 +2474,7 @@ export function OrderDetailDialog({
   onOpenLogs, onDelete, onRestore, onCreateInvoice, onUpdateInvoice,
   permissions,
 }: Readonly<OrderDetailDialogProps>) {
+  const { t } = useTranslation(['orderDialogs', 'common']);
   const [delayDialogOpen, setDelayDialogOpen] = useState(false);
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
@@ -2483,22 +2505,22 @@ export function OrderDetailDialog({
   // Seller billing data for the invoice (logo, Matricule Fiscale, footer…).
   const { data: invoiceCompany } = useCurrentCompany();
 
-  const title = order ? `Order ${order.order_number}` : 'Loading...';
+  const title = order ? t('detail.title', { number: order.order_number }) : t('common:states.loading');
   const desc = order?.external_order_id ? `WC #${order.external_order_id}` : undefined;
 
   const footerActions = order && !isEditMode ? (
     <div className="flex items-center gap-2 justify-end w-full flex-wrap">
       {!order.is_deleted && permissions?.edit && (
         <Button size="sm" variant="outline" className="gap-1.5 h-8 text-xs" onClick={() => onEditModeChange(true)}>
-          <Pencil className="size-3" /> Edit
+          <Pencil className="size-3" /> {t('common:actions.edit')}
         </Button>
       )}
       <Button size="sm" variant="outline" className="gap-1.5 h-8 text-xs" onClick={onOpenLogs}>
-        <History className="size-3" /> Logs
+        <History className="size-3" /> {t('detail.logs')}
       </Button>
       {order.invoice_number && permissions?.viewInvoice && (
         <Button size="sm" variant="outline" className="gap-1.5 h-8 text-xs" onClick={() => setInvoiceOpen(true)}>
-          <FileText className="size-3" /> Invoice
+          <FileText className="size-3" /> {t('detail.invoice')}
         </Button>
       )}
       {!order.invoice_number && permissions?.editInvoice && onCreateInvoice && (
@@ -2515,16 +2537,16 @@ export function OrderDetailDialog({
           {mutatingOrder && activeAction === 'createInvoice'
             ? <Loader2 className="size-3 animate-spin" />
             : <FileText className="size-3" />}
-          Create Invoice
+          {t('detail.createInvoice')}
         </Button>
       )}
       {order.is_deleted && permissions?.restore ? (
         <Button size="sm" variant="outline" className="gap-1.5 h-8 text-xs text-emerald-700 border-emerald-200 hover:bg-emerald-50" onClick={() => runOrderAction('restoreOrder', onRestore)} disabled={mutatingOrder}>
-          {mutatingOrder && activeAction === 'restoreOrder' ? <Loader2 className="size-3 animate-spin" /> : <Undo2 className="size-3" />} Restore
+          {mutatingOrder && activeAction === 'restoreOrder' ? <Loader2 className="size-3 animate-spin" /> : <Undo2 className="size-3" />} {t('detail.restore')}
         </Button>
       ) : !order.is_deleted && permissions?.delete ? (
         <Button size="sm" variant="outline" className="gap-1.5 h-8 text-xs text-red-600 border-red-200 hover:bg-red-50" onClick={() => setDeleteConfirmOpen(true)} disabled={mutatingOrder}>
-          {mutatingOrder && activeAction === 'delete' ? <Loader2 className="size-3 animate-spin" /> : <Trash2 className="size-3" />} Delete
+          {mutatingOrder && activeAction === 'delete' ? <Loader2 className="size-3 animate-spin" /> : <Trash2 className="size-3" />} {t('common:actions.delete')}
         </Button>
       ) : null}
     </div>
@@ -2555,8 +2577,12 @@ export function OrderDetailDialog({
               <span className="flex items-center gap-2">
                 <Lock className="size-4 shrink-0" />
                 <span>
-                  This order is currently being handled by{' '}
-                  <span className="font-semibold">{lockedByName || 'another user'}</span>. You&apos;re in read-only mode.
+                  <Trans
+                    t={t}
+                    i18nKey="detail.lockedBy"
+                    values={{ name: lockedByName || t('detail.anotherUser') }}
+                    components={{ b: <span className="font-semibold" /> }}
+                  />
                 </span>
               </span>
               {onTakeOver && (
@@ -2565,7 +2591,7 @@ export function OrderDetailDialog({
                   className="shrink-0 gap-1.5 bg-amber-600 hover:bg-amber-700"
                   onClick={onTakeOver}
                 >
-                  <Unlock className="size-3.5" /> Take over
+                  <Unlock className="size-3.5" /> {t('detail.takeOver')}
                 </Button>
               )}
             </div>
@@ -2575,13 +2601,13 @@ export function OrderDetailDialog({
           {order.is_deleted && (
             <div className="flex items-center gap-2 px-3 py-2.5 rounded-lg border border-red-200 bg-red-50 text-red-700 text-sm">
               <AlertCircle className="size-4 flex-shrink-0" />
-              <span>This order has been soft-deleted.</span>
+              <span>{t('detail.softDeleted')}</span>
             </div>
           )}
 
           {/* Phase D — canonical clean status + WooCommerce sync state strip. */}
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-xs font-medium text-muted-foreground">Status</span>
+            <span className="text-xs font-medium text-muted-foreground">{t('common:fields.status')}</span>
             <OrderStatusBadge status={order.status} label={order.status_display} />
             <SyncStatusBadge status={order.sync_status} label={order.sync_status_display} />
             {order.sync_status === 'sync_failed' && order.sync_error_message && (
@@ -2695,6 +2721,7 @@ interface DelayOrderDialogProps {
 }
 
 function DelayOrderDialog({ open, onOpenChange, onSubmit, isLoading }: Readonly<DelayOrderDialogProps>) {
+  const { t } = useTranslation(['orderDialogs', 'common']);
   const [delayDate, setDelayDate] = useState('');
   const [delayReason, setDelayReason] = useState('');
   const [note, setNote] = useState('');
@@ -2712,8 +2739,8 @@ function DelayOrderDialog({ open, onOpenChange, onSubmit, isLoading }: Readonly<
 
   const handleSubmit = () => {
     const newErrors: Record<string, string> = {};
-    if (!delayDate) newErrors.delay_date = 'Follow-up date is required.';
-    if (!delayReason.trim() || delayReason.trim().length < 3) newErrors.delay_reason = 'Reason must be at least 3 characters.';
+    if (!delayDate) newErrors.delay_date = t('delay.dateRequired');
+    if (!delayReason.trim() || delayReason.trim().length < 3) newErrors.delay_reason = t('delay.reasonTooShort');
     if (Object.keys(newErrors).length > 0) { setErrors(newErrors); return; }
     onSubmit({ delay_date: delayDate, delay_reason: delayReason.trim(), note: note.trim() || undefined });
   };
@@ -2723,15 +2750,15 @@ function DelayOrderDialog({ open, onOpenChange, onSubmit, isLoading }: Readonly<
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-amber-700">
-            <CalendarClock className="size-5" /> Delay Order
+            <CalendarClock className="size-5" /> {t('view.delayOrder')}
           </DialogTitle>
           <DialogDescription className="text-sm text-muted-foreground">
-            Mark this order as delayed. The customer can be contacted later.
+            {t('delay.description')}
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-4 pt-2">
           <div>
-            <Label className="text-xs font-semibold mb-1.5 block">Follow-up Date *</Label>
+            <Label className="text-xs font-semibold mb-1.5 block">{t('delay.dateLabel')}</Label>
             <Input
               type="date"
               value={delayDate}
@@ -2742,27 +2769,27 @@ function DelayOrderDialog({ open, onOpenChange, onSubmit, isLoading }: Readonly<
             {errors.delay_date && <p className="text-xs text-red-600 mt-1">{errors.delay_date}</p>}
           </div>
           <div>
-            <Label className="text-xs font-semibold mb-1.5 block">Reason *</Label>
+            <Label className="text-xs font-semibold mb-1.5 block">{t('delay.reasonLabel')}</Label>
             <Textarea
               value={delayReason}
               onChange={e => { setDelayReason(e.target.value); setErrors(p => ({ ...p, delay_reason: '' })); }}
-              placeholder="Customer unavailable, stock issue, scheduling conflict..."
+              placeholder={t('delay.reasonPlaceholder')}
               className={`min-h-20 text-sm resize-none ${errors.delay_reason ? 'border-red-300 focus-visible:ring-red-200' : ''}`}
             />
             {errors.delay_reason && <p className="text-xs text-red-600 mt-1">{errors.delay_reason}</p>}
           </div>
           <div>
-            <Label className="text-xs font-semibold mb-1.5 block">Note (optional)</Label>
+            <Label className="text-xs font-semibold mb-1.5 block">{t('delay.noteLabel')}</Label>
             <Textarea
               value={note}
               onChange={e => setNote(e.target.value)}
-              placeholder="Any additional details..."
+              placeholder={t('delay.notePlaceholder')}
               className="min-h-16 text-sm resize-none"
             />
           </div>
           <div className="flex gap-2 justify-end pt-2">
             <Button variant="outline" size="sm" onClick={() => onOpenChange(false)} disabled={isLoading}>
-              Cancel
+              {t('common:actions.cancel')}
             </Button>
             <Button
               size="sm"
@@ -2771,7 +2798,7 @@ function DelayOrderDialog({ open, onOpenChange, onSubmit, isLoading }: Readonly<
               disabled={isLoading}
             >
               {isLoading ? <Loader2 className="size-3.5 animate-spin" /> : <CalendarClock className="size-3.5" />}
-              Mark Delayed
+              {t('delay.submit')}
             </Button>
           </div>
         </div>
@@ -2798,15 +2825,18 @@ interface CancelOrderDialogProps {
 function cancelWarningFor(order: OrderDetail): string | null {
   const parcel = order.delivery_code || order.delivery_reference;
   if (parcel) {
-    return `This order was already sent to the courier (${parcel}). Cancelling releases its reserved stock but does not cancel the parcel: cancel it with the courier too.`;
+    return i18n.t('orderDialogs:cancel.warningCourier', { parcel });
   }
   if (order.status === 'packaging' && order.sent_to_pos_at) {
-    return `This order is waiting for checkout at ${order.pos_sales_channel_name ?? 'a POS location'}. Tell the POS team it is cancelled.`;
+    return order.pos_sales_channel_name
+      ? i18n.t('orderDialogs:cancel.warningPos', { pos: order.pos_sales_channel_name })
+      : i18n.t('orderDialogs:cancel.warningPosUnknown');
   }
   return null;
 }
 
 function CancelOrderDialog({ open, onOpenChange, onSubmit, isLoading, orderNumber, warning }: Readonly<CancelOrderDialogProps>) {
+  const { t } = useTranslation('orderDialogs');
   const [reason, setReason] = useState('');
   const [note, setNote] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -2821,7 +2851,7 @@ function CancelOrderDialog({ open, onOpenChange, onSubmit, isLoading, orderNumbe
 
   const handleSubmit = () => {
     const newErrors: Record<string, string> = {};
-    if (!reason.trim() || reason.trim().length < 3) newErrors.reason = 'Cancellation reason must be at least 3 characters.';
+    if (!reason.trim() || reason.trim().length < 3) newErrors.reason = t('cancel.reasonTooShort');
     if (Object.keys(newErrors).length > 0) { setErrors(newErrors); return; }
     onSubmit({ cancellation_reason: reason.trim(), note: note.trim() || undefined });
   };
@@ -2831,10 +2861,10 @@ function CancelOrderDialog({ open, onOpenChange, onSubmit, isLoading, orderNumbe
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-red-700">
-            <Ban className="size-5" /> Cancel order{orderNumber ? ` ${orderNumber}` : ''}?
+            <Ban className="size-5" /> {orderNumber ? t('cancel.titleWithNumber', { number: orderNumber }) : t('cancel.title')}
           </DialogTitle>
           <DialogDescription className="text-sm text-muted-foreground">
-            This will cancel the order and set its status to Cancelled. This action cannot be easily undone.
+            {t('cancel.description')}
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-4 pt-2">
@@ -2842,8 +2872,7 @@ function CancelOrderDialog({ open, onOpenChange, onSubmit, isLoading, orderNumbe
             <div className="flex items-start gap-2">
               <AlertCircle className="size-4 text-red-600 flex-shrink-0 mt-0.5" />
               <p className="text-xs text-red-700 leading-relaxed">
-                Cancelling this order will update both the outcome and the order status to <strong>Cancelled</strong>.
-                The order will remain in the system for audit purposes.
+                <Trans t={t} i18nKey="cancel.notice" components={{ b: <strong /> }} />
               </p>
             </div>
             {warning && (
@@ -2851,27 +2880,27 @@ function CancelOrderDialog({ open, onOpenChange, onSubmit, isLoading, orderNumbe
             )}
           </div>
           <div>
-            <Label className="text-xs font-semibold mb-1.5 block">Cancellation Reason *</Label>
+            <Label className="text-xs font-semibold mb-1.5 block">{t('cancel.reasonLabel')}</Label>
             <Textarea
               value={reason}
               onChange={e => { setReason(e.target.value); setErrors(p => ({ ...p, reason: '' })); }}
-              placeholder="Customer requested cancellation, out of stock, fraud..."
+              placeholder={t('cancel.reasonPlaceholder')}
               className={`min-h-20 text-sm resize-none ${errors.reason ? 'border-red-300 focus-visible:ring-red-200' : ''}`}
             />
             {errors.reason && <p className="text-xs text-red-600 mt-1">{errors.reason}</p>}
           </div>
           <div>
-            <Label className="text-xs font-semibold mb-1.5 block">Note (optional)</Label>
+            <Label className="text-xs font-semibold mb-1.5 block">{t('delay.noteLabel')}</Label>
             <Textarea
               value={note}
               onChange={e => setNote(e.target.value)}
-              placeholder="Any additional internal details..."
+              placeholder={t('cancel.notePlaceholder')}
               className="min-h-16 text-sm resize-none"
             />
           </div>
           <div className="flex gap-2 justify-end pt-2">
             <Button variant="outline" size="sm" onClick={() => onOpenChange(false)} disabled={isLoading}>
-              Keep Order
+              {t('cancel.keep')}
             </Button>
             <Button
               size="sm" variant="destructive"
@@ -2880,7 +2909,7 @@ function CancelOrderDialog({ open, onOpenChange, onSubmit, isLoading, orderNumbe
               disabled={isLoading}
             >
               {isLoading ? <Loader2 className="size-3.5 animate-spin" /> : <Ban className="size-3.5" />}
-              Cancel Order
+              {t('view.cancelOrder')}
             </Button>
           </div>
         </div>
@@ -2914,6 +2943,7 @@ export function SendToPOSDialog({
   onSubmit,
   isLoading,
 }: Readonly<SendToPOSDialogProps>) {
+  const { t } = useTranslation(['orderDialogs', 'common']);
   // Any active same-brand channel can be a POS pickup/checkout destination
   // (POS and WooCommerce alike) — the backend enforces brand + stock.
   const sameBrandChannels = useMemo(
@@ -2928,25 +2958,29 @@ export function SendToPOSDialog({
     <ResponsiveSheet
       open={open}
       onOpenChange={onOpenChange}
-      title="Send to POS"
-      description={order ? `Choose the ${order.brand_name ?? 'same-brand'} POS location for ${order.order_number}.` : undefined}
+      title={t('view.sendToPos')}
+      description={order
+        ? (order.brand_name
+            ? t('sendPos.descriptionBrand', { brand: order.brand_name, number: order.order_number })
+            : t('sendPos.description', { number: order.order_number }))
+        : undefined}
       footer={
         <div className="flex w-full justify-end gap-2">
           <Button size="sm" variant="outline" onClick={() => onOpenChange(false)} disabled={isLoading}>
-            Cancel
+            {t('common:actions.cancel')}
           </Button>
           <Button size="sm" onClick={onSubmit} disabled={isLoading || !selectedChannelId} className="gap-1.5">
             {isLoading ? <Loader2 className="size-3.5 animate-spin" /> : <Store className="size-3.5" />}
-            Send
+            {t('common:actions.send')}
           </Button>
         </div>
       }
     >
       <div className="space-y-4">
         <div className="rounded-lg border bg-muted/30 p-3 text-sm">
-          <p className="font-medium">{order?.order_number ?? 'Order'}</p>
+          <p className="font-medium">{order?.order_number ?? t('sendPos.orderFallback')}</p>
           <p className="text-xs text-muted-foreground">
-            The order moves to Packaging and waits there until the POS staff validate the checkout from the POS page.
+            {t('sendPos.explanation')}
           </p>
         </div>
 
@@ -2954,15 +2988,15 @@ export function SendToPOSDialog({
           <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
             <div className="flex gap-2">
               <ShieldAlert className="mt-0.5 size-4 shrink-0" />
-              <span>No active same-brand sales channel is available for this order.</span>
+              <span>{t('sendPos.noChannel')}</span>
             </div>
           </div>
         ) : (
           <div className="space-y-2">
-            <Label className="text-xs font-medium">POS location</Label>
+            <Label className="text-xs font-medium">{t('sendPos.location')}</Label>
             <Select value={selectedChannelId} onValueChange={onChannelChange}>
               <SelectTrigger>
-                <SelectValue placeholder="Select POS location..." />
+                <SelectValue placeholder={t('sendPos.locationPlaceholder')} />
               </SelectTrigger>
               <SelectContent>
                 {sameBrandChannels.map(ch => (
@@ -2998,10 +3032,11 @@ export function ReturnLookupDialog({
   onOpenChange,
   onSearch,
   isLoading,
-  title = 'Find Returned Order',
-  description = 'Scan a barcode or QR code, or type a ticket ID, WooCommerce order ID, internal order code, or delivery code.',
-  placeholder = 'Ticket ID, WC ID, delivery code...',
+  title,
+  description,
+  placeholder,
 }: Readonly<ReturnLookupDialogProps>) {
+  const { t } = useTranslation(['orderDialogs', 'common']);
   const [query, setQuery] = useState('');
   const [cameraOpen, setCameraOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -3023,23 +3058,23 @@ export function ReturnLookupDialog({
       <ResponsiveSheet
         open={open}
         onOpenChange={onOpenChange}
-        title={title}
-        description={description}
+        title={title ?? t('returnLookup.title')}
+        description={description ?? t('returnLookup.description')}
         footer={
           <div className="flex w-full justify-end gap-2">
             <Button size="sm" variant="outline" onClick={() => onOpenChange(false)} disabled={isLoading}>
-              Cancel
+              {t('common:actions.cancel')}
             </Button>
             <Button size="sm" onClick={() => submit()} disabled={isLoading || !query.trim()} className="gap-1.5">
               {isLoading ? <Loader2 className="size-3.5 animate-spin" /> : <Search className="size-3.5" />}
-              Find
+              {t('returnLookup.find')}
             </Button>
           </div>
         }
       >
         <div className="space-y-4">
           <div className="space-y-2">
-            <Label className="text-xs font-medium">Ticket ID, WooCommerce ID, order code, delivery code, barcode, or QR value</Label>
+            <Label className="text-xs font-medium">{t('returnLookup.label')}</Label>
             <div className="flex gap-2">
               <Input
                 ref={inputRef}
@@ -3048,7 +3083,7 @@ export function ReturnLookupDialog({
                 onKeyDown={e => {
                   if (e.key === 'Enter') submit();
                 }}
-                placeholder={placeholder}
+                placeholder={placeholder ?? t('returnLookup.placeholder')}
                 className="font-mono"
               />
               <Button type="button" variant="outline" size="icon" onClick={() => setCameraOpen(true)}>
@@ -3057,7 +3092,7 @@ export function ReturnLookupDialog({
             </div>
           </div>
           <div className="rounded-lg border bg-muted/30 p-3 text-xs text-muted-foreground">
-            Hardware scanners type here automatically. Phone QR scan uses the camera button.
+            {t('returnLookup.hint')}
           </div>
         </div>
       </ResponsiveSheet>
@@ -3101,10 +3136,11 @@ const DISPOSITION_RESTOCKS: Record<ReturnDisposition, boolean> = {
   DAMAGED: false,
 };
 
-const DISPOSITION_LABEL: Record<ReturnDisposition, string> = {
-  GOOD: 'Good — back to stock',
-  DAMAGED: 'Damaged — waste / no stock',
-};
+/** Translation keys (rendered with `t`), so the label follows the language. */
+const DISPOSITION_LABEL = {
+  GOOD: 'returns.dispositionGood',
+  DAMAGED: 'returns.dispositionDamaged',
+} as const satisfies Record<ReturnDisposition, string>;
 
 const DISPOSITION_OPTIONS: ReturnDisposition[] = ['GOOD', 'DAMAGED'];
 
@@ -3188,6 +3224,7 @@ function ReturnDispositionPicker({
   disabled?: boolean;
   compact?: boolean;
 }>) {
+  const { t } = useTranslation('orderDialogs');
   const restocks = value ? DISPOSITION_RESTOCKS[value] : null;
   return (
     <div className="flex items-center gap-2 sm:flex-shrink-0">
@@ -3201,7 +3238,7 @@ function ReturnDispositionPicker({
             value ? '' : 'border-amber-400 text-amber-700 dark:text-amber-400'
           }`}
         >
-          <SelectValue placeholder="Select condition…" />
+          <SelectValue placeholder={t('returns.selectCondition')} />
         </SelectTrigger>
         <SelectContent>
           {DISPOSITION_OPTIONS.map(opt => (
@@ -3213,7 +3250,7 @@ function ReturnDispositionPicker({
                   }`}
                   aria-hidden
                 />
-                {DISPOSITION_LABEL[opt]}
+                {t(DISPOSITION_LABEL[opt])}
               </span>
             </SelectItem>
           ))}
@@ -3229,7 +3266,7 @@ function ReturnDispositionPicker({
           }`}
         >
           {restocks ? <TrendingUp className="size-3" /> : <Ban className="size-3" />}
-          {restocks ? 'Stock' : 'Waste'}
+          {restocks ? t('returns.stock') : t('returns.waste')}
         </Badge>
       )}
     </div>
@@ -3250,6 +3287,7 @@ function ReturnItemRow({
   onUnitChange: (key: string, value: ReturnDisposition) => void;
   disabled?: boolean;
 }>) {
+  const { t } = useTranslation('orderDialogs');
   const isPack = isPackReturnLine(line);
   // A single-unit normal line keeps the compact inline picker; anything with
   // more than one unit (multi-qty lines and packs) is classified unit by unit.
@@ -3262,10 +3300,10 @@ function ReturnItemRow({
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-1.5">
               <p className="text-sm font-medium whitespace-normal break-words leading-snug">{line.product_name}</p>
-              {isPack && <Badge variant="secondary" className="text-[10px]">Pack</Badge>}
+              {isPack && <Badge variant="secondary" className="text-[10px]">{t('productCard.pack')}</Badge>}
             </div>
             <p className="text-[11px] text-muted-foreground">
-              Qty {line.quantity}{line.barcode ? ` · ${line.barcode}` : ''}
+              {t('shared.qty')} {line.quantity}{line.barcode ? ` · ${line.barcode}` : ''}
             </p>
           </div>
         </div>
@@ -3280,14 +3318,14 @@ function ReturnItemRow({
 
       {isPack && units.length === 0 && (
         <div className="mt-3 rounded border border-amber-300 bg-amber-50 p-2 text-xs text-amber-800">
-          Pack composition is unavailable. Update the pack before processing this return.
+          {t('returns.packUnavailable')}
         </div>
       )}
 
       {perUnit && units.length > 0 && (
         <div className="mt-3 space-y-2 rounded-lg border bg-muted/20 p-2">
           <p className="px-1 text-xs font-medium">
-            {isPack ? 'Classify every product inside the pack separately' : 'Classify each unit separately'}
+            {isPack ? t('returns.classifyPack') : t('returns.classifyUnits')}
           </p>
           {units.map(unit => (
             <div
@@ -3299,7 +3337,7 @@ function ReturnItemRow({
                 <div className="min-w-0">
                   <p className="truncate text-xs font-medium">{unit.productName}</p>
                   <p className="text-[11px] text-muted-foreground">
-                    Unit {unit.unitIndex + 1}/{unit.totalQuantity}
+                    {t('returns.unit', { index: unit.unitIndex + 1, total: unit.totalQuantity })}
                     {unit.productBarcode ? ` · ${unit.productBarcode}` : ''}
                   </p>
                 </div>
@@ -3326,6 +3364,7 @@ function ReturnItemRow({
  * flips the order to RETURNED, reverses revenue/KPIs/points, and logs the action.
  */
 export function ReturnDialog({ open, onOpenChange, order, onSubmit, isLoading, errorMessage }: Readonly<ReturnDialogProps>) {
+  const { t } = useTranslation(['orderDialogs', 'common']);
   const customerLines = useMemo(
     () => (order
       ? (order.customer_lines ?? order.lines.filter(l => l.product_type !== 'packaging_item' && !l.is_deleted))
@@ -3477,28 +3516,28 @@ export function ReturnDialog({ open, onOpenChange, order, onSubmit, isLoading, e
       open={open}
       onOpenChange={onOpenChange}
       wide
-      title="Process Return"
-      description={order ? `Classify every item from ${order.order_number}, then save the return.` : undefined}
+      title={t('view.processReturn')}
+      description={order ? t('returns.description', { number: order.order_number }) : undefined}
       footer={
         <div className="flex w-full flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <span className="text-xs">
             {allLines.length === 0 ? (
-              <span className="text-muted-foreground">No items to return.</span>
+              <span className="text-muted-foreground">{t('returns.noItemsShort')}</span>
             ) : pendingCount > 0 ? (
               <span className="font-medium text-amber-600 dark:text-amber-400">
-                {pendingCount} item{pendingCount === 1 ? '' : 's'} still need a condition
+                {t('returns.pending', { count: pendingCount })}
               </span>
             ) : (
               <span className="text-muted-foreground">
-                <span className="font-medium text-emerald-600 dark:text-emerald-400">{restockCount} back to stock</span>
+                <span className="font-medium text-emerald-600 dark:text-emerald-400">{t('returns.backToStock', { n: restockCount })}</span>
                 {' · '}
-                <span className="font-medium text-rose-600 dark:text-rose-400">{wasteCount} waste</span>
+                <span className="font-medium text-rose-600 dark:text-rose-400">{t('returns.wasteCount', { n: wasteCount })}</span>
               </span>
             )}
           </span>
           <div className="flex justify-end gap-2">
             <Button size="sm" variant="outline" onClick={() => onOpenChange(false)} disabled={isLoading}>
-              Cancel
+              {t('common:actions.cancel')}
             </Button>
             <Button
               size="sm"
@@ -3507,7 +3546,7 @@ export function ReturnDialog({ open, onOpenChange, order, onSubmit, isLoading, e
               className="gap-1.5"
             >
               {isLoading ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
-              Save Return
+              {t('returns.save')}
             </Button>
           </div>
         </div>
@@ -3530,7 +3569,7 @@ export function ReturnDialog({ open, onOpenChange, order, onSubmit, isLoading, e
               {/* Delivery contact — what goes on the parcel, not the client record. */}
               <span className="flex items-center gap-1.5 min-w-0">
                 <User className="size-3.5 shrink-0" />
-                <span className="truncate text-foreground">{order.delivery_name || 'Walk-in customer'}</span>
+                <span className="truncate text-foreground">{order.delivery_name || t('customer.walkIn')}</span>
               </span>
               {order.delivery_phone && (
                 <span className="flex items-center gap-1.5 min-w-0">
@@ -3544,16 +3583,16 @@ export function ReturnDialog({ open, onOpenChange, order, onSubmit, isLoading, e
               </span>
               <span className="flex items-center gap-1.5">
                 <Calendar className="size-3.5 shrink-0" />
-                {new Date(order.created_at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
+                {formatDate(order.created_at, { day: '2-digit', month: 'short', year: 'numeric' })}
               </span>
               <span className="flex items-center gap-1.5 min-w-0">
                 <CreditCard className="size-3.5 shrink-0" />
-                <span className="truncate">{order.payment_method || 'Payment N/A'}</span>
+                <span className="truncate">{order.payment_method || t('returns.paymentNa')}</span>
               </span>
               {order.client_return_count > 0 && (
                 <span className="flex items-center gap-1.5 text-amber-600 dark:text-amber-400">
                   <AlertCircle className="size-3.5 shrink-0" />
-                  {order.client_return_count} previous return{order.client_return_count === 1 ? '' : 's'}
+                  {t('returns.previousReturns', { count: order.client_return_count })}
                 </span>
               )}
             </div>
@@ -3564,17 +3603,17 @@ export function ReturnDialog({ open, onOpenChange, order, onSubmit, isLoading, e
           <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300">
             <AlertCircle className="mt-0.5 size-4 shrink-0" />
             <span className="min-w-0 break-words">
-              The return was not saved: {errorMessage} Your item choices are kept, fix the problem and save again.
+              {t('returns.saveFailed', { error: errorMessage })}
             </span>
           </div>
         )}
 
         <div className="space-y-1.5">
-          <Label className="text-xs font-medium">Reason (optional)</Label>
+          <Label className="text-xs font-medium">{t('returns.reasonLabel')}</Label>
           <Input
             value={reason}
             onChange={e => setReason(e.target.value)}
-            placeholder="e.g. wrong size, customer changed mind, defective…"
+            placeholder={t('returns.reasonPlaceholder')}
             disabled={isLoading}
             className="h-9"
           />
@@ -3583,18 +3622,18 @@ export function ReturnDialog({ open, onOpenChange, order, onSubmit, isLoading, e
         <div className="rounded-lg border bg-muted/20 p-3 text-xs text-muted-foreground">
           <span className="inline-flex items-center gap-1.5">
             <span className="size-2 rounded-full bg-emerald-500" aria-hidden />
-            <span className="font-medium text-foreground">Good</span> returns the item to available stock.
+            <span><Trans t={t} i18nKey="returns.legendGood" components={{ b: <span className="font-medium text-foreground" /> }} /></span>
           </span>
           <span className="mx-2 hidden sm:inline">·</span>
           <span className="mt-1 flex items-center gap-1.5 sm:mt-0 sm:inline-flex">
             <span className="size-2 rounded-full bg-rose-500" aria-hidden />
-            <span className="font-medium text-foreground">Damaged</span> is marked as waste (not restocked).
+            <span><Trans t={t} i18nKey="returns.legendDamaged" components={{ b: <span className="font-medium text-foreground" /> }} /></span>
           </span>
         </div>
 
         {allLines.length === 0 ? (
           <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
-            This order has no items to return.
+            {t('returns.noItems')}
           </div>
         ) : (
           <>
@@ -3603,7 +3642,7 @@ export function ReturnDialog({ open, onOpenChange, order, onSubmit, isLoading, e
               <div className="space-y-2">
                 <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
                   <Package className="size-3.5" />
-                  Order items
+                  {t('returns.orderItems')}
                   <Badge variant="secondary" className="text-[10px]">{customerLines.length}</Badge>
                 </div>
                 <div className="divide-y rounded-lg border">
@@ -3626,7 +3665,7 @@ export function ReturnDialog({ open, onOpenChange, order, onSubmit, isLoading, e
               <div className="space-y-2">
                 <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
                   <Package className="size-3.5" />
-                  Packaging items
+                  {t('returns.packagingItems')}
                   <Badge variant="secondary" className="text-[10px]">{packagingLines.length}</Badge>
                 </div>
                 <div className="divide-y rounded-lg border">
@@ -3693,6 +3732,7 @@ interface DraftLine {
 export function CreateOrderDialog({
   open, onOpenChange, channels, onSubmit, isLoading,
 }: Readonly<CreateOrderDialogProps>) {
+  const { t } = useTranslation(['orderDialogs', 'common']);
   // Manual orders from the Order Manager are WooCommerce-style fulfilment orders
   // (they route through the delivery API), so only WooCommerce channels qualify —
   // POS/WEB channels are intentionally excluded here.
@@ -3731,10 +3771,10 @@ export function CreateOrderDialog({
   const brandOptions = useMemo(() => {
     const m = new Map<number, string>();
     activeChannels.forEach(c => {
-      if (c.brand != null && !m.has(c.brand)) m.set(c.brand, c.brand_name || `Brand ${c.brand}`);
+      if (c.brand != null && !m.has(c.brand)) m.set(c.brand, c.brand_name || t('create.brandFallback', { id: c.brand }));
     });
     return Array.from(m, ([id, name]) => ({ id, name }));
-  }, [activeChannels]);
+  }, [activeChannels, t]);
   const multiBrand = brandOptions.length > 1;
 
   // Channels narrowed to the chosen brand. With no brand picked we fall back to
@@ -3836,12 +3876,12 @@ export function CreateOrderDialog({
     if (!code) return;
     const match = products.find(p => p.barcode && p.barcode.toLowerCase() === code.toLowerCase());
     if (!match) {
-      setScanFeedback({ message: `No product matches "${code}"`, type: 'error' });
+      setScanFeedback({ message: t('create.noMatch', { code }), type: 'error' });
       return;
     }
     addProduct(String(match.id));
-    setScanFeedback({ message: `Added ${match.name}`, type: 'success' });
-  }, [products, addProduct]);
+    setScanFeedback({ message: t('packaging.added', { name: match.name }), type: 'success' });
+  }, [products, addProduct, t]);
 
   const updateQty = useCallback((productId: number, qty: number) => {
     setLines(prev => prev.map(l => (
@@ -3927,11 +3967,11 @@ export function CreateOrderDialog({
   const canSubmit = !!channelId && lines.length > 0 && !discountInvalid && !isLoading;
   // Human-readable reason the Create Order button is disabled (shown in the footer).
   const disabledReason = !channelId
-    ? 'Select a sales channel'
+    ? t('create.needChannel')
     : lines.length === 0
-      ? 'Add at least one product'
+      ? t('create.needProduct')
       : discountInvalid
-        ? 'Fix the discount value'
+        ? t('create.fixDiscount')
         : '';
 
   const handleSubmit = useCallback(() => {
@@ -3974,24 +4014,24 @@ export function CreateOrderDialog({
         open={open}
         onOpenChange={onOpenChange}
         wide
-        title="Create Order"
-        description="Manually create an order. Stock and totals are reconciled on the server."
+        title={t('create.title')}
+        description={t('create.description')}
         footer={
           <div className="w-full space-y-2">
             {!canSubmit && disabledReason && (
               <p className="text-center text-[11px] text-amber-600 sm:text-left">
-                {disabledReason} to create the order.
+                {disabledReason}
               </p>
             )}
             <div className="flex w-full items-center justify-between gap-2">
-              <span className="text-sm font-semibold tabular-nums">Total: {grandTotal.toFixed(2)} TND</span>
+              <span className="text-sm font-semibold tabular-nums">{t('create.totalLine', { amount: grandTotal.toFixed(2) })}</span>
               <div className="flex gap-2">
                 <Button size="sm" variant="outline" onClick={() => onOpenChange(false)} disabled={isLoading}>
-                  Cancel
+                  {t('common:actions.cancel')}
                 </Button>
                 <Button size="sm" onClick={handleSubmit} disabled={!canSubmit} className="gap-1.5">
                   {isLoading ? <Loader2 className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
-                  Create Order
+                  {t('create.title')}
                 </Button>
               </div>
             </div>
@@ -3999,12 +4039,12 @@ export function CreateOrderDialog({
         }
       >
         <div className="space-y-4">
-          <CreateSectionHeader icon={Store} title="Where to sell" hint="Pick the channel this order belongs to" />
+          <CreateSectionHeader icon={Store} title={t('create.whereTitle')} hint={t('create.whereHint')} />
           {multiBrand && (
             <div className="space-y-1.5">
-              <Label className="text-xs font-medium">Brand</Label>
+              <Label className="text-xs font-medium">{t('common:fields.brand')}</Label>
               <Select value={brandFilter} onValueChange={setBrandFilter} disabled={isLoading}>
-                <SelectTrigger className="h-9"><SelectValue placeholder="Select a brand…" /></SelectTrigger>
+                <SelectTrigger className="h-9"><SelectValue placeholder={t('create.selectBrand')} /></SelectTrigger>
                 <SelectContent>
                   {brandOptions.map(b => (
                     <SelectItem key={b.id} value={String(b.id)}>{b.name}</SelectItem>
@@ -4012,20 +4052,20 @@ export function CreateOrderDialog({
                 </SelectContent>
               </Select>
               <p className="text-[11px] text-muted-foreground">
-                This company has several brands. Pick one to scope the channels and products below.
+                {t('create.multiBrandHint')}
               </p>
             </div>
           )}
 
           <div className="space-y-1.5">
-            <Label className="text-xs font-medium">Sales channel</Label>
+            <Label className="text-xs font-medium">{t('common:fields.salesChannel')}</Label>
             <Select
               value={channelId}
               onValueChange={setChannelId}
               disabled={isLoading || (multiBrand && !brandFilter)}
             >
               <SelectTrigger className="h-9">
-                <SelectValue placeholder={multiBrand && !brandFilter ? 'Select a brand first…' : 'Select a sales channel…'} />
+                <SelectValue placeholder={multiBrand && !brandFilter ? t('create.selectBrandFirst') : t('create.selectChannel')} />
               </SelectTrigger>
               <SelectContent>
                 {visibleChannels.map(c => (
@@ -4039,13 +4079,12 @@ export function CreateOrderDialog({
 
           {activeChannels.length === 0 && (
             <div className="rounded-lg border border-dashed border-amber-300 bg-amber-50 p-4 text-center text-xs text-amber-800">
-              No WooCommerce sales channel is available for your workspace. Manual delivery
-              orders can only be created on a WooCommerce channel.
+              {t('create.noWcChannel')}
             </div>
           )}
 
           <div className="space-y-2">
-            <CreateSectionHeader icon={User} title="Customer" hint="Attached to the order + used for the delivery label" />
+            <CreateSectionHeader icon={User} title={t('create.customerTitle')} hint={t('create.customerHint')} />
             <OrderClientSelector
               value={client}
               onChange={setClient}
@@ -4055,19 +4094,18 @@ export function CreateOrderDialog({
             />
             {!client && (
               <p className="text-[11px] text-muted-foreground">
-                The customer&apos;s name, phone and address are attached to the order and used
-                for the delivery label. Leave empty only for anonymous walk-in orders.
+                {t('create.customerHelp')}
               </p>
             )}
           </div>
 
-          <CreateSectionHeader icon={Package} title="Products" hint="Search or scan items to add to the order" />
+          <CreateSectionHeader icon={Package} title={t('create.productsTitle')} hint={t('create.productsHint')} />
           {channelId ? (
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <Label className="text-xs font-medium">Add products</Label>
+                <Label className="text-xs font-medium">{t('create.addProducts')}</Label>
                 <span className="text-[11px] text-muted-foreground">
-                  {loadingProducts ? 'Loading…' : `${products.length} available · add as many as you need`}
+                  {loadingProducts ? t('common:states.loading') : t('create.available', { n: products.length })}
                 </span>
               </div>
               <div className="flex gap-2">
@@ -4085,7 +4123,7 @@ export function CreateOrderDialog({
                   variant="outline"
                   size="icon"
                   onClick={() => setScannerOpen(true)}
-                  title="Scan barcode"
+                  title={t('create.scanBarcode')}
                 >
                   <ScanLine className="size-4" />
                 </Button>
@@ -4098,13 +4136,13 @@ export function CreateOrderDialog({
             </div>
           ) : (
             <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
-              Select a sales channel to load its products.
+              {t('create.selectChannelToLoad')}
             </div>
           )}
 
           {promoLoading && lines.length > 0 && (
             <p className="flex items-center gap-1 text-[11px] text-muted-foreground">
-              <Loader2 className="size-3 animate-spin" /> Checking for promotions…
+              <Loader2 className="size-3 animate-spin" /> {t('create.checkingPromos')}
             </p>
           )}
           {lines.length > 0 && (
@@ -4121,7 +4159,7 @@ export function CreateOrderDialog({
                         {promoByProduct[l.product.id].discount_type.toLowerCase().includes('percent')
                           ? `-${Number(promoByProduct[l.product.id].discount_value)}%`
                           : `-${Number(promoByProduct[l.product.id].discount_value).toFixed(2)} TND`}
-                        <span className="font-normal opacity-70">· was {Number(promoByProduct[l.product.id].original_price).toFixed(2)}</span>
+                        <span className="font-normal opacity-70">· {t('create.promoWas', { price: Number(promoByProduct[l.product.id].original_price).toFixed(2) })}</span>
                       </span>
                     )}
                   </div>
@@ -4133,7 +4171,7 @@ export function CreateOrderDialog({
                       value={l.quantity}
                       onChange={e => updateQty(l.product.id, parseInt(e.target.value, 10))}
                       className="h-9 w-16 text-sm tabular-nums"
-                      aria-label={`Quantity for ${l.product.name}`}
+                      aria-label={t('shared.quantityFor', { name: l.product.name })}
                     />
                     <Input
                       type="number"
@@ -4143,7 +4181,7 @@ export function CreateOrderDialog({
                       value={l.price}
                       onChange={e => updatePrice(l.product.id, e.target.value)}
                       className="h-9 w-24 text-sm tabular-nums"
-                      aria-label={`Unit price for ${l.product.name}`}
+                      aria-label={t('create.unitPriceFor', { name: l.product.name })}
                     />
                     <Button
                       type="button"
@@ -4151,8 +4189,8 @@ export function CreateOrderDialog({
                       size="icon"
                       className="size-9 shrink-0 text-red-600 hover:bg-red-50 hover:text-red-700"
                       onClick={() => removeLine(l.product.id)}
-                      aria-label={`Remove ${l.product.name} from the order`}
-                      title="Remove item"
+                      aria-label={t('create.removeFromOrder', { name: l.product.name })}
+                      title={t('create.removeItem')}
                     >
                       <Trash2 className="size-4" />
                     </Button>
@@ -4162,58 +4200,58 @@ export function CreateOrderDialog({
             </div>
           )}
 
-          <CreateSectionHeader icon={CreditCard} title="Order details" hint="Payment, status and where the order came from" />
+          <CreateSectionHeader icon={CreditCard} title={t('create.detailsTitle')} hint={t('create.detailsHint')} />
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <Label className="text-xs font-medium">Payment method</Label>
+              <Label className="text-xs font-medium">{t('create.paymentMethod')}</Label>
               <Select value={paymentMethod} onValueChange={v => setPaymentMethod(v as typeof paymentMethod)} disabled={isLoading}>
                 <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="cash">Cash</SelectItem>
-                  <SelectItem value="card">Card</SelectItem>
-                  <SelectItem value="bank">Bank Transfer</SelectItem>
+                  <SelectItem value="cash">{t('create.payCash')}</SelectItem>
+                  <SelectItem value="card">{t('create.payCard')}</SelectItem>
+                  <SelectItem value="bank">{t('create.payBank')}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
             <div className="space-y-1.5">
-              <Label className="text-xs font-medium">Status</Label>
+              <Label className="text-xs font-medium">{t('common:fields.status')}</Label>
               <Select value={orderStatus} onValueChange={v => setOrderStatus(v as typeof orderStatus)} disabled={isLoading}>
                 <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="processing">Processing</SelectItem>
-                  <SelectItem value="pending">Pending (fulfil later)</SelectItem>
-                  <SelectItem value="completed">Completed (paid)</SelectItem>
+                  <SelectItem value="processing">{t('create.statusProcessing')}</SelectItem>
+                  <SelectItem value="pending">{t('create.statusPending')}</SelectItem>
+                  <SelectItem value="completed">{t('create.statusCompleted')}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
           </div>
 
           <div className="space-y-1.5">
-            <Label className="text-xs font-medium">Order source (optional)</Label>
+            <Label className="text-xs font-medium">{t('create.sourceLabel')}</Label>
             <Select
               value={orderSource || 'none'}
               onValueChange={v => setOrderSource(v === 'none' ? '' : (v as OrderSocialSource))}
               disabled={isLoading}
             >
               <SelectTrigger className="h-9">
-                <SelectValue placeholder="Where did this order come from?" />
+                <SelectValue placeholder={t('create.sourcePlaceholder')} />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="none">Not specified</SelectItem>
+                <SelectItem value="none">{t('create.sourceNone')}</SelectItem>
                 {ORDER_SOCIAL_SOURCES.map(s => (
-                  <SelectItem key={s.value} value={s.value}>{s.label}</SelectItem>
+                  <SelectItem key={s.value} value={s.value}>{s.value === 'other' ? t('create.sourceOther') : s.label}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
           </div>
 
           <div className="space-y-1.5">
-            <Label className="text-xs font-medium">Customer note (optional)</Label>
+            <Label className="text-xs font-medium">{t('create.customerNoteLabel')}</Label>
             <Textarea
               value={customerNote}
               onChange={e => setCustomerNote(e.target.value)}
               rows={2}
-              placeholder="Any note for this order…"
+              placeholder={t('create.customerNotePlaceholder')}
             />
           </div>
 
@@ -4222,13 +4260,13 @@ export function CreateOrderDialog({
               source of truth for the saved figures. */}
           {lines.length > 0 && (
             <>
-            <CreateSectionHeader icon={Percent} title="Discount, delivery & total" hint="Apply a discount, add delivery, then review the live total" />
+            <CreateSectionHeader icon={Percent} title={t('create.totalsTitle')} hint={t('create.totalsHint')} />
             <div className="space-y-3">
               {/* Discount */}
               <div className="space-y-3 rounded-xl border p-3">
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div className="space-y-1.5">
-                    <Label className="text-xs font-medium">Discount</Label>
+                    <Label className="text-xs font-medium">{t('view.discount')}</Label>
                     <Select
                       value={discountType}
                       onValueChange={v => setDiscountType(v as OrderDiscountType)}
@@ -4236,16 +4274,16 @@ export function CreateOrderDialog({
                     >
                       <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="NONE">No discount</SelectItem>
-                        <SelectItem value="FIXED">Fixed amount (TND)</SelectItem>
-                        <SelectItem value="PERCENTAGE">Percentage (%)</SelectItem>
+                        <SelectItem value="NONE">{t('edit.noDiscount')}</SelectItem>
+                        <SelectItem value="FIXED">{t('create.fixedTnd')}</SelectItem>
+                        <SelectItem value="PERCENTAGE">{t('edit.percentage')}</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
                   {discountType !== 'NONE' && (
                     <div className="space-y-1.5">
                       <Label className="text-xs font-medium">
-                        {discountType === 'PERCENTAGE' ? 'Percentage (0–100)' : 'Amount (TND)'}
+                        {discountType === 'PERCENTAGE' ? t('create.percentRange') : t('create.amountTnd')}
                       </Label>
                       <Input
                         type="number"
@@ -4255,7 +4293,7 @@ export function CreateOrderDialog({
                         value={discountValue}
                         onChange={e => setDiscountValue(e.target.value)}
                         className="h-9"
-                        placeholder={discountType === 'PERCENTAGE' ? 'e.g. 10' : 'e.g. 5.00'}
+                        placeholder={discountType === 'PERCENTAGE' ? t('create.percentExample') : t('create.amountExample')}
                         aria-invalid={discountInvalid}
                       />
                     </div>
@@ -4264,8 +4302,8 @@ export function CreateOrderDialog({
                 {discountInvalid && (
                   <p className="text-xs text-red-600">
                     {discountType === 'PERCENTAGE'
-                      ? 'Percentage must be between 0 and 100.'
-                      : 'Discount amount cannot be negative.'}
+                      ? t('create.percentInvalid')
+                      : t('create.amountNegative')}
                   </p>
                 )}
               </div>
@@ -4278,11 +4316,11 @@ export function CreateOrderDialog({
                       <Truck className="size-4" />
                     </span>
                     <div className="min-w-0">
-                      <p className="text-sm font-medium leading-tight">Delivery fee</p>
+                      <p className="text-sm font-medium leading-tight">{t('view.deliveryFee')}</p>
                       <p className="text-[11px] leading-tight text-muted-foreground">
                         {deliveryEnabled
-                          ? `+${deliveryFeeNum.toFixed(2)} TND added to the order total`
-                          : 'No delivery charge on this order'}
+                          ? t('create.feeAdded', { amount: deliveryFeeNum.toFixed(2) })
+                          : t('create.noFee')}
                       </p>
                     </div>
                   </div>
@@ -4290,12 +4328,12 @@ export function CreateOrderDialog({
                     checked={deliveryEnabled}
                     onCheckedChange={c => setDeliveryEnabled(c === true)}
                     disabled={isLoading}
-                    aria-label="Add a delivery fee"
+                    aria-label={t('create.addFeeAria')}
                   />
                 </div>
                 {deliveryEnabled && (
                   <div className="mt-3 space-y-1.5 border-t pt-3">
-                    <Label htmlFor="delivery-fee-amount" className="text-xs font-medium">Delivery amount</Label>
+                    <Label htmlFor="delivery-fee-amount" className="text-xs font-medium">{t('create.deliveryAmount')}</Label>
                     <div className="relative">
                       <Input
                         id="delivery-fee-amount"
@@ -4320,23 +4358,23 @@ export function CreateOrderDialog({
               {/* Live totals ledger — mirrors the server's authoritative recompute. */}
               <div className="space-y-2 rounded-xl border bg-muted/40 p-3.5 text-sm">
                 <div className="flex justify-between text-muted-foreground">
-                  <span>Subtotal · {itemCount} item{itemCount === 1 ? '' : 's'}</span>
+                  <span>{t('create.subtotalItems', { count: itemCount })}</span>
                   <span className="tabular-nums">{subtotal.toFixed(2)} TND</span>
                 </div>
                 {discountTotal > 0 && (
                   <div className="flex justify-between text-emerald-600">
-                    <span>Discount</span>
+                    <span>{t('view.discount')}</span>
                     <span className="tabular-nums">−{discountTotal.toFixed(2)} TND</span>
                   </div>
                 )}
                 {deliveryEnabled && (
                   <div className="flex items-center justify-between text-muted-foreground">
-                    <span className="flex items-center gap-1.5"><Truck className="size-3.5" /> Delivery fee</span>
+                    <span className="flex items-center gap-1.5"><Truck className="size-3.5" /> {t('view.deliveryFee')}</span>
                     <span className="tabular-nums">+{deliveryFeeNum.toFixed(2)} TND</span>
                   </div>
                 )}
                 <div className="flex items-center justify-between border-t pt-2.5">
-                  <span className="text-base font-semibold">Total</span>
+                  <span className="text-base font-semibold">{t('common:fields.total')}</span>
                   <span className="text-lg font-bold tabular-nums text-primary">{grandTotal.toFixed(2)} TND</span>
                 </div>
               </div>
@@ -4377,25 +4415,26 @@ export function SyncDialog({
   open, onOpenChange, channels, selectedChannel, onChannelChange,
   onPreview, onSyncAll, isPreviewing, isSyncing,
 }: Readonly<SyncDialogProps>) {
+  const { t } = useTranslation(['orderDialogs', 'common']);
   const wcChannels = channels.filter(ch => ch.channel_type === 'WOOCOMMERCE');
   const sel = wcChannels.find(c => String(c.id) === selectedChannel);
 
   return (
-    <ResponsiveSheet open={open} onOpenChange={onOpenChange} title="Import Orders" description="Preview new WooCommerce processing orders or start a background sync">
+    <ResponsiveSheet open={open} onOpenChange={onOpenChange} title={t('sync.title')} description={t('sync.description')}>
       <div className="space-y-4">
         {wcChannels.length === 0 ? (
           <div className="text-center py-10 space-y-2">
             <Globe className="size-8 text-muted-foreground/30 mx-auto" />
-            <p className="text-sm font-medium">No WooCommerce channels</p>
-            <p className="text-xs text-muted-foreground">Create a WooCommerce sales channel first.</p>
+            <p className="text-sm font-medium">{t('sync.noChannels')}</p>
+            <p className="text-xs text-muted-foreground">{t('sync.noChannelsHint')}</p>
           </div>
         ) : (
           <>
             <div>
-              <Label className="text-xs font-medium mb-1.5 block">Store</Label>
+              <Label className="text-xs font-medium mb-1.5 block">{t('sync.store')}</Label>
               <Select value={selectedChannel} onValueChange={onChannelChange}>
                 <SelectTrigger className="h-9">
-                  <SelectValue placeholder="Select a store..." />
+                  <SelectValue placeholder={t('sync.selectStore')} />
                 </SelectTrigger>
                 <SelectContent>
                   {wcChannels.map(ch => (
@@ -4423,11 +4462,11 @@ export function SyncDialog({
             <div className="flex gap-2 pt-1">
               <Button onClick={onPreview} disabled={isPreviewing || !selectedChannel} variant="outline" className="flex-1 gap-1.5 h-9">
                 <Eye className={`size-3.5 ${isPreviewing ? 'animate-pulse' : ''}`} />
-                {isPreviewing ? 'Loading...' : 'Preview'}
+                {isPreviewing ? t('common:states.loading') : t('sync.preview')}
               </Button>
               <Button onClick={onSyncAll} disabled={isSyncing || !selectedChannel} className="flex-1 gap-1.5 h-9">
                 <RefreshCw className={`size-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-                {isSyncing ? 'Starting...' : 'Sync Latest'}
+                {isSyncing ? t('sync.starting') : t('sync.syncLatest')}
               </Button>
             </div>
           </>
@@ -4461,44 +4500,45 @@ export function PreviewDialog({
   onToggleOrder, onSelectAll, onDeselectAll,
   onSyncSelected, onSyncAll, isSyncingSelected, isPreviewing, onPageChange,
 }: Readonly<PreviewDialogProps>) {
+  const { t } = useTranslation(['orderDialogs', 'common']);
   const footer = data ? (
     <div className="flex items-center gap-2 justify-between w-full">
       <div className="flex gap-2">
         <Button size="sm" onClick={onSyncSelected} disabled={isSyncingSelected || selectedIds.length === 0} className="gap-1.5 h-8 text-xs">
           {isSyncingSelected ? <Loader2 className="size-3 animate-spin" /> : <Check className="size-3" />}
-          Sync ({selectedIds.length})
+          {t('preview.syncCount', { n: selectedIds.length })}
         </Button>
         <Button size="sm" onClick={onSyncAll} disabled={isSyncingSelected} variant="outline" className="gap-1.5 h-8 text-xs">
-          <RefreshCw className="size-3" /> Start Background Sync
+          <RefreshCw className="size-3" /> {t('preview.backgroundSync')}
         </Button>
       </div>
-      <Button size="sm" variant="ghost" onClick={() => onOpenChange(false)} className="h-8 text-xs">Close</Button>
+      <Button size="sm" variant="ghost" onClick={() => onOpenChange(false)} className="h-8 text-xs">{t('common:actions.close')}</Button>
     </div>
   ) : undefined;
 
   return (
     <ResponsiveSheet
       open={open} onOpenChange={onOpenChange}
-      title={`Preview — ${data?.sales_channel_name ?? ''}`}
-      description="Select orders to import"
+      title={t('preview.title', { channel: data?.sales_channel_name ?? '' })}
+      description={t('preview.description')}
       wide footer={footer}
     >
       {data && (
         <div className="space-y-4">
           <div className="flex flex-wrap gap-2 text-xs">
-            <Badge variant="outline" className="gap-1"><Package className="size-3" /> {data.total_count} new shown</Badge>
-            <Badge variant="outline" className="gap-1">{data.total_remote_count ?? data.total_count} processing remote</Badge>
-            <Badge className="gap-1 bg-emerald-600 hover:bg-emerald-600"><TrendingUp className="size-3" /> {data.new_count} new on page</Badge>
-            <Badge variant="secondary" className="gap-1"><Check className="size-3" /> {data.existing_count} already imported</Badge>
+            <Badge variant="outline" className="gap-1"><Package className="size-3" /> {t('preview.shown', { n: data.total_count })}</Badge>
+            <Badge variant="outline" className="gap-1">{t('preview.remote', { n: data.total_remote_count ?? data.total_count })}</Badge>
+            <Badge className="gap-1 bg-emerald-600 hover:bg-emerald-600"><TrendingUp className="size-3" /> {t('preview.newOnPage', { n: data.new_count })}</Badge>
+            <Badge variant="secondary" className="gap-1"><Check className="size-3" /> {t('preview.alreadyImported', { n: data.existing_count })}</Badge>
           </div>
 
           <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-md bg-muted/40 border text-xs">
             <div className="flex gap-1.5">
-              <Button size="sm" variant="outline" onClick={onSelectAll} className="h-6 text-[11px] px-2">All</Button>
-              <Button size="sm" variant="outline" onClick={onDeselectAll} className="h-6 text-[11px] px-2">None</Button>
+              <Button size="sm" variant="outline" onClick={onSelectAll} className="h-6 text-[11px] px-2">{t('common:states.all')}</Button>
+              <Button size="sm" variant="outline" onClick={onDeselectAll} className="h-6 text-[11px] px-2">{t('common:states.none')}</Button>
             </div>
             <div className="flex items-center gap-2">
-              <span className="text-muted-foreground">{selectedIds.length} selected</span>
+              <span className="text-muted-foreground">{t('shared.selected', { count: selectedIds.length })}</span>
               <div className="flex items-center gap-1">
                 <Button
                   size="sm"
@@ -4535,11 +4575,11 @@ export function PreviewDialog({
                       onCheckedChange={c => c ? onSelectAll() : onDeselectAll()}
                     />
                   </TableHead>
-                  <TableHead className="h-8 text-xs font-medium">Order</TableHead>
-                  <TableHead className="h-8 text-xs font-medium">Customer</TableHead>
-                  <TableHead className="h-8 text-xs font-medium hidden sm:table-cell">Status</TableHead>
-                  <TableHead className="h-8 text-xs font-medium text-right">Total</TableHead>
-                  <TableHead className="h-8 text-xs font-medium w-16">Type</TableHead>
+                  <TableHead className="h-8 text-xs font-medium">{t('preview.order')}</TableHead>
+                  <TableHead className="h-8 text-xs font-medium">{t('create.customerTitle')}</TableHead>
+                  <TableHead className="h-8 text-xs font-medium hidden sm:table-cell">{t('common:fields.status')}</TableHead>
+                  <TableHead className="h-8 text-xs font-medium text-right">{t('common:fields.total')}</TableHead>
+                  <TableHead className="h-8 text-xs font-medium w-16">{t('common:fields.type')}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -4558,8 +4598,8 @@ export function PreviewDialog({
                     <TableCell className="text-right tabular-nums text-sm font-medium">{o.currency} {o.total}</TableCell>
                     <TableCell>
                       {o.exists_locally
-                        ? <Badge variant="secondary" className="text-[10px] gap-0.5"><RefreshCw className="size-2.5" /> Update</Badge>
-                        : <Badge className="text-[10px] gap-0.5 bg-emerald-600 hover:bg-emerald-600"><Plus className="size-2.5" /> New</Badge>
+                        ? <Badge variant="secondary" className="text-[10px] gap-0.5"><RefreshCw className="size-2.5" /> {t('preview.update')}</Badge>
+                        : <Badge className="text-[10px] gap-0.5 bg-emerald-600 hover:bg-emerald-600"><Plus className="size-2.5" /> {t('preview.new')}</Badge>
                       }
                     </TableCell>
                   </TableRow>
@@ -4591,58 +4631,63 @@ const TONE_STYLES: Record<LogTone, { chip: string; icon: string }> = {
   sky:    { chip: 'bg-sky-100 dark:bg-sky-950/50',         icon: 'text-sky-600 dark:text-sky-400' },
 };
 
-/** Per-action presentation: a friendly label, an icon and a tone. */
-const LOG_META: Record<string, { label: string; tone: LogTone; icon: LucideIcon }> = {
-  CREATED:                    { label: 'Order created',                 tone: 'green',  icon: Plus },
-  UPDATED:                    { label: 'Order updated',                 tone: 'blue',   icon: Pencil },
-  SOFT_DELETED:               { label: 'Order deleted',                 tone: 'red',    icon: Trash2 },
-  RESTORED:                   { label: 'Order restored',                tone: 'green',  icon: Undo2 },
-  DISCOUNT_APPLIED:           { label: 'Discount applied',              tone: 'purple', icon: Percent },
-  STATUS_CHANGED:             { label: 'Status changed',                tone: 'indigo', icon: RefreshCw },
-  WOOCOMMERCE_STATUS_CHANGED: { label: 'WooCommerce status changed',    tone: 'sky',    icon: Globe },
-  LOCAL_STATUS_CHANGED:       { label: 'Local status changed',          tone: 'indigo', icon: RefreshCw },
-  CONTACT_STATUS_CHANGED:     { label: 'Contact status changed',        tone: 'blue',   icon: Phone },
-  DELAY_DATE_CHANGED:         { label: 'Delay date changed',            tone: 'amber',  icon: CalendarClock },
-  RETURN_EXCHANGE_CHANGED:    { label: 'Return / exchange changed',     tone: 'amber',  icon: RotateCcw },
-  EDIT_LOCK_ACQUIRED:         { label: 'Edit lock acquired',            tone: 'slate',  icon: Lock },
-  EDIT_LOCK_RELEASED:         { label: 'Edit lock released',            tone: 'slate',  icon: Unlock },
-  EDIT_LOCK_TAKEN_OVER:       { label: 'Edit lock taken over',          tone: 'amber',  icon: Lock },
-  OUTCOME_CONFIRMED:          { label: 'Order confirmed',               tone: 'green',  icon: ThumbsUp },
-  OUTCOME_DELAYED:            { label: 'Order delayed',                 tone: 'amber',  icon: Clock },
-  OUTCOME_CANCELLED:          { label: 'Order cancelled',               tone: 'red',    icon: Ban },
-  SYNC_RECEIVED:              { label: 'Synced from WooCommerce',       tone: 'sky',    icon: RefreshCw },
-  SYNC_FAILED:                { label: 'Sync failed',                   tone: 'red',    icon: AlertTriangle },
-  DELIVERY_QUEUED:            { label: 'Queued for delivery',           tone: 'blue',   icon: Truck },
-  DELIVERY_SUBMITTED:         { label: 'Submitted to provider',         tone: 'blue',   icon: Send },
-  DELIVERY_ACCEPTED:          { label: 'Accepted by provider',          tone: 'green',  icon: CheckCircle },
-  DELIVERY_FAILED:            { label: 'Delivery failed',               tone: 'red',    icon: XCircle },
-  DELIVERY_DELIVERED:         { label: 'Delivered',                     tone: 'green',  icon: PackageCheck },
-  DELIVERY_RETURNED:          { label: 'Returned to sender',            tone: 'amber',  icon: Undo2 },
-  SENT_TO_POS:                { label: 'Sent to POS',                   tone: 'blue',   icon: Store },
-  POS_VALIDATED:              { label: 'POS validated',                 tone: 'green',  icon: CheckCircle },
-  RETURN_PROCESSED:           { label: 'Return processed',              tone: 'amber',  icon: RotateCcw },
-  STOCK_RESTORED:             { label: 'Stock restored',                tone: 'green',  icon: Boxes },
-  PACKAGED:                   { label: 'Packaged',                      tone: 'green',  icon: Package },
-  PACKAGING_UPDATED:          { label: 'Packaging updated',             tone: 'blue',   icon: Package },
-  PACKAGING_REVERSED:         { label: 'Packaging reversed',            tone: 'amber',  icon: Undo2 },
-  RETURN_TYPE_SET:            { label: 'Return type set',               tone: 'amber',  icon: RotateCcw },
-  FINAL_OUTCOME_CHANGED:      { label: 'Final outcome changed',         tone: 'indigo', icon: TrendingUp },
-  DAMAGED_STOCK_RECORDED:     { label: 'Damaged stock recorded',        tone: 'red',    icon: AlertTriangle },
-  REPLACEMENT_DEDUCTED:       { label: 'Replacement deducted',          tone: 'amber',  icon: Boxes },
-  WORKFLOW_STATUS_CHANGED:    { label: 'Workflow status changed',       tone: 'indigo', icon: RefreshCw },
-  AUTO_CANCELLED:             { label: 'Auto-cancelled (system)',       tone: 'red',    icon: Ban },
-  POINTS_GRANTED:             { label: 'Loyalty points granted',        tone: 'purple', icon: Award },
-  POINTS_REVERSED:            { label: 'Loyalty points reversed',       tone: 'amber',  icon: Award },
-  WC_PRODUCT_LINKED:          { label: 'WooCommerce product linked',    tone: 'sky',    icon: Link2 },
-  WC_PRODUCT_UNLINKED:        { label: 'WooCommerce product unlinked',  tone: 'slate',  icon: Unlink },
-  ORDER_STATUS_CHANGED:       { label: 'Order status changed',          tone: 'indigo', icon: RefreshCw },
-  MANUAL_STATUS_OVERRIDE:     { label: 'Manual status override',        tone: 'amber',  icon: ShieldAlert },
-  WC_CANCEL_SYNCED:           { label: 'Cancellation synced to WooCommerce', tone: 'sky', icon: Globe },
-  WC_SYNC_RETRIED:            { label: 'WooCommerce sync retried',      tone: 'sky',    icon: RefreshCw },
-};
+/** Per-action presentation: a friendly label (translation key), an icon and a tone. */
+const LOG_META = {
+  CREATED:                    { labelKey: 'logs.actions.created', tone: 'green',  icon: Plus },
+  UPDATED:                    { labelKey: 'logs.actions.updated', tone: 'blue',   icon: Pencil },
+  SOFT_DELETED:               { labelKey: 'logs.actions.softDeleted', tone: 'red',    icon: Trash2 },
+  RESTORED:                   { labelKey: 'logs.actions.restored', tone: 'green',  icon: Undo2 },
+  DISCOUNT_APPLIED:           { labelKey: 'logs.actions.discountApplied', tone: 'purple', icon: Percent },
+  STATUS_CHANGED:             { labelKey: 'logs.actions.statusChanged', tone: 'indigo', icon: RefreshCw },
+  WOOCOMMERCE_STATUS_CHANGED: { labelKey: 'logs.actions.woocommerceStatusChanged', tone: 'sky',    icon: Globe },
+  LOCAL_STATUS_CHANGED:       { labelKey: 'logs.actions.localStatusChanged', tone: 'indigo', icon: RefreshCw },
+  CONTACT_STATUS_CHANGED:     { labelKey: 'logs.actions.contactStatusChanged', tone: 'blue',   icon: Phone },
+  DELAY_DATE_CHANGED:         { labelKey: 'logs.actions.delayDateChanged', tone: 'amber',  icon: CalendarClock },
+  RETURN_EXCHANGE_CHANGED:    { labelKey: 'logs.actions.returnExchangeChanged', tone: 'amber',  icon: RotateCcw },
+  EDIT_LOCK_ACQUIRED:         { labelKey: 'logs.actions.editLockAcquired', tone: 'slate',  icon: Lock },
+  EDIT_LOCK_RELEASED:         { labelKey: 'logs.actions.editLockReleased', tone: 'slate',  icon: Unlock },
+  EDIT_LOCK_TAKEN_OVER:       { labelKey: 'logs.actions.editLockTakenOver', tone: 'amber',  icon: Lock },
+  OUTCOME_CONFIRMED:          { labelKey: 'logs.actions.outcomeConfirmed', tone: 'green',  icon: ThumbsUp },
+  OUTCOME_DELAYED:            { labelKey: 'logs.actions.outcomeDelayed', tone: 'amber',  icon: Clock },
+  OUTCOME_CANCELLED:          { labelKey: 'logs.actions.outcomeCancelled', tone: 'red',    icon: Ban },
+  SYNC_RECEIVED:              { labelKey: 'logs.actions.syncReceived', tone: 'sky',    icon: RefreshCw },
+  SYNC_FAILED:                { labelKey: 'logs.actions.syncFailed', tone: 'red',    icon: AlertTriangle },
+  DELIVERY_QUEUED:            { labelKey: 'logs.actions.deliveryQueued', tone: 'blue',   icon: Truck },
+  DELIVERY_SUBMITTED:         { labelKey: 'logs.actions.deliverySubmitted', tone: 'blue',   icon: Send },
+  DELIVERY_ACCEPTED:          { labelKey: 'logs.actions.deliveryAccepted', tone: 'green',  icon: CheckCircle },
+  DELIVERY_FAILED:            { labelKey: 'logs.actions.deliveryFailed', tone: 'red',    icon: XCircle },
+  DELIVERY_DELIVERED:         { labelKey: 'logs.actions.deliveryDelivered', tone: 'green',  icon: PackageCheck },
+  DELIVERY_RETURNED:          { labelKey: 'logs.actions.deliveryReturned', tone: 'amber',  icon: Undo2 },
+  SENT_TO_POS:                { labelKey: 'logs.actions.sentToPos', tone: 'blue',   icon: Store },
+  POS_VALIDATED:              { labelKey: 'logs.actions.posValidated', tone: 'green',  icon: CheckCircle },
+  RETURN_PROCESSED:           { labelKey: 'logs.actions.returnProcessed', tone: 'amber',  icon: RotateCcw },
+  STOCK_RESTORED:             { labelKey: 'logs.actions.stockRestored', tone: 'green',  icon: Boxes },
+  PACKAGED:                   { labelKey: 'logs.actions.packaged', tone: 'green',  icon: Package },
+  PACKAGING_UPDATED:          { labelKey: 'logs.actions.packagingUpdated', tone: 'blue',   icon: Package },
+  PACKAGING_REVERSED:         { labelKey: 'logs.actions.packagingReversed', tone: 'amber',  icon: Undo2 },
+  RETURN_TYPE_SET:            { labelKey: 'logs.actions.returnTypeSet', tone: 'amber',  icon: RotateCcw },
+  FINAL_OUTCOME_CHANGED:      { labelKey: 'logs.actions.finalOutcomeChanged', tone: 'indigo', icon: TrendingUp },
+  DAMAGED_STOCK_RECORDED:     { labelKey: 'logs.actions.damagedStockRecorded', tone: 'red',    icon: AlertTriangle },
+  REPLACEMENT_DEDUCTED:       { labelKey: 'logs.actions.replacementDeducted', tone: 'amber',  icon: Boxes },
+  WORKFLOW_STATUS_CHANGED:    { labelKey: 'logs.actions.workflowStatusChanged', tone: 'indigo', icon: RefreshCw },
+  AUTO_CANCELLED:             { labelKey: 'logs.actions.autoCancelled', tone: 'red',    icon: Ban },
+  POINTS_GRANTED:             { labelKey: 'logs.actions.pointsGranted', tone: 'purple', icon: Award },
+  POINTS_REVERSED:            { labelKey: 'logs.actions.pointsReversed', tone: 'amber',  icon: Award },
+  WC_PRODUCT_LINKED:          { labelKey: 'logs.actions.wcProductLinked', tone: 'sky',    icon: Link2 },
+  WC_PRODUCT_UNLINKED:        { labelKey: 'logs.actions.wcProductUnlinked', tone: 'slate',  icon: Unlink },
+  ORDER_STATUS_CHANGED:       { labelKey: 'logs.actions.orderStatusChanged', tone: 'indigo', icon: RefreshCw },
+  MANUAL_STATUS_OVERRIDE:     { labelKey: 'logs.actions.manualStatusOverride', tone: 'amber',  icon: ShieldAlert },
+  WC_CANCEL_SYNCED:           { labelKey: 'logs.actions.wcCancelSynced', tone: 'sky', icon: Globe },
+  WC_SYNC_RETRIED:            { labelKey: 'logs.actions.wcSyncRetried', tone: 'sky',    icon: RefreshCw },
+} as const satisfies Record<string, { labelKey: string; tone: LogTone; icon: LucideIcon }>;
 
+type LogActionMeta = (typeof LOG_META)[keyof typeof LOG_META];
+
+/** Called at render time, so the label follows the current language. */
 function logMeta(action: string, fallbackLabel?: string): { label: string; tone: LogTone; icon: LucideIcon } {
-  return LOG_META[action] ?? {
+  const meta = (LOG_META as Record<string, LogActionMeta | undefined>)[action];
+  if (meta) return { label: i18n.t(`orderDialogs:${meta.labelKey}`), tone: meta.tone, icon: meta.icon };
+  return {
     label: fallbackLabel || action.replace(/_/g, ' ').toLowerCase().replace(/^./, (c) => c.toUpperCase()),
     tone: 'slate',
     icon: History,
@@ -4655,6 +4700,57 @@ function humanizeKey(key: string): string {
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
 
+/** Translated labels for the detail keys the server writes most often. */
+const LOG_DETAIL_LABELS = {
+  reason: 'logs.keys.reason',
+  note: 'logs.keys.note',
+  message: 'logs.keys.message',
+  error: 'logs.keys.error',
+  error_message: 'logs.keys.error',
+  sync_error_message: 'logs.keys.syncError',
+  detail: 'logs.keys.details',
+  details: 'logs.keys.details',
+  comment: 'logs.keys.comment',
+  cancellation_reason: 'logs.keys.cancellationReason',
+  delay_reason: 'logs.keys.delayReason',
+  delay_date: 'logs.keys.delayDate',
+  return_reason: 'logs.keys.returnReason',
+  return_type: 'logs.keys.returnType',
+  items: 'logs.keys.items',
+  quantity: 'logs.keys.quantity',
+  total: 'logs.keys.total',
+  status: 'logs.keys.status',
+  wc_status: 'logs.keys.wcStatus',
+  local_status: 'logs.keys.localStatus',
+  attempt: 'logs.keys.attempt',
+  attempts: 'logs.keys.attempts',
+  points: 'logs.keys.points',
+  invoice_number: 'logs.keys.invoiceNumber',
+  invoice_date: 'logs.keys.invoiceDate',
+  employee_name: 'logs.keys.employee',
+  previous_employee_name: 'logs.keys.previousEmployee',
+  previous_user_name: 'logs.keys.previousUser',
+  payment_method: 'logs.keys.paymentMethod',
+  sales_channel_name: 'logs.keys.salesChannel',
+  pos_sales_channel_name: 'logs.keys.posChannel',
+  product_name: 'logs.keys.product',
+  unit_price: 'logs.keys.unitPrice',
+  discount_type: 'logs.keys.discountType',
+  discount_value: 'logs.keys.discountValue',
+  discount_total: 'logs.keys.discountTotal',
+  delivery_code: 'logs.keys.deliveryCode',
+  reference: 'logs.keys.reference',
+  in_store_pickup: 'logs.keys.inStorePickup',
+  warnings: 'logs.keys.warnings',
+  changes: 'logs.keys.changes',
+} as const;
+
+/** Detail key → label in the current language (unknown keys are humanized). */
+function logDetailLabel(key: string): string {
+  const labelKey = (LOG_DETAIL_LABELS as Record<string, (typeof LOG_DETAIL_LABELS)[keyof typeof LOG_DETAIL_LABELS] | undefined>)[key];
+  return labelKey ? i18n.t(`orderDialogs:${labelKey}`) : humanizeKey(key);
+}
+
 /** Humanize a status-like token, but leave free text (with spaces) untouched. */
 function humanizeToken(value: string): string {
   if (!value || value.includes(' ')) return value;
@@ -4665,13 +4761,13 @@ function humanizeToken(value: string): string {
 /** Render any JSON detail value as a compact, readable string. */
 function formatLogValue(value: unknown): string {
   if (value === null || value === undefined || value === '') return '—';
-  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+  if (typeof value === 'boolean') return value ? i18n.t('common:actions.yes') : i18n.t('common:actions.no');
   if (typeof value === 'number') return String(value);
   if (typeof value === 'string') {
     if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) {
       const d = new Date(value);
       if (!Number.isNaN(d.getTime())) {
-        return d.toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+        return formatDateTime(d, { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
       }
     }
     return humanizeToken(value);
@@ -4681,26 +4777,26 @@ function formatLogValue(value: unknown): string {
   }
   if (typeof value === 'object') {
     return Object.entries(value as Record<string, unknown>)
-      .map(([k, v]) => `${humanizeKey(k)}: ${formatLogValue(v)}`)
+      .map(([k, v]) => `${logDetailLabel(k)}: ${formatLogValue(v)}`)
       .join(' · ');
   }
   // Remaining primitives: bigint / symbol / function.
   return typeof value === 'bigint' ? value.toString() : '—';
 }
 
-/** Pairs of detail keys that represent a "before → after" transition. */
-const LOG_TRANSITIONS: ReadonlyArray<{ from: string; to: string; label: string }> = [
-  { from: 'old_order_status', to: 'new_order_status', label: 'Order status' },
-  { from: 'old_status',       to: 'new_status',       label: 'Status' },
-  { from: 'from_status',      to: 'to_status',        label: 'Status' },
-  { from: 'previous_status',  to: 'new_status',       label: 'Status' },
-  { from: 'old_wc_status',    to: 'new_wc_status',    label: 'WooCommerce status' },
-  { from: 'old_workflow',     to: 'new_workflow',     label: 'Workflow' },
-  { from: 'old_value',        to: 'new_value',        label: 'Value' },
-  { from: 'old',              to: 'new',              label: 'Change' },
-  { from: 'from',             to: 'to',               label: 'Change' },
-  { from: 'previous',         to: 'current',          label: 'Change' },
-];
+/** Pairs of detail keys that represent a "before → after" transition (labels are translation keys). */
+const LOG_TRANSITIONS = [
+  { from: 'old_order_status', to: 'new_order_status', labelKey: 'logs.transitions.orderStatus' },
+  { from: 'old_status',       to: 'new_status',       labelKey: 'logs.transitions.status' },
+  { from: 'from_status',      to: 'to_status',        labelKey: 'logs.transitions.status' },
+  { from: 'previous_status',  to: 'new_status',       labelKey: 'logs.transitions.status' },
+  { from: 'old_wc_status',    to: 'new_wc_status',    labelKey: 'logs.transitions.wcStatus' },
+  { from: 'old_workflow',     to: 'new_workflow',     labelKey: 'logs.transitions.workflow' },
+  { from: 'old_value',        to: 'new_value',        labelKey: 'logs.transitions.value' },
+  { from: 'old',              to: 'new',              labelKey: 'logs.transitions.change' },
+  { from: 'from',             to: 'to',               labelKey: 'logs.transitions.change' },
+  { from: 'previous',         to: 'current',          labelKey: 'logs.transitions.change' },
+] as const;
 
 /** Detail keys best shown as a free-text block rather than a one-line row. */
 const LOG_TEXT_KEYS = new Set([
@@ -4711,20 +4807,22 @@ const LOG_TEXT_KEYS = new Set([
 /** A clear WooCommerce sync-status pill for sync-related entries (or any entry whose details carry a sync_status). */
 function syncPillFor(log: OrderLogEntry): { label: string; tone: LogTone; icon: LucideIcon } | null {
   switch (log.action) {
-    case 'SYNC_RECEIVED':   return { label: 'Synced from WooCommerce', tone: 'green', icon: CheckCircle };
-    case 'SYNC_FAILED':     return { label: 'Sync failed', tone: 'red', icon: XCircle };
-    case 'WC_CANCEL_SYNCED':return { label: 'Cancellation pushed to WooCommerce', tone: 'sky', icon: Globe };
-    case 'WC_SYNC_RETRIED': return { label: 'Sync retried', tone: 'sky', icon: RefreshCw };
-    case 'WOOCOMMERCE_STATUS_CHANGED': return { label: 'WooCommerce updated', tone: 'sky', icon: Globe };
+    case 'SYNC_RECEIVED':   return { label: i18n.t('orderDialogs:logs.actions.syncReceived'), tone: 'green', icon: CheckCircle };
+    case 'SYNC_FAILED':     return { label: i18n.t('orderDialogs:logs.actions.syncFailed'), tone: 'red', icon: XCircle };
+    case 'WC_CANCEL_SYNCED':return { label: i18n.t('orderDialogs:logs.pills.cancelPushed'), tone: 'sky', icon: Globe };
+    case 'WC_SYNC_RETRIED': return { label: i18n.t('orderDialogs:logs.pills.syncRetried'), tone: 'sky', icon: RefreshCw };
+    case 'WOOCOMMERCE_STATUS_CHANGED': return { label: i18n.t('orderDialogs:logs.pills.wcUpdated'), tone: 'sky', icon: Globe };
     default: break;
   }
+  // Reads the server's sync_status code (not display text), so this stays
+  // correct whatever the interface language.
   const ss = log.details?.sync_status;
   if (typeof ss === 'string' && ss) {
     const norm = ss.toLowerCase();
-    if (norm.includes('fail')) return { label: 'Sync failed', tone: 'red', icon: XCircle };
-    if (norm.includes('pending') || norm.includes('queue')) return { label: 'Pending sync', tone: 'amber', icon: Clock };
+    if (norm.includes('fail')) return { label: i18n.t('orderDialogs:logs.actions.syncFailed'), tone: 'red', icon: XCircle };
+    if (norm.includes('pending') || norm.includes('queue')) return { label: i18n.t('orderDialogs:logs.pills.pending'), tone: 'amber', icon: Clock };
     if (norm.includes('sync') || norm.includes('success') || norm.includes('done') || norm.includes('complete')) {
-      return { label: 'Synced', tone: 'green', icon: CheckCircle };
+      return { label: i18n.t('orderDialogs:logs.pills.synced'), tone: 'green', icon: CheckCircle };
     }
   }
   return null;
@@ -4743,16 +4841,17 @@ function SyncPill({ pill }: Readonly<{ pill: { label: string; tone: LogTone; ico
 
 /** Human-readable rendering of a log entry's `details` blob (never raw JSON). */
 function LogDetails({ details, hideKeys }: Readonly<{ details: Record<string, unknown>; hideKeys?: Set<string> }>) {
+  const { t } = useTranslation('orderDialogs');
   const present = (k: string) => k in details && details[k] !== null && details[k] !== undefined && details[k] !== '';
 
   const consumed = new Set<string>(hideKeys ?? []);
   const transitions: Array<{ label: string; from: unknown; to: unknown }> = [];
-  for (const t of LOG_TRANSITIONS) {
-    if (consumed.has(t.from) || consumed.has(t.to)) continue;
-    if (present(t.from) && present(t.to)) {
-      transitions.push({ label: t.label, from: details[t.from], to: details[t.to] });
-      consumed.add(t.from);
-      consumed.add(t.to);
+  for (const tr of LOG_TRANSITIONS) {
+    if (consumed.has(tr.from) || consumed.has(tr.to)) continue;
+    if (present(tr.from) && present(tr.to)) {
+      transitions.push({ label: t(tr.labelKey), from: details[tr.from], to: details[tr.to] });
+      consumed.add(tr.from);
+      consumed.add(tr.to);
     }
   }
 
@@ -4764,15 +4863,15 @@ function LogDetails({ details, hideKeys }: Readonly<{ details: Record<string, un
 
   return (
     <div className="mt-2 space-y-1.5 rounded-lg border bg-muted/40 px-2.5 py-2">
-      {transitions.map((t) => (
-        <div key={`t-${t.label}`} className="flex flex-wrap items-center gap-1.5 text-[11px]">
-          <span className="text-muted-foreground">{t.label}</span>
+      {transitions.map((tr) => (
+        <div key={`t-${tr.label}`} className="flex flex-wrap items-center gap-1.5 text-[11px]">
+          <span className="text-muted-foreground">{tr.label}</span>
           <span className="rounded bg-background px-1.5 py-0.5 font-medium text-muted-foreground line-through decoration-muted-foreground/40">
-            {formatLogValue(t.from)}
+            {formatLogValue(tr.from)}
           </span>
           <ArrowRight className="size-3 text-muted-foreground" />
           <span className="rounded bg-primary/10 px-1.5 py-0.5 font-semibold text-foreground">
-            {formatLogValue(t.to)}
+            {formatLogValue(tr.to)}
           </span>
         </div>
       ))}
@@ -4781,7 +4880,7 @@ function LogDetails({ details, hideKeys }: Readonly<{ details: Record<string, un
         if (asText) {
           return (
             <div key={k} className="text-[11px]">
-              <span className="text-muted-foreground">{humanizeKey(k)}</span>
+              <span className="text-muted-foreground">{logDetailLabel(k)}</span>
               <p className="mt-0.5 whitespace-pre-wrap break-words rounded bg-background px-2 py-1 text-foreground">
                 {formatLogValue(v)}
               </p>
@@ -4790,7 +4889,7 @@ function LogDetails({ details, hideKeys }: Readonly<{ details: Record<string, un
         }
         return (
           <div key={k} className="flex items-start justify-between gap-3 text-[11px]">
-            <span className="shrink-0 text-muted-foreground">{humanizeKey(k)}</span>
+            <span className="shrink-0 text-muted-foreground">{logDetailLabel(k)}</span>
             <span className="break-words text-right font-medium text-foreground">{formatLogValue(v)}</span>
           </div>
         );
@@ -4802,7 +4901,7 @@ function LogDetails({ details, hideKeys }: Readonly<{ details: Record<string, un
 function formatLogTime(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString('en-GB', {
+  return formatDateTime(d, {
     day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
   });
 }
@@ -4816,22 +4915,23 @@ interface LogsDialogProps {
 }
 
 export function LogsDialog({ open, onOpenChange, orderNumber, logs, isLoading }: Readonly<LogsDialogProps>) {
+  const { t } = useTranslation('orderDialogs');
   return (
     <ResponsiveSheet
       open={open}
       onOpenChange={onOpenChange}
-      title={`Activity — ${orderNumber ?? ''}`}
-      description="A timeline of everything that happened to this order."
+      title={t('logs.title', { number: orderNumber ?? '' })}
+      description={t('logs.description')}
     >
       {isLoading ? (
         <div className="flex flex-col items-center justify-center gap-2 py-12">
           <Loader2 className="size-5 animate-spin text-muted-foreground" />
-          <p className="text-xs text-muted-foreground">Loading activity…</p>
+          <p className="text-xs text-muted-foreground">{t('logs.loading')}</p>
         </div>
       ) : logs.length === 0 ? (
         <div className="space-y-2 py-12 text-center">
           <History className="mx-auto size-6 text-muted-foreground/30" />
-          <p className="text-sm text-muted-foreground">No activity recorded yet</p>
+          <p className="text-sm text-muted-foreground">{t('logs.empty')}</p>
         </div>
       ) : (
         <div className="relative pl-1">
@@ -4859,7 +4959,7 @@ export function LogsDialog({ open, onOpenChange, orderNumber, logs, isLoading }:
                     <p className="mt-0.5 text-[11px] text-muted-foreground">
                       {formatLogTime(log.created_at)}
                       {' · '}
-                      <span className="font-medium text-foreground">{log.user_name || 'System'}</span>
+                      <span className="font-medium text-foreground">{log.user_name || t('logs.system')}</span>
                     </p>
                     <LogDetails details={log.details} hideKeys={hideKeys} />
                   </div>
@@ -4886,10 +4986,11 @@ interface MessageAlertProps {
 }
 
 export function MessageAlert({ open, onOpenChange, message, type, details }: Readonly<MessageAlertProps>) {
+  const { t } = useTranslation('orderDialogs');
   const theme = {
-    success: { ring: 'bg-emerald-100', icon: <CheckCircle className="size-5 text-emerald-600" />, title: 'Success' },
-    error:   { ring: 'bg-red-100',     icon: <XCircle className="size-5 text-red-600" />,          title: 'Error' },
-    warning: { ring: 'bg-amber-100',   icon: <AlertTriangle className="size-5 text-amber-600" />,  title: 'Completed with errors' },
+    success: { ring: 'bg-emerald-100', icon: <CheckCircle className="size-5 text-emerald-600" />, title: t('message.success') },
+    error:   { ring: 'bg-red-100',     icon: <XCircle className="size-5 text-red-600" />,          title: t('message.error') },
+    warning: { ring: 'bg-amber-100',   icon: <AlertTriangle className="size-5 text-amber-600" />,  title: t('message.warning') },
   }[type];
   const hasDetails = !!details?.length;
   return (
@@ -4915,7 +5016,7 @@ export function MessageAlert({ open, onOpenChange, message, type, details }: Rea
           </div>
         )}
         <AlertDialogFooter className="justify-center sm:justify-center">
-          <AlertDialogAction onClick={() => onOpenChange(false)} className="min-w-[80px] h-8 text-sm">OK</AlertDialogAction>
+          <AlertDialogAction onClick={() => onOpenChange(false)} className="min-w-[80px] h-8 text-sm">{t('channelStock.ok')}</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

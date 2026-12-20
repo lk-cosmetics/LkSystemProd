@@ -12,6 +12,7 @@ Every query is scoped to ``request.user`` so a user can only ever see or mutate
 their own inbox rows — there is no way to read or touch another user's state.
 """
 
+from django.utils.translation import gettext as _
 from django.utils import timezone
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
@@ -66,7 +67,7 @@ class NotificationViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
         """Mark a single inbox item read (idempotent, current user only)."""
         qs = NotificationRecipient.objects.filter(pk=pk, user=request.user)
         if not qs.exists():
-            return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
+            return Response({'detail': _('Not found.')}, status=status.HTTP_404_NOT_FOUND)
         qs.filter(is_read=False).update(is_read=True, read_at=timezone.now())
         return Response({'id': int(pk), 'is_read': True})
 

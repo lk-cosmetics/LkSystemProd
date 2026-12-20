@@ -10,6 +10,7 @@ import { Loader2, RefreshCw, Check, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
+import { useTranslation } from 'react-i18next';
 
 export type SyncState = 'idle' | 'loading' | 'success' | 'error';
 
@@ -19,7 +20,7 @@ export interface SyncButtonProps extends Omit<
 > {
   /** The current sync state */
   state?: SyncState;
-  /** Label text for idle state */
+  /** Label text for idle state (default: translated "Sync with WooCommerce") */
   idleLabel?: string;
   /** Label text for loading state */
   loadingLabel?: string;
@@ -51,25 +52,34 @@ export interface SyncButtonProps extends Omit<
 
 export function SyncButton({
   state: externalState,
-  idleLabel = 'Sync with WooCommerce',
-  loadingLabel = 'Syncing...',
-  successLabel = 'Synced!',
-  errorLabel = 'Sync Failed',
+  idleLabel,
+  loadingLabel,
+  successLabel,
+  errorLabel,
   idleIcon,
   feedbackDuration = 2000,
   onSync,
   onSuccess,
   onError,
   showToast = true,
-  successToastMessage = 'Data synchronized successfully',
-  errorToastMessage = 'Failed to synchronize data',
+  successToastMessage,
+  errorToastMessage,
   variant = 'default',
   size = 'default',
   className,
   disabled,
   ...props
 }: Readonly<SyncButtonProps>) {
+  const { t } = useTranslation('nav');
   const [internalState, setInternalState] = React.useState<SyncState>('idle');
+
+  // Defaults follow the interface language; an explicit prop still wins.
+  const idleText = idleLabel ?? t('sync.idle');
+  const loadingText = loadingLabel ?? t('sync.loading');
+  const successText = successLabel ?? t('sync.success');
+  const errorText = errorLabel ?? t('sync.error');
+  const successToastText = successToastMessage ?? t('sync.successToast');
+  const errorToastText = errorToastMessage ?? t('sync.errorToast');
 
   // Use external state if provided, otherwise use internal state
   const state = externalState ?? internalState;
@@ -90,7 +100,7 @@ export function SyncButton({
       }
 
       if (showToast) {
-        toast.success(successToastMessage);
+        toast.success(successToastText);
       }
 
       onSuccess?.();
@@ -107,10 +117,10 @@ export function SyncButton({
       }
 
       if (showToast) {
-        toast.error(errorToastMessage);
+        toast.error(errorToastText);
       }
 
-      onError?.(error instanceof Error ? error : new Error('Sync failed'));
+      onError?.(error instanceof Error ? error : new Error(t('sync.error')));
 
       // Reset to idle after feedback duration
       if (!isControlled) {
@@ -126,9 +136,10 @@ export function SyncButton({
     onSuccess,
     onError,
     showToast,
-    successToastMessage,
-    errorToastMessage,
+    successToastText,
+    errorToastText,
     feedbackDuration,
+    t,
   ]);
 
   const getIcon = () => {
@@ -147,13 +158,13 @@ export function SyncButton({
   const getLabel = () => {
     switch (state) {
       case 'loading':
-        return loadingLabel;
+        return loadingText;
       case 'success':
-        return successLabel;
+        return successText;
       case 'error':
-        return errorLabel;
+        return errorText;
       default:
-        return idleLabel;
+        return idleText;
     }
   };
 

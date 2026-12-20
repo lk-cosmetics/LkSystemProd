@@ -4,6 +4,7 @@ Custom user model with matricule as USERNAME_FIELD.
 Supports multi-brand access within a single company.
 """
 
+from django.utils.translation import gettext_lazy as _
 from django.db import models
 from django.contrib.auth.models import AbstractUser, BaseUserManager
 from django.core.validators import RegexValidator
@@ -75,7 +76,7 @@ class User(AbstractUser):
         validators=[
             RegexValidator(
                 regex=r'^[A-Z0-9\-]+$',
-                message='Matricule must contain only uppercase letters, numbers, and hyphens'
+                message=_('Matricule must contain only uppercase letters, numbers, and hyphens')
             )
         ]
     )

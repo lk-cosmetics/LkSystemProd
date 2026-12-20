@@ -11,6 +11,7 @@ updated user payload. The frontend swaps the tokens and purges its cache.
 
 from __future__ import annotations
 
+from django.utils.translation import gettext as _
 from drf_spectacular.utils import extend_schema, OpenApiResponse
 from rest_framework import serializers, status
 from rest_framework.permissions import IsAuthenticated
@@ -141,7 +142,7 @@ class SwitchWorkspaceView(APIView):
             )
         except (TypeError, ValueError):
             return Response(
-                {'detail': 'Invalid company_id or brand_id.'},
+                {'detail': _('Invalid company_id or brand_id.')},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 

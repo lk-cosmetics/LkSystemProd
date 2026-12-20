@@ -1,5 +1,6 @@
 """Auditable daily POS cash-register sessions and financial summaries."""
 
+from django.utils.translation import gettext as _
 from datetime import datetime, time, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -24,9 +25,9 @@ def money(value, *, field="amount") -> Decimal:
     try:
         result = Decimal(str(value)).quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP)
     except (InvalidOperation, TypeError, ValueError) as exc:
-        raise CashSessionError(f"{field} must be a valid amount.") from exc
+        raise CashSessionError(_("%(field)s must be a valid amount.") % {"field": field}) from exc
     if result < ZERO:
-        raise CashSessionError(f"{field} cannot be negative.")
+        raise CashSessionError(_("%(field)s cannot be negative.") % {"field": field})
     return result
 
 
@@ -199,7 +200,7 @@ class CashSessionService:
         )
         if session.status == CashSession.Status.CLOSED:
             raise CashSessionError(
-                "La caisse du jour est clôturée. Aucune nouvelle opération financière n'est autorisée."
+                _("Today's cash register is closed. No new financial operation is allowed.")
             )
         return session
 
@@ -210,7 +211,7 @@ class CashSessionService:
         session = cls.ensure_open(channel, actor=actor)
         session = CashSession.objects.select_for_update().get(pk=session.pk)
         if session.opening_cash_set:
-            raise CashSessionError("Le fond de caisse a déjà été confirmé pour cette journée.")
+            raise CashSessionError(_("The opening float has already been confirmed for this day."))
         session.opening_cash = amount
         session.opening_cash_set = True
         session.opened_at = timezone.now()
@@ -227,9 +228,9 @@ class CashSessionService:
             "sales_channel", "sales_channel__brand",
         ).get(pk=session.pk)
         if session.status == CashSession.Status.CLOSED:
-            raise CashSessionError("Cette caisse est déjà clôturée.")
+            raise CashSessionError(_("This cash register is already closed."))
         if session.business_date != cls.business_date():
-            raise CashSessionError("Seule la caisse du jour peut être clôturée.")
+            raise CashSessionError(_("Only today's cash register can be closed."))
 
         actual = money(actual_cash, field="closing_cash_actual")
         summary = cls.summarize(

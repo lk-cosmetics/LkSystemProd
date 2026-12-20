@@ -15,6 +15,7 @@ through ``/api/v1/partner-attachments/{id}/download/`` only.
 
 from __future__ import annotations
 
+from django.utils.translation import gettext as _, gettext_lazy
 import io
 import os
 
@@ -33,25 +34,25 @@ MAX_PER_PARENT = 10
 MAX_PIXELS = 50_000_000
 MAX_SIDE = 2000
 JPEG_QUALITY = 82
-ACCEPTED = 'Only JPEG, PNG, WebP images or PDF files are accepted.'
+ACCEPTED = gettext_lazy('Only JPEG, PNG, WebP images or PDF files are accepted.')
 
 
 def store_attachment(upload, *, company_id: int, actor, document=None, payment=None) -> PartnerAttachment:
     """Check, compress and save one uploaded file for a document or a payment."""
     if upload is None:
-        raise PartnerError('Choose a file to upload.', 'file')
+        raise PartnerError(_('Choose a file to upload.'), 'file')
     original_size = upload.size
     head = upload.read(5)
     upload.seek(0)
     base = _base_name(upload.name)
     if head == b'%PDF-':
         if original_size > MAX_PDF_BYTES:
-            raise PartnerError('A PDF must be 10 MB or less.', 'file')
+            raise PartnerError(_('A PDF must be 10 MB or less.'), 'file')
         content = ContentFile(upload.read())
         name, content_type = f'{base}.pdf', 'application/pdf'
     else:
         if original_size > MAX_IMAGE_BYTES:
-            raise PartnerError('An image must be 15 MB or less.', 'file')
+            raise PartnerError(_('An image must be 15 MB or less.'), 'file')
         content = ContentFile(_compress_image(upload))
         name, content_type = f'{base}.jpg', 'image/jpeg'
 
@@ -64,7 +65,7 @@ def store_attachment(upload, *, company_id: int, actor, document=None, payment=N
             PartnerPayment.objects.select_for_update().filter(pk=payment.pk).first()
             existing = PartnerAttachment.objects.filter(payment=payment).count()
         if existing >= MAX_PER_PARENT:
-            raise PartnerError(f'At most {MAX_PER_PARENT} files can be attached here. Delete one first.', 'file')
+            raise PartnerError(_('At most %(count)s files can be attached here. Delete one first.') % {'count': MAX_PER_PARENT}, 'file')
         attachment = PartnerAttachment(
             company_id=company_id, document=document, payment=payment,
             original_name=name, content_type=content_type,
@@ -91,9 +92,9 @@ def _compress_image(upload) -> bytes:
     try:
         with Image.open(upload) as source:
             if source.format not in ('JPEG', 'PNG', 'WEBP'):
-                raise PartnerError(ACCEPTED, 'file')
+                raise PartnerError(str(ACCEPTED), 'file')
             if source.width * source.height > MAX_PIXELS:
-                raise PartnerError('This image has too many pixels. Send a smaller photo or a PDF.', 'file')
+                raise PartnerError(_('This image has too many pixels. Send a smaller photo or a PDF.'), 'file')
             image = ImageOps.exif_transpose(source)
             if image.mode in ('RGBA', 'LA') or (image.mode == 'P' and 'transparency' in image.info):
                 rgba = image.convert('RGBA')
@@ -108,4 +109,4 @@ def _compress_image(upload) -> bytes:
     except PartnerError:
         raise
     except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError, SyntaxError):
-        raise PartnerError(ACCEPTED, 'file')
+        raise PartnerError(str(ACCEPTED), 'file')

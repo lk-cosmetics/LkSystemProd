@@ -1,11 +1,15 @@
 import { IconCheck, IconLanguage } from '@tabler/icons-react';
 import { useTranslation } from 'react-i18next';
 import {
+  DropdownMenu,
+  DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { Button } from '@/components/ui/button';
 import { LANGUAGE_NAMES, LANGUAGES } from '@/i18n';
 import { useLanguage } from '@/i18n/userLanguage';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -31,6 +35,35 @@ export function LanguageSubMenu() {
         ))}
       </DropdownMenuSubContent>
     </DropdownMenuSub>
+  );
+}
+
+/** Compact switch for the top bar: "FR" / "EN", opens the two choices. */
+export function LanguageHeaderMenu() {
+  const { t } = useTranslation();
+  const [language, setLanguage] = useLanguage();
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-9 gap-1.5 px-2 font-medium"
+          aria-label={`${t('language.label')} : ${LANGUAGE_NAMES[language]}`}
+        >
+          <IconLanguage className="size-5" />
+          <span className="text-xs uppercase">{language}</span>
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-40">
+        {LANGUAGES.map(code => (
+          <DropdownMenuItem key={code} lang={code} onClick={() => void setLanguage(code)}>
+            <span className="flex-1">{LANGUAGE_NAMES[code]}</span>
+            {code === language && <IconCheck className="size-4" />}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

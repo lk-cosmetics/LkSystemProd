@@ -3,6 +3,7 @@
  * says what happens, and takes an optional reason for the audit log.
  */
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Trash2 } from 'lucide-react';
 
 import {
@@ -23,6 +24,7 @@ export function OrderDeleteDialog({
   onOpenChange: (open: boolean) => void;
   onConfirm: (reason: string) => void;
 }>) {
+  const { t } = useTranslation('orderDialogs');
   const [reason, setReason] = useState('');
   useEffect(() => { if (open) setReason(''); }, [open]);
 
@@ -30,29 +32,28 @@ export function OrderDeleteDialog({
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogContent className="sm:max-w-md">
         <AlertDialogHeader>
-          <AlertDialogTitle>Delete order {orderNumber}?</AlertDialogTitle>
+          <AlertDialogTitle>{t('deleteDialog.title', { number: orderNumber ?? '' })}</AlertDialogTitle>
           <AlertDialogDescription>
-            The order disappears from every list and report. A manager can restore it later with
-            the &ldquo;Include deleted orders&rdquo; filter.
+            {t('deleteDialog.description')}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <div className="space-y-1.5">
-          <Label htmlFor="order-delete-reason" className="text-xs font-medium">Reason (optional)</Label>
+          <Label htmlFor="order-delete-reason" className="text-xs font-medium">{t('returns.reasonLabel')}</Label>
           <Input
             id="order-delete-reason"
             value={reason}
             onChange={e => setReason(e.target.value)}
-            placeholder="Duplicate, test order, spam…"
+            placeholder={t('deleteDialog.reasonPlaceholder')}
             className="h-9"
           />
         </div>
         <AlertDialogFooter>
-          <AlertDialogCancel>Keep order</AlertDialogCancel>
+          <AlertDialogCancel>{t('deleteDialog.keep')}</AlertDialogCancel>
           <AlertDialogAction
             className="gap-1.5 bg-destructive text-white hover:bg-destructive/90"
             onClick={() => onConfirm(reason.trim())}
           >
-            <Trash2 className="size-4" /> Delete order
+            <Trash2 className="size-4" /> {t('deleteDialog.confirm')}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

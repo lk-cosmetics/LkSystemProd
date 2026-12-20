@@ -2,6 +2,7 @@
 LkSystem RBAC — API Serializers.
 """
 
+from django.utils.translation import gettext as _
 from django.contrib.auth import get_user_model
 from rest_framework import serializers
 
@@ -18,6 +19,16 @@ class AppPermissionSerializer(serializers.ModelSerializer):
         fields = ['id', 'codename', 'name', 'category', 'description']
         read_only_fields = ['id']
 
+    def to_representation(self, instance):
+        # Name and description are seeded in English from ``SEED_PERMISSIONS``
+        # (marked with ``gettext_noop``): show them in the request language.
+        # Text missing from the catalogue comes back unchanged.
+        data = super().to_representation(instance)
+        for field in ('name', 'description'):
+            if data.get(field):
+                data[field] = _(data[field])
+        return data
+
 
 class PermissionByCategorySerializer(serializers.Serializer):
     """Groups permissions by category for the UI."""
@@ -26,6 +37,14 @@ class PermissionByCategorySerializer(serializers.Serializer):
 
 
 # ── Role ────────────────────────────────────────────────────────────────
+
+def _role_description(text):
+    """Built-in roles (and each company's copies of them) are seeded with an
+    English description from ``SEED_ROLES`` (marked with ``gettext_noop``):
+    show it in the request language. Text typed by a user is not in the
+    catalogue and comes back unchanged."""
+    return _(text) if text else text
+
 
 class RoleListSerializer(serializers.ModelSerializer):
     """Lightweight serializer for list views."""
@@ -56,6 +75,11 @@ class RoleListSerializer(serializers.ModelSerializer):
     def get_requires_sales_point(self, obj) -> bool:
         from apps.rbac.services import role_requires_sales_point
         return role_requires_sales_point(obj)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data['description'] = _role_description(data.get('description'))
+        return data
 
 
 class RoleDetailSerializer(serializers.ModelSerializer):
@@ -89,12 +113,24 @@ class RoleDetailSerializer(serializers.ModelSerializer):
         valid = {p['key'] for p in get_page_definitions()}
         return sorted({k for k in value if k in valid})
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data['description'] = _role_description(data.get('description'))
+        return data
+
+    def validate_description(self, value):
+        # A seeded description is shown translated: saved back as shown,
+        # keep the English source so every language still finds it.
+        if self.instance and value == _role_description(self.instance.description):
+            return self.instance.description
+        return value
+
     def validate_name(self, value):
         # Prevent renaming system roles
         if self.instance and self.instance.is_system:
             if self.instance.name != value:
                 raise serializers.ValidationError(
-                    'System roles cannot be renamed.'
+                    _('System roles cannot be renamed.')
                 )
         return value
 
@@ -158,12 +194,12 @@ class AssignRoleSerializer(serializers.Serializer):
 
     def validate_user_id(self, value):
         if not User.objects.filter(id=value).exists():
-            raise serializers.ValidationError('User not found.')
+            raise serializers.ValidationError(_('User not found.'))
         return value
 
     def validate_role_id(self, value):
         if not Role.objects.filter(id=value).exists():
-            raise serializers.ValidationError('Role not found.')
+            raise serializers.ValidationError(_('Role not found.'))
         return value
 
     def validate(self, data):
@@ -172,8 +208,8 @@ class AssignRoleSerializer(serializers.Serializer):
         set_fields = [f for f in scope_fields if data.get(f)]
         if len(set_fields) > 1:
             raise serializers.ValidationError(
-                'Provide at most one scope: company_id, brand_id, '
-                'or sales_channel_id.'
+                _('Provide at most one scope: company_id, brand_id, '
+                  'or sales_channel_id.')
             )
         return data
 
@@ -184,7 +220,7 @@ class RevokeRoleSerializer(serializers.Serializer):
 
     def validate_assignment_id(self, value):
         if not UserRole.objects.filter(id=value).exists():
-            raise serializers.ValidationError('Assignment not found.')
+            raise serializers.ValidationError(_('Assignment not found.'))
         return value
 
 

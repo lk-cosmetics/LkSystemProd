@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { IconAlertTriangle, IconChartLine, IconRefresh } from '@tabler/icons-react';
 import { useIsFetching, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -43,6 +44,7 @@ import { PERIOD_OPTIONS, daysAgoInput, fmtLongDate, todayInput } from './utils';
 const BICharts = memo(RawBICharts);
 
 export function BIDashboardPage() {
+  const { t } = useTranslation(['dashboard', 'common']);
   const currentUser = useAuthStore(state => state.user);
   const isPlatformAdmin = isPlatformAdminUser(currentUser);
 
@@ -59,8 +61,10 @@ export function BIDashboardPage() {
   const effectiveCompanyId = currentUser?.company_id ?? null;
   const effectiveBrandId = currentUser?.current_brand_id ?? null;
   const workspaceLabel = currentUser?.company_name
-    ? `${currentUser.company_name}${effectiveBrandId ? ' - Active brand' : ' - All brands'}`
-    : effectiveBrandId ? 'Active brand workspace' : 'Current workspace';
+    ? effectiveBrandId
+      ? t('workspace.companyActiveBrand', { company: currentUser.company_name })
+      : t('workspace.companyAllBrands', { company: currentUser.company_name })
+    : effectiveBrandId ? t('workspace.activeBrand') : t('workspace.current');
 
   // Validate the custom range strictly. The backend silently falls back to
   // 30d when ``start_date`` / ``end_date`` don't parse as ``YYYY-MM-DD``,
@@ -152,8 +156,8 @@ export function BIDashboardPage() {
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <IconChartLine className="size-5 text-primary" />
-            <h1 className="text-xl font-semibold tracking-tight">Executive dashboard</h1>
-            <Badge variant="secondary" className="text-[10px]">Live</Badge>
+            <h1 className="text-xl font-semibold tracking-tight">{t('header.title')}</h1>
+            <Badge variant="secondary" className="text-[10px]">{t('header.live')}</Badge>
           </div>
           {summaryQ.data ? (
             <p className="mt-1 text-xs text-muted-foreground">
@@ -161,7 +165,7 @@ export function BIDashboardPage() {
             </p>
           ) : (
             <p className="mt-1 text-xs text-muted-foreground">
-              Near real-time view, refreshes every 30 s while the tab is active.
+              {t('header.liveHint')}
             </p>
           )}
           <div className="mt-2 flex flex-wrap gap-2">
@@ -173,14 +177,14 @@ export function BIDashboardPage() {
 
         <div className="flex flex-wrap items-end gap-2">
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] font-medium text-muted-foreground">Period</label>
+            <label className="text-[11px] font-medium text-muted-foreground">{t('header.period')}</label>
             <Select value={period} onValueChange={v => setPeriod(v as BIPeriod)}>
               <SelectTrigger className="h-9 w-[160px]">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 {PERIOD_OPTIONS.map(o => (
-                  <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                  <SelectItem key={o.value} value={o.value}>{t(o.labelKey)}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
@@ -189,18 +193,18 @@ export function BIDashboardPage() {
           {period === 'custom' && (
             <>
               <div className="flex flex-col gap-1">
-                <label className="text-[11px] font-medium text-muted-foreground">From</label>
+                <label className="text-[11px] font-medium text-muted-foreground">{t('header.from')}</label>
                 <Input
                   type="date"
                   value={startDate}
                   max={endDate || undefined}
                   onChange={e => setStartDate(e.target.value)}
                   className="h-9 w-[160px]"
-                  aria-label="Custom range start date"
+                  aria-label={t('header.startDateLabel')}
                 />
               </div>
               <div className="flex flex-col gap-1">
-                <label className="text-[11px] font-medium text-muted-foreground">To</label>
+                <label className="text-[11px] font-medium text-muted-foreground">{t('header.to')}</label>
                 <Input
                   type="date"
                   value={endDate}
@@ -208,7 +212,7 @@ export function BIDashboardPage() {
                   max={todayInput()}
                   onChange={e => setEndDate(e.target.value)}
                   className="h-9 w-[160px]"
-                  aria-label="Custom range end date"
+                  aria-label={t('header.endDateLabel')}
                 />
               </div>
             </>
@@ -220,10 +224,10 @@ export function BIDashboardPage() {
             className="h-9 gap-1.5 self-end"
             onClick={refetchAll}
             disabled={isFetchingBI}
-            aria-label="Refresh dashboard"
+            aria-label={t('header.refreshLabel')}
           >
             <IconRefresh className={`size-4 ${isFetchingBI ? 'animate-spin' : ''}`} />
-            Refresh
+            {t('common:actions.refresh')}
           </Button>
         </div>
       </div>
@@ -240,22 +244,22 @@ export function BIDashboardPage() {
       {!isPlatformAdmin && !effectiveCompanyId ? (
         <div className="px-4 lg:px-6">
           <div className="rounded-md border bg-muted/30 px-4 py-8 text-center text-sm text-muted-foreground">
-            You don't have any company assigned yet. Please contact your administrator.
+            {t('states.noCompany')}
           </div>
         </div>
       ) : period === 'custom' && !customValid ? (
         <div className="px-4 lg:px-6">
           <div className="rounded-md border bg-muted/30 px-4 py-8 text-center text-sm text-muted-foreground">
-            Pick a valid date range — the end date must be on or after the start date.
+            {t('states.invalidRange')}
           </div>
         </div>
       ) : allErrored && !initialLoading ? (
         <div className="px-4 lg:px-6">
           <div className="flex flex-col items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-4 py-8 text-center text-destructive">
             <IconAlertTriangle className="size-6" />
-            <p className="text-sm font-medium">Dashboard is unreachable.</p>
+            <p className="text-sm font-medium">{t('states.unreachable')}</p>
             <Button variant="outline" size="sm" onClick={refetchAll}>
-              Retry
+              {t('common:actions.retry')}
             </Button>
           </div>
         </div>

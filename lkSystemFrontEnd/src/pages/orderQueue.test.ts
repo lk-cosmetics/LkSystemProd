@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 
+import { applyLanguage } from '@/i18n';
 import {
   DEFAULT_LIFO_ORDERING,
   DELAY_DATE_ORDERING,
@@ -15,6 +16,9 @@ import {
   orderingLabel,
   toggleColumnOrdering,
 } from './orderQueue';
+
+// The assertions below read the English labels.
+beforeAll(() => applyLanguage('en'));
 
 describe('order queue defaults', () => {
   it('uses the backend orderings the API accepts', () => {

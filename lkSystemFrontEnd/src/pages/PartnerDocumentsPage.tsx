@@ -5,6 +5,7 @@
  * (`?edit=new`, `?edit=12`).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
 import { FileText, Loader2, Plus, RefreshCw, Search, Truck } from 'lucide-react';
 import { toast } from 'sonner';
@@ -19,13 +20,14 @@ import {
 } from '@/components/partners/DocumentEditor';
 import { DocumentList } from '@/components/partners/DocumentList';
 import { DocumentSheet } from '@/components/partners/DocumentSheet';
-import { DOCUMENT_COPY } from '@/components/partners/documentCopy';
+import { DOCUMENT_COPY, copyKind } from '@/components/partners/documentCopy';
 import { TaxSettingsSheet } from '@/components/partners/TaxSettingsSheet';
 import { EmptyState, Figure, ListSkeleton, LoadError, Pager, Segmented } from '@/components/partners/partner-ui';
 import { num } from '@/components/partners/format';
 import { usePartnerSettings } from '@/components/partners/usePartnerSettings';
 import { panelId, useUrlPanel } from '@/components/partners/useUrlPanel';
 import { hasPermission } from '@/hooks/useAuth';
+import i18n from '@/i18n';
 import { cn } from '@/lib/utils';
 import {
   formatDt,
@@ -45,14 +47,8 @@ const PAGE_SIZE = 25;
 
 type View = 'all' | 'open' | 'overdue' | 'paid' | 'draft' | 'cancelled';
 
-const VIEWS: { value: View; label: string }[] = [
-  { value: 'all', label: 'All' },
-  { value: 'open', label: 'To settle' },
-  { value: 'overdue', label: 'Overdue' },
-  { value: 'paid', label: 'Paid' },
-  { value: 'draft', label: 'Drafts' },
-  { value: 'cancelled', label: 'Cancelled' },
-];
+/** In this order; labelled by `partners:views.<purchase|sale>.<view>` at render. */
+const VIEWS: View[] = ['all', 'open', 'overdue', 'paid', 'draft', 'cancelled'];
 
 function viewParams(view: View): Partial<DocumentListParams> {
   switch (view) {
@@ -74,7 +70,9 @@ interface EditorSession {
 }
 
 export function PartnerDocumentsPage({ docType }: { docType: PartnerDocType }) {
+  const { t } = useTranslation(['partners', 'common']);
   const copy = DOCUMENT_COPY[docType];
+  const kind = copyKind(docType);
   const isPurchase = docType === 'PURCHASE';
   const user = useAuthStore(state => state.user);
   const canManage = hasPermission(user, copy.managePermission);
@@ -133,7 +131,7 @@ export function PartnerDocumentsPage({ docType }: { docType: PartnerDocType }) {
       setLoaded(true);
     } catch (error) {
       if (request !== requestRef.current) return;
-      setLoadError(partnerApiError(error, 'Check the connection, then try again.'));
+      setLoadError(partnerApiError(error, i18n.t('common:errors.network')));
     } finally {
       if (request === requestRef.current) setFetching(false);
     }
@@ -150,7 +148,7 @@ export function PartnerDocumentsPage({ docType }: { docType: PartnerDocType }) {
       const doc = await partnerService.getDocument(id);
       if (!isStale()) setDetail(doc);
     } catch (error) {
-      if (!isStale()) setDetailError(partnerApiError(error, 'This document could not be opened.'));
+      if (!isStale()) setDetailError(partnerApiError(error, i18n.t('partners:documentsPage.openFailed')));
     }
   }, []);
 
@@ -194,7 +192,7 @@ export function PartnerDocumentsPage({ docType }: { docType: PartnerDocType }) {
         });
       } catch (error) {
         if (stale) return;
-        toast.error(partnerApiError(error, 'Could not open the form. Check the connection.'));
+        toast.error(partnerApiError(error, i18n.t('partners:documentsPage.formFailed')));
         close();
       }
     })();
@@ -216,7 +214,7 @@ export function PartnerDocumentsPage({ docType }: { docType: PartnerDocType }) {
       return (
         <div className="flex items-center justify-center gap-2 py-24 text-sm text-muted-foreground" role="status">
           <Loader2 className="size-4 animate-spin" />
-          Opening the form…
+          {t('documentsPage.openingForm')}
         </div>
       );
     }
@@ -261,12 +259,12 @@ export function PartnerDocumentsPage({ docType }: { docType: PartnerDocType }) {
 
       {summary && (
         <div className="grid grid-cols-2 divide-x overflow-hidden rounded-xl border bg-card">
-          <Figure label={isPurchase ? 'We still owe suppliers' : 'Customers still owe us'} value={formatDt(owed)} />
+          <Figure label={t(`copy.${kind}.owedFigure`)} value={formatDt(owed)} />
           <Figure
-            label="Of which overdue"
+            label={t('documentsPage.ofWhichOverdue')}
             value={formatDt(overdue)}
             tone={hasOverdue ? 'rose' : undefined}
-            detail={hasOverdue ? 'See them' : 'Nothing past its due date'}
+            detail={hasOverdue ? t('documentsPage.seeThem') : t('ui.nothingPastDue')}
             onClick={hasOverdue ? () => changeView('overdue') : undefined}
           />
         </div>
@@ -274,7 +272,12 @@ export function PartnerDocumentsPage({ docType }: { docType: PartnerDocType }) {
 
       <section className="overflow-hidden rounded-xl border bg-card">
         <div className="flex flex-col gap-3 border-b px-4 py-3 lg:flex-row lg:items-center lg:justify-between">
-          <Segmented label="Show" value={view} options={VIEWS} onChange={changeView} />
+          <Segmented
+            label={t('documentsPage.show')}
+            value={view}
+            options={VIEWS.map(value => ({ value, label: t(`views.${kind}.${value}`) }))}
+            onChange={changeView}
+          />
           <div className="flex items-center gap-2">
             <div className="relative w-full lg:w-72">
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -283,13 +286,13 @@ export function PartnerDocumentsPage({ docType }: { docType: PartnerDocType }) {
                 enterKeyHint="search"
                 value={search}
                 onChange={event => setSearch(event.target.value)}
-                placeholder={`Number, ${copy.partner.toLowerCase()}, reference`}
+                placeholder={t(`copy.${kind}.searchPlaceholder`)}
                 className="h-10 pl-9 sm:h-9"
-                aria-label="Search documents"
+                aria-label={t('documentsPage.searchLabel')}
               />
             </div>
             <Button size="icon" variant="ghost" className="size-10 shrink-0 sm:size-9" onClick={() => void load()}
-              disabled={fetching} aria-label="Refresh">
+              disabled={fetching} aria-label={t('common:actions.refresh')}>
               <RefreshCw className={cn('size-4', fetching && 'animate-spin')} />
             </Button>
           </div>
@@ -303,17 +306,15 @@ export function PartnerDocumentsPage({ docType }: { docType: PartnerDocType }) {
           debouncedSearch || view !== 'all' ? (
             <EmptyState
               icon={Search}
-              title="Nothing here"
-              body="No document matches this filter."
-              action={<Button variant="outline" onClick={() => { setSearch(''); changeView('all'); }}>Show all</Button>}
+              title={t('documentsPage.nothingHere')}
+              body={t('documentsPage.noMatch')}
+              action={<Button variant="outline" onClick={() => { setSearch(''); changeView('all'); }}>{t('documentsPage.showAll')}</Button>}
             />
           ) : (
             <EmptyState
               icon={isPurchase ? Truck : FileText}
-              title={isPurchase ? 'No purchase yet' : 'No wholesale sale yet'}
-              body={isPurchase
-                ? 'Record what you buy from suppliers: the stock goes up when you validate, and what you owe them is tracked until it is paid.'
-                : 'Record what you sell in bulk: the stock goes down when you validate, and what the customer owes is tracked until it is paid.'}
+              title={t(`copy.${kind}.emptyTitle`)}
+              body={t(`copy.${kind}.emptyBody`)}
               action={canManage && (
                 <Button className="gap-2" onClick={() => open('edit', 'new')}>
                   <Plus className="size-4" />

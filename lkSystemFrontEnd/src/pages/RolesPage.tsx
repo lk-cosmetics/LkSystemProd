@@ -97,6 +97,9 @@ import {
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { toast } from 'sonner';
+import { useTranslation } from 'react-i18next';
+import { Trans } from '@/i18n/Trans';
+import type { TFunction } from 'i18next';
 import { useDebounce, useCurrentUser } from '@/hooks';
 import { useCompanies } from '@/hooks/queries';
 import {
@@ -129,28 +132,29 @@ interface ChannelOption {
   name: string;
 }
 
-const SCOPE_CONFIG: Record<string, { label: string; color: string; icon: string }> = {
+// Label keys are translated at render (see ScopeBadge / the scope select).
+const SCOPE_CONFIG = {
   platform: {
-    label: 'Platform',
+    labelKey: 'scopes.platform',
     color: 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950 dark:text-purple-300 dark:border-purple-800',
     icon: '🌐',
   },
   company: {
-    label: 'Company',
+    labelKey: 'scopes.company',
     color: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950 dark:text-blue-300 dark:border-blue-800',
     icon: '🏢',
   },
   brand: {
-    label: 'Brand',
+    labelKey: 'scopes.brand',
     color: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950 dark:text-emerald-300 dark:border-emerald-800',
     icon: '🏷️',
   },
   channel: {
-    label: 'Channel',
+    labelKey: 'scopes.channel',
     color: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950 dark:text-amber-300 dark:border-amber-800',
     icon: '📡',
   },
-};
+} as const;
 
 const CATEGORY_ICONS: Record<string, string> = {
   dashboard: '📊',
@@ -196,8 +200,91 @@ const PAGE_ICONS: Record<string, string> = {
   settings: '⚙️',
 };
 
-// Stable display order for the page-access groups.
+// Stable display order for the page-access groups. These are the group
+// identifiers sent by the backend catalogue (GET /rbac/pages/), not labels.
 const PAGE_GROUP_ORDER = ['Overview', 'Operations', 'Catalogue', 'Administration'];
+
+/* Translated names, keyed by the codes the backend sends. Codes this file does
+   not know fall back to the server text, so a new page or category still shows. */
+const PAGE_GROUP_LABELS = {
+  Overview: 'pageAccess.groups.overview',
+  Operations: 'pageAccess.groups.operations',
+  Catalogue: 'pageAccess.groups.catalogue',
+  Administration: 'pageAccess.groups.administration',
+} as const;
+
+const PAGE_TEXT_KEYS = {
+  dashboard: 'dashboard',
+  orders: 'orders',
+  pos: 'pos',
+  clients: 'clients',
+  invoices: 'invoices',
+  partners: 'partners',
+  purchases: 'purchases',
+  wholesale: 'wholesale',
+  products: 'products',
+  categories: 'categories',
+  inventory: 'inventory',
+  manufacturing: 'manufacturing',
+  promotions: 'promotions',
+  sales_channels: 'salesChannels',
+  brands: 'brands',
+  companies: 'companies',
+  users: 'users',
+  roles: 'roles',
+  settings: 'settings',
+} as const;
+
+const CATEGORY_LABELS = {
+  dashboard: 'categories.dashboard',
+  company: 'categories.company',
+  brands: 'categories.brands',
+  sales_channels: 'categories.salesChannels',
+  products: 'categories.products',
+  categories: 'categories.categories',
+  inventory: 'categories.inventory',
+  orders: 'categories.orders',
+  pos: 'categories.pos',
+  clients: 'categories.clients',
+  partners: 'categories.partners',
+  purchases: 'categories.purchases',
+  wholesale: 'categories.wholesale',
+  promotions: 'categories.promotions',
+  users: 'categories.users',
+  roles: 'categories.roles',
+  reports: 'categories.reports',
+  settings: 'categories.settings',
+  invoices: 'categories.invoices',
+  manufacturing: 'categories.manufacturing',
+} as const;
+
+type RolesT = TFunction<['roles', 'common']>;
+
+/** Own-property lookup by a server-provided code (never a prototype key). */
+function lookup<T extends object>(map: T, key: string): T[keyof T] | undefined {
+  return Object.prototype.hasOwnProperty.call(map, key) ? map[key as keyof T] : undefined;
+}
+
+function pageLabel(t: RolesT, page: PageDefinition): string {
+  const key = lookup(PAGE_TEXT_KEYS, page.key);
+  return key ? t(`pageAccess.pages.${key}.label`) : page.label;
+}
+
+function pageDescription(t: RolesT, page: PageDefinition): string {
+  const key = lookup(PAGE_TEXT_KEYS, page.key);
+  return key ? t(`pageAccess.pages.${key}.description`) : page.description;
+}
+
+function pageGroupLabel(t: RolesT, group: string): string {
+  const key = lookup(PAGE_GROUP_LABELS, group);
+  return key ? t(key) : group;
+}
+
+/** Translated permission-category name, or null for a category this file does not know. */
+function categoryLabel(t: RolesT, category: string): string | null {
+  const key = lookup(CATEGORY_LABELS, category);
+  return key ? t(key) : null;
+}
 
 /* ═══════════════════════════════════════════════════════════════════════
    STAT CARD
@@ -236,7 +323,8 @@ function StatCard({
    ═══════════════════════════════════════════════════════════════════════ */
 
 function ScopeBadge({ scopeType }: { scopeType: string }) {
-  const config = SCOPE_CONFIG[scopeType];
+  const { t } = useTranslation(['roles', 'common']);
+  const config = lookup(SCOPE_CONFIG, scopeType);
   if (!config) return <Badge variant="outline">{scopeType}</Badge>;
 
   return (
@@ -245,7 +333,7 @@ function ScopeBadge({ scopeType }: { scopeType: string }) {
       className={`text-xs font-medium border ${config.color} gap-1`}
     >
       <span className="text-xs">{config.icon}</span>
-      {config.label}
+      {t(config.labelKey)}
     </Badge>
   );
 }
@@ -323,6 +411,7 @@ function MobileRoleCard({
   onAssign: () => void;
   onDelete: () => void;
 }) {
+  const { t } = useTranslation(['roles', 'common']);
   return (
     <Card className="p-4">
       <div className="flex items-start justify-between gap-3">
@@ -335,7 +424,7 @@ function MobileRoleCard({
               <h3 className="font-semibold text-sm">{role.name}</h3>
               {role.is_system && (
                 <Badge variant="secondary" className="text-[10px] gap-0.5 px-1.5 py-0">
-                  <Lock className="size-2.5" /> System
+                  <Lock className="size-2.5" /> {t('types.system')}
                 </Badge>
               )}
             </div>
@@ -355,22 +444,22 @@ function MobileRoleCard({
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuItem onClick={onView}>
-              <Eye className="size-4 mr-2" /> View Details
+              <Eye className="size-4 mr-2" /> {t('menu.viewDetails')}
             </DropdownMenuItem>
             <DropdownMenuItem onClick={onEdit}>
-              <Pencil className="size-4 mr-2" /> Edit
+              <Pencil className="size-4 mr-2" /> {t('common:actions.edit')}
             </DropdownMenuItem>
             <DropdownMenuItem onClick={onClone}>
-              <Copy className="size-4 mr-2" /> Clone
+              <Copy className="size-4 mr-2" /> {t('menu.clone')}
             </DropdownMenuItem>
             <DropdownMenuItem onClick={onAssign}>
-              <UserPlus className="size-4 mr-2" /> Assign User
+              <UserPlus className="size-4 mr-2" /> {t('menu.assignUser')}
             </DropdownMenuItem>
             {!role.is_system && (
               <>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onClick={onDelete} className="text-destructive focus:text-destructive">
-                  <Trash2 className="size-4 mr-2" /> Delete
+                  <Trash2 className="size-4 mr-2" /> {t('common:actions.delete')}
                 </DropdownMenuItem>
               </>
             )}
@@ -412,6 +501,7 @@ function PermissionPicker({
   onSelectAll: () => void;
   onClearAll: () => void;
 }) {
+  const { t } = useTranslation(['roles', 'common']);
   const [collapsedCats, setCollapsedCats] = useState<Set<string>>(new Set());
   const [filterText, setFilterText] = useState('');
 
@@ -463,17 +553,17 @@ function PermissionPicker({
         </div>
         <div className="flex items-center gap-1.5 flex-wrap">
           <Button variant="outline" size="sm" className="h-7 text-xs" onClick={onSelectAll}>
-            Select All
+            {t('permissionPicker.selectAll')}
           </Button>
           <Button variant="outline" size="sm" className="h-7 text-xs" onClick={onClearAll}>
-            Clear
+            {t('permissionPicker.clear')}
           </Button>
           <Separator orientation="vertical" className="h-4 mx-0.5" />
           <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={expandAll}>
-            Expand
+            {t('permissionPicker.expand')}
           </Button>
           <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={collapseAll}>
-            Collapse
+            {t('permissionPicker.collapse')}
           </Button>
         </div>
       </div>
@@ -482,7 +572,7 @@ function PermissionPicker({
       <div className="relative">
         <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground" />
         <Input
-          placeholder="Filter permissions..."
+          placeholder={t('permissionPicker.filterPlaceholder')}
           value={filterText}
           onChange={e => setFilterText(e.target.value)}
           className="pl-8 h-8 text-sm"
@@ -494,7 +584,7 @@ function PermissionPicker({
         <div className="space-y-1 pr-3">
           {filteredGroups.length === 0 && (
             <p className="text-sm text-muted-foreground text-center py-8">
-              No permissions match your filter.
+              {t('permissionPicker.noMatch')}
             </p>
           )}
           {filteredGroups.map(group => {
@@ -504,6 +594,7 @@ function PermissionPicker({
             const someChecked = checkedCount > 0 && !allChecked;
             const collapsed = collapsedCats.has(group.category) && !filterText;
             const emoji = CATEGORY_ICONS[group.category] ?? '📎';
+            const catLabel = categoryLabel(t, group.category);
 
             return (
               <div key={group.category} className="rounded-lg border bg-card overflow-hidden">
@@ -526,8 +617,11 @@ function PermissionPicker({
                       className="shrink-0"
                     />
                     <span className="text-sm shrink-0">{emoji}</span>
-                    <span className="text-sm font-semibold capitalize truncate">
-                      {group.category.replace(/_/g, ' ')}
+                    {/* Unknown category codes keep the old prettified code. */}
+                    <span
+                      className={`text-sm font-semibold truncate${catLabel ? '' : ' capitalize'}`}
+                    >
+                      {catLabel ?? group.category.replace(/_/g, ' ')}
                     </span>
                   </div>
                   <Badge
@@ -611,6 +705,7 @@ function PageAccessPicker({
   onEnableAll: () => void;
   onDisableAll: () => void;
 }) {
+  const { t } = useTranslation(['roles', 'common']);
   const [confirmDisableAll, setConfirmDisableAll] = useState(false);
 
   // A page is accessible when the role holds its capability AND it isn't on
@@ -644,11 +739,13 @@ function PageAccessPicker({
         <div className="flex items-center gap-1.5 px-2.5 py-1 bg-primary/10 rounded-lg self-start">
           <Layers className="size-3.5 text-primary" />
           <span className="text-sm font-semibold text-primary tabular-nums">{enabledCount}</span>
-          <span className="text-xs text-muted-foreground">/ {pages.length} pages</span>
+          <span className="text-xs text-muted-foreground">
+            {t('pageAccess.total', { count: pages.length })}
+          </span>
         </div>
         <div className="flex items-center gap-1.5">
           <Button variant="outline" size="sm" className="h-7 text-xs" onClick={onEnableAll}>
-            Enable all
+            {t('pageAccess.enableAll')}
           </Button>
           <Button
             variant="outline"
@@ -657,7 +754,7 @@ function PageAccessPicker({
             disabled={enabledCount === 0}
             onClick={() => setConfirmDisableAll(true)}
           >
-            Disable all
+            {t('pageAccess.disableAll')}
           </Button>
         </div>
       </div>
@@ -668,23 +765,23 @@ function PageAccessPicker({
           <AlertDialogHeader>
             <AlertDialogTitle className="flex items-center gap-2">
               <Ban className="size-5 text-destructive" />
-              Disable all pages?
+              {t('pageAccess.confirmDisableAll.title')}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              This hides every page from the role&apos;s navigation. It does{' '}
-              <strong>not</strong> remove any permission — the role keeps all of
-              its capabilities (so e.g. POS keeps working). You can re-enable
-              pages before saving; nothing is applied until you click{' '}
-              <strong>Save</strong>.
+              <Trans
+                t={t}
+                i18nKey="pageAccess.confirmDisableAll.description"
+                components={{ b: <strong /> }}
+              />
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{t('common:actions.cancel')}</AlertDialogCancel>
             <AlertDialogAction
               onClick={onDisableAll}
               className="bg-destructive hover:bg-destructive/90"
             >
-              Disable all
+              {t('pageAccess.disableAll')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -694,11 +791,11 @@ function PageAccessPicker({
       <div className="flex items-start gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
         <Info className="size-3.5 mt-0.5 shrink-0" />
         <span>
-          Controls only which pages this role sees in the navigation and can
-          open. Disabling a page <strong>never removes a permission</strong> —
-          the role keeps every capability (e.g. a cashier denied the Orders page
-          still creates orders in POS). Manage what a role can <em>do</em> in the{' '}
-          <strong>Permissions</strong> tab.
+          <Trans
+            t={t}
+            i18nKey="pageAccess.explainer"
+            components={{ b: <strong />, i: <em /> }}
+          />
         </span>
       </div>
 
@@ -707,17 +804,18 @@ function PageAccessPicker({
         <div className="space-y-4 pr-3">
           {pages.length === 0 && (
             <p className="text-sm text-muted-foreground text-center py-8">
-              No pages available.
+              {t('pageAccess.empty')}
             </p>
           )}
           {groups.map(({ group, items }) => (
             <div key={group}>
               <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-1.5">
-                {group}
+                {pageGroupLabel(t, group)}
               </p>
               <div className="rounded-lg border bg-card overflow-hidden divide-y">
                 {items.map(page => {
                   const enabled = isEnabled(page);
+                  const label = pageLabel(t, page);
                   const canGrant =
                     grantableCodes === null || grantableCodes.has(page.view_codename);
                   // You can always turn a page OFF (deny); turning it ON grants
@@ -729,7 +827,11 @@ function PageAccessPicker({
                       disabled={!canToggle}
                       onCheckedChange={v => onTogglePage(page, v === true)}
                       className="shrink-0"
-                      aria-label={`${enabled ? 'Disable' : 'Enable'} ${page.label}`}
+                      aria-label={
+                        enabled
+                          ? t('pageAccess.disablePage', { page: label })
+                          : t('pageAccess.enablePage', { page: label })
+                      }
                     />
                   );
                   return (
@@ -744,9 +846,9 @@ function PageAccessPicker({
                           {PAGE_ICONS[page.icon] ?? '📄'}
                         </span>
                         <div className="min-w-0">
-                          <p className="text-sm font-medium">{page.label}</p>
+                          <p className="text-sm font-medium">{label}</p>
                           <p className="text-xs text-muted-foreground leading-snug">
-                            {page.description}
+                            {pageDescription(t, page)}
                           </p>
                         </div>
                       </div>
@@ -760,7 +862,7 @@ function PageAccessPicker({
                               <span className="shrink-0">{toggle}</span>
                             </TooltipTrigger>
                             <TooltipContent side="left">
-                              You can&apos;t enable a page you don&apos;t have access to yourself.
+                              {t('pageAccess.cannotEnable')}
                             </TooltipContent>
                           </Tooltip>
                         </TooltipProvider>
@@ -798,6 +900,7 @@ function RoleDetailSheet({
   pages: PageDefinition[];
   onRevoke: (id: number) => void;
 }) {
+  const { t } = useTranslation(['roles', 'common']);
   // Pages this role can open: holds the gating ``view_codename`` AND the page
   // isn't on the role's denylist (hidden_pages).
   const accessiblePages = useMemo(() => {
@@ -839,7 +942,7 @@ function RoleDetailSheet({
             <div>
               <SheetTitle className="text-lg">{role.name}</SheetTitle>
               <SheetDescription className="text-xs">
-                {role.description || 'No description provided'}
+                {role.description || t('detail.noDescription')}
               </SheetDescription>
             </div>
           </div>
@@ -853,21 +956,21 @@ function RoleDetailSheet({
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-1">
                 <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                  Scope
+                  {t('detail.scope')}
                 </p>
                 <ScopeBadge scopeType={role.scope_type} />
               </div>
               <div className="space-y-1">
                 <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                  Type
+                  {t('detail.type')}
                 </p>
                 <div className="flex items-center gap-1.5">
                   {role.is_system ? (
                     <Badge variant="secondary" className="gap-1 text-xs">
-                      <Lock className="size-3" /> System
+                      <Lock className="size-3" /> {t('types.system')}
                     </Badge>
                   ) : (
-                    <Badge variant="outline" className="text-xs">Custom</Badge>
+                    <Badge variant="outline" className="text-xs">{t('types.custom')}</Badge>
                   )}
                 </div>
               </div>
@@ -879,21 +982,21 @@ function RoleDetailSheet({
             <div>
               <h4 className="text-sm font-semibold flex items-center gap-2 mb-3">
                 <LayoutGrid className="size-4 text-primary" />
-                Accessible Pages
+                {t('detail.accessiblePages')}
                 <Badge variant="secondary" className="text-[10px] px-1.5 h-5 tabular-nums">
                   {accessiblePages.length}
                 </Badge>
               </h4>
               {accessiblePages.length === 0 ? (
                 <p className="text-sm text-muted-foreground">
-                  This role can&apos;t open any page.
+                  {t('detail.noPages')}
                 </p>
               ) : (
                 <div className="flex flex-wrap gap-1.5">
                   {accessiblePages.map(p => (
                     <Badge key={p.key} variant="outline" className="text-xs gap-1">
                       <span>{PAGE_ICONS[p.icon] ?? '📄'}</span>
-                      {p.label}
+                      {pageLabel(t, p)}
                     </Badge>
                   ))}
                 </div>
@@ -907,7 +1010,7 @@ function RoleDetailSheet({
               <div className="flex items-center justify-between mb-3">
                 <h4 className="text-sm font-semibold flex items-center gap-2">
                   <KeyRound className="size-4 text-primary" />
-                  Permissions
+                  {t('detail.permissions')}
                   <Badge variant="secondary" className="text-[10px] px-1.5 h-5 tabular-nums">
                     {role.permissions?.length ?? 0}
                   </Badge>
@@ -919,7 +1022,7 @@ function RoleDetailSheet({
                   <div key={group.category}>
                     <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-1.5 flex items-center gap-1.5">
                       <span>{group.emoji}</span>
-                      {group.category.replace(/_/g, ' ')}
+                      {categoryLabel(t, group.category) ?? group.category.replace(/_/g, ' ')}
                     </p>
                     <div className="flex flex-wrap gap-1.5">
                       {group.items.map(p => (
@@ -944,7 +1047,7 @@ function RoleDetailSheet({
                 ))}
 
                 {groupedPerms.length === 0 && (
-                  <p className="text-sm text-muted-foreground">No permissions assigned.</p>
+                  <p className="text-sm text-muted-foreground">{t('detail.noPermissions')}</p>
                 )}
               </div>
             </div>
@@ -955,7 +1058,7 @@ function RoleDetailSheet({
             <div>
               <h4 className="text-sm font-semibold flex items-center gap-2 mb-3">
                 <Users className="size-4 text-primary" />
-                Assigned Users
+                {t('detail.assignedUsers')}
                 <Badge variant="secondary" className="text-[10px] px-1.5 h-5 tabular-nums">
                   {assignments.length}
                 </Badge>
@@ -964,7 +1067,7 @@ function RoleDetailSheet({
               {assignments.length === 0 ? (
                 <div className="text-center py-6 border rounded-lg bg-muted/30">
                   <Users className="size-8 mx-auto text-muted-foreground mb-2" />
-                  <p className="text-sm text-muted-foreground">No users assigned yet.</p>
+                  <p className="text-sm text-muted-foreground">{t('detail.noUsers')}</p>
                 </div>
               ) : (
                 <div className="space-y-2">
@@ -978,7 +1081,7 @@ function RoleDetailSheet({
                           U{a.user}
                         </div>
                         <div className="min-w-0">
-                          <p className="text-sm font-medium">User #{a.user}</p>
+                          <p className="text-sm font-medium">{t('detail.userNumber', { id: a.user })}</p>
                           <p className="text-xs text-muted-foreground truncate">{a.scope}</p>
                         </div>
                       </div>
@@ -990,11 +1093,12 @@ function RoleDetailSheet({
                               size="icon"
                               className="size-7 text-destructive hover:text-destructive hover:bg-destructive/10"
                               onClick={() => onRevoke(a.id)}
+                              aria-label={t('detail.revoke')}
                             >
                               <X className="size-3.5" />
                             </Button>
                           </TooltipTrigger>
-                          <TooltipContent>Revoke assignment</TooltipContent>
+                          <TooltipContent>{t('detail.revoke')}</TooltipContent>
                         </Tooltip>
                       </TooltipProvider>
                     </div>
@@ -1014,6 +1118,7 @@ function RoleDetailSheet({
    ═══════════════════════════════════════════════════════════════════════ */
 
 export default function RolesPage() {
+  const { t, i18n } = useTranslation(['roles', 'common']);
   // ── Data ──
   const [roles, setRoles] = useState<RBACRole[]>([]);
   const [permissionGroups, setPermissionGroups] = useState<PermissionGroup[]>([]);
@@ -1070,16 +1175,17 @@ export default function RolesPage() {
       const list = Array.isArray(data) ? data : (data as any).results ?? [];
       setRoles(list);
     } catch {
-      toast.error('Failed to load roles');
+      toast.error(t('toasts.loadFailed'));
     } finally {
       setIsLoading(false);
     }
-  }, [debouncedSearch]);
+    // Reloaded on a language switch: descriptions come translated by the API.
+  }, [debouncedSearch, i18n.language]);
 
   useEffect(() => {
     rbacService.getPermissions().then(setPermissionGroups).catch(() => {});
     rbacService.getPages().then(setPages).catch(() => {});
-  }, []);
+  }, [i18n.language]);
 
   useEffect(() => {
     fetchRoles();
@@ -1265,7 +1371,7 @@ export default function RolesPage() {
       setFormCompanyId(detail.company != null ? String(detail.company) : '');
       setRoleDialogOpen(true);
     } catch {
-      toast.error('Failed to load role details');
+      toast.error(t('toasts.loadDetailsFailed'));
     }
   };
 
@@ -1276,14 +1382,14 @@ export default function RolesPage() {
       // null so handleSaveRole() POSTs a new role; the backend still enforces
       // the privilege ceiling (you can only grant permissions you hold).
       setEditingRole(null);
-      setFormName(`Copy of ${detail.name}`);
+      setFormName(t('dialog.copyOf', { name: detail.name }));
       setFormDescription(detail.description);
       setFormScopeType(detail.scope_type);
       setFormPermissions(new Set(detail.permissions));
       setHiddenPages(new Set(detail.hidden_pages ?? []));
       setRoleDialogOpen(true);
     } catch {
-      toast.error('Failed to load role to clone');
+      toast.error(t('toasts.loadCloneFailed'));
     }
   };
 
@@ -1297,7 +1403,7 @@ export default function RolesPage() {
       setRoleAssignments(allAssignments.filter(a => a.role === role.id));
       setDetailSheetOpen(true);
     } catch {
-      toast.error('Failed to load role details');
+      toast.error(t('toasts.loadDetailsFailed'));
     }
   };
 
@@ -1305,11 +1411,11 @@ export default function RolesPage() {
 
   const handleSaveRole = async () => {
     if (!formName.trim()) {
-      toast.error('Role name is required');
+      toast.error(t('toasts.nameRequired'));
       return;
     }
     if (formPermissions.size === 0) {
-      toast.error('Select at least one permission');
+      toast.error(t('toasts.permissionRequired'));
       return;
     }
 
@@ -1333,10 +1439,10 @@ export default function RolesPage() {
 
       if (editingRole) {
         await rbacService.updateRole(editingRole.id, payload);
-        toast.success('Role updated successfully');
+        toast.success(t('toasts.updated'));
       } else {
         await rbacService.createRole(payload);
-        toast.success('Role created successfully');
+        toast.success(t('toasts.created'));
       }
       setRoleDialogOpen(false);
       resetRoleForm();
@@ -1345,7 +1451,7 @@ export default function RolesPage() {
       const msg =
         err?.response?.data?.detail ||
         err?.response?.data?.name?.[0] ||
-        'Failed to save role';
+        t('toasts.saveFailed');
       toast.error(msg);
     } finally {
       setIsActioning(false);
@@ -1357,12 +1463,12 @@ export default function RolesPage() {
     setIsActioning(true);
     try {
       await rbacService.deleteRole(roleToDelete.id);
-      toast.success('Role deleted');
+      toast.success(t('toasts.deleted'));
       setDeleteDialogOpen(false);
       setRoleToDelete(null);
       fetchRoles();
     } catch (err: any) {
-      toast.error(err?.response?.data?.detail || 'Failed to delete role');
+      toast.error(err?.response?.data?.detail || t('toasts.deleteFailed'));
     } finally {
       setIsActioning(false);
     }
@@ -1396,13 +1502,13 @@ export default function RolesPage() {
       setChannels(channelsRes.map((c: any) => ({ id: c.id, name: c.name })));
       setAssignDialogOpen(true);
     } catch {
-      toast.error('Failed to load data for assignment');
+      toast.error(t('toasts.assignLoadFailed'));
     }
   };
 
   const handleAssignRole = async () => {
     if (!assignRoleId || !assignUserId) {
-      toast.error('Select a user');
+      toast.error(t('toasts.selectUser'));
       return;
     }
     setIsActioning(true);
@@ -1419,11 +1525,11 @@ export default function RolesPage() {
             ? Number(assignChannelId)
             : undefined,
       });
-      toast.success('Role assigned successfully');
+      toast.success(t('toasts.assigned'));
       setAssignDialogOpen(false);
       fetchRoles();
     } catch (err: any) {
-      toast.error(err?.response?.data?.detail || 'Failed to assign role');
+      toast.error(err?.response?.data?.detail || t('toasts.assignFailed'));
     } finally {
       setIsActioning(false);
     }
@@ -1432,10 +1538,10 @@ export default function RolesPage() {
   const handleRevoke = async (assignmentId: number) => {
     try {
       await rbacService.revokeRole(assignmentId);
-      toast.success('Assignment revoked');
+      toast.success(t('toasts.revoked'));
       if (viewingRole) openDetailSheet(viewingRole);
     } catch {
-      toast.error('Failed to revoke assignment');
+      toast.error(t('toasts.revokeFailed'));
     }
   };
 
@@ -1453,15 +1559,15 @@ export default function RolesPage() {
               <div className="flex size-9 items-center justify-center rounded-xl bg-primary/10 sm:size-10">
                 <ShieldCheck className="size-5 text-primary sm:size-6" />
               </div>
-              Roles & Permissions
+              {t('header.title')}
             </h1>
             <p className="text-sm text-muted-foreground mt-1.5 ml-[46px] sm:ml-[50px]">
-              Manage roles, permissions, and user assignments
+              {t('header.subtitle')}
             </p>
           </div>
           <Button onClick={openCreateDialog} className="gap-2 w-full sm:w-auto">
             <Plus className="size-4" />
-            New Role
+            {t('header.newRole')}
           </Button>
         </div>
 
@@ -1469,25 +1575,25 @@ export default function RolesPage() {
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
           <StatCard
             icon={<Shield className="size-5 text-blue-600 dark:text-blue-400" />}
-            label="Total Roles"
+            label={t('stats.total')}
             value={stats.total}
             color="bg-blue-100 dark:bg-blue-900/50"
           />
           <StatCard
             icon={<Lock className="size-5 text-purple-600 dark:text-purple-400" />}
-            label="System"
+            label={t('stats.system')}
             value={stats.system}
             color="bg-purple-100 dark:bg-purple-900/50"
           />
           <StatCard
             icon={<ShieldPlus className="size-5 text-emerald-600 dark:text-emerald-400" />}
-            label="Custom"
+            label={t('stats.custom')}
             value={stats.custom}
             color="bg-emerald-100 dark:bg-emerald-900/50"
           />
           <StatCard
             icon={<KeyRound className="size-5 text-amber-600 dark:text-amber-400" />}
-            label="Permissions"
+            label={t('stats.permissions')}
             value={stats.permissions}
             color="bg-amber-100 dark:bg-amber-900/50"
           />
@@ -1497,7 +1603,7 @@ export default function RolesPage() {
         <div className="relative max-w-sm">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
           <Input
-            placeholder="Search roles..."
+            placeholder={t('searchPlaceholder')}
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}
             className="pl-10"
@@ -1509,12 +1615,12 @@ export default function RolesPage() {
           <Table>
             <TableHeader>
               <TableRow className="hover:bg-transparent">
-                <TableHead className="w-[35%]">Role</TableHead>
-                <TableHead>Scope</TableHead>
-                <TableHead className="text-center">Permissions</TableHead>
-                <TableHead className="text-center">Users</TableHead>
-                <TableHead>Type</TableHead>
-                <TableHead className="text-right w-[100px]">Actions</TableHead>
+                <TableHead className="w-[35%]">{t('columns.role')}</TableHead>
+                <TableHead>{t('columns.scope')}</TableHead>
+                <TableHead className="text-center">{t('columns.permissions')}</TableHead>
+                <TableHead className="text-center">{t('columns.users')}</TableHead>
+                <TableHead>{t('columns.type')}</TableHead>
+                <TableHead className="text-right w-[100px]">{t('common:fields.actions')}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -1523,16 +1629,16 @@ export default function RolesPage() {
                 <TableRow>
                   <TableCell colSpan={6}>
                     <EmptyState
-                      title="No roles found"
+                      title={t('empty.title')}
                       description={
                         debouncedSearch
-                          ? 'Try a different search term.'
-                          : 'Create your first role to get started.'
+                          ? t('empty.searchHint')
+                          : t('empty.createHint')
                       }
                       action={
                         !debouncedSearch ? (
                           <Button size="sm" onClick={openCreateDialog} className="gap-2">
-                            <Plus className="size-4" /> Create Role
+                            <Plus className="size-4" /> {t('empty.create')}
                           </Button>
                         ) : undefined
                       }
@@ -1576,11 +1682,11 @@ export default function RolesPage() {
                     <TableCell>
                       {role.is_system ? (
                         <Badge variant="secondary" className="gap-1 text-xs">
-                          <Lock className="size-3" /> System
+                          <Lock className="size-3" /> {t('types.system')}
                         </Badge>
                       ) : (
                         <Badge variant="outline" className="text-xs">
-                          Custom
+                          {t('types.custom')}
                         </Badge>
                       )}
                     </TableCell>
@@ -1597,16 +1703,16 @@ export default function RolesPage() {
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end" className="w-44">
                           <DropdownMenuItem onClick={() => openDetailSheet(role)}>
-                            <Eye className="size-4 mr-2" /> View Details
+                            <Eye className="size-4 mr-2" /> {t('menu.viewDetails')}
                           </DropdownMenuItem>
                           <DropdownMenuItem onClick={() => openEditDialog(role)}>
-                            <Pencil className="size-4 mr-2" /> Edit
+                            <Pencil className="size-4 mr-2" /> {t('common:actions.edit')}
                           </DropdownMenuItem>
                           <DropdownMenuItem onClick={() => openCloneDialog(role)}>
-                            <Copy className="size-4 mr-2" /> Clone
+                            <Copy className="size-4 mr-2" /> {t('menu.clone')}
                           </DropdownMenuItem>
                           <DropdownMenuItem onClick={() => openAssignDialog(role)}>
-                            <UserPlus className="size-4 mr-2" /> Assign User
+                            <UserPlus className="size-4 mr-2" /> {t('menu.assignUser')}
                           </DropdownMenuItem>
                           {!role.is_system && (
                             <>
@@ -1618,7 +1724,7 @@ export default function RolesPage() {
                                 }}
                                 className="text-destructive focus:text-destructive"
                               >
-                                <Trash2 className="size-4 mr-2" /> Delete
+                                <Trash2 className="size-4 mr-2" /> {t('common:actions.delete')}
                               </DropdownMenuItem>
                             </>
                           )}
@@ -1651,16 +1757,16 @@ export default function RolesPage() {
             ))}
           {!isLoading && filteredRoles.length === 0 && (
             <EmptyState
-              title="No roles found"
+              title={t('empty.title')}
               description={
                 debouncedSearch
-                  ? 'Try a different search term.'
-                  : 'Create your first role to get started.'
+                  ? t('empty.searchHint')
+                  : t('empty.createHint')
               }
               action={
                 !debouncedSearch ? (
                   <Button size="sm" onClick={openCreateDialog} className="gap-2">
-                    <Plus className="size-4" /> Create Role
+                    <Plus className="size-4" /> {t('empty.create')}
                   </Button>
                 ) : undefined
               }
@@ -1703,12 +1809,12 @@ export default function RolesPage() {
                     <ShieldPlus className="size-4 text-primary" />
                   )}
                 </div>
-                {editingRole ? 'Edit Role' : 'Create New Role'}
+                {editingRole ? t('dialog.editTitle') : t('dialog.createTitle')}
               </DialogTitle>
               <DialogDescription className="ml-[46px]">
                 {editingRole
-                  ? 'Update the role settings and permissions.'
-                  : 'Define a new role with specific permissions.'}
+                  ? t('dialog.editDescription')
+                  : t('dialog.createDescription')}
               </DialogDescription>
             </DialogHeader>
 
@@ -1718,11 +1824,11 @@ export default function RolesPage() {
               <TabsList className="mx-6 mt-4 w-auto self-start">
                 <TabsTrigger value="general" className="gap-1.5">
                   <Info className="size-3.5" />
-                  General
+                  {t('dialog.tabs.general')}
                 </TabsTrigger>
                 <TabsTrigger value="pages" className="gap-1.5">
                   <LayoutGrid className="size-3.5" />
-                  Page Access
+                  {t('dialog.tabs.pages')}
                   {enabledPageCount > 0 && (
                     <Badge
                       variant="default"
@@ -1734,7 +1840,7 @@ export default function RolesPage() {
                 </TabsTrigger>
                 <TabsTrigger value="permissions" className="gap-1.5">
                   <KeyRound className="size-3.5" />
-                  Permissions
+                  {t('dialog.tabs.permissions')}
                   {formPermissions.size > 0 && (
                     <Badge
                       variant="default"
@@ -1750,40 +1856,40 @@ export default function RolesPage() {
               <TabsContent value="general" className="px-6 py-4 space-y-5 flex-1 overflow-y-auto">
                 <div className="space-y-2">
                   <Label htmlFor="role-name" className="text-sm font-medium">
-                    Role Name <span className="text-destructive">*</span>
+                    {t('dialog.name')} <span className="text-destructive">*</span>
                   </Label>
                   <Input
                     id="role-name"
                     value={formName}
                     onChange={e => setFormName(e.target.value)}
-                    placeholder="e.g. Regional Manager"
+                    placeholder={t('dialog.namePlaceholder')}
                     disabled={editingRole?.is_system}
                     className="max-w-md"
                   />
                   {editingRole?.is_system && (
                     <p className="text-xs text-muted-foreground flex items-center gap-1.5">
                       <Lock className="size-3" />
-                      System role names cannot be changed
+                      {t('dialog.nameLocked')}
                     </p>
                   )}
                 </div>
 
                 <div className="space-y-2">
                   <Label htmlFor="role-desc" className="text-sm font-medium">
-                    Description
+                    {t('common:fields.description')}
                   </Label>
                   <Textarea
                     id="role-desc"
                     value={formDescription}
                     onChange={e => setFormDescription(e.target.value)}
-                    placeholder="Describe what this role is responsible for..."
+                    placeholder={t('dialog.descriptionPlaceholder')}
                     rows={3}
                     className="max-w-md resize-none"
                   />
                 </div>
 
                 <div className="space-y-2">
-                  <Label className="text-sm font-medium">Scope Level</Label>
+                  <Label className="text-sm font-medium">{t('dialog.scopeLevel')}</Label>
                   <Select
                     value={formScopeType}
                     onValueChange={setFormScopeType}
@@ -1799,7 +1905,7 @@ export default function RolesPage() {
                           <SelectItem key={key} value={key}>
                             <span className="flex items-center gap-2">
                               <span>{config.icon}</span>
-                              {config.label}
+                              {t(config.labelKey)}
                             </span>
                           </SelectItem>
                         ))}
@@ -1809,20 +1915,17 @@ export default function RolesPage() {
                     {editingRole?.is_system ? (
                       <span className="flex items-center gap-1.5">
                         <Lock className="size-3" />
-                        A built-in role&apos;s scope is fixed — only its permissions can be changed.
+                        {t('dialog.scopeLocked')}
                       </span>
                     ) : (
-                      <>
-                        Determines at which organizational level this role can be assigned.
-                        Higher scopes cascade to lower levels.
-                      </>
+                      t('dialog.scopeHint')
                     )}
                   </p>
                 </div>
 
                 {isPlatformAdmin && (
                   <div className="space-y-2">
-                    <Label className="text-sm font-medium">Visibility</Label>
+                    <Label className="text-sm font-medium">{t('dialog.visibility')}</Label>
                     <Select
                       value={formIsGlobal ? 'global' : 'company'}
                       onValueChange={v => setFormIsGlobal(v === 'global')}
@@ -1831,14 +1934,14 @@ export default function RolesPage() {
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="global">🌐 Global Default Role (all companies)</SelectItem>
-                        <SelectItem value="company">🏢 Specific Company Role</SelectItem>
+                        <SelectItem value="global">🌐 {t('dialog.visibilityGlobal')}</SelectItem>
+                        <SelectItem value="company">🏢 {t('dialog.visibilityCompany')}</SelectItem>
                       </SelectContent>
                     </Select>
                     {!formIsGlobal && (
                       <Select value={formCompanyId} onValueChange={setFormCompanyId}>
                         <SelectTrigger className="max-w-md">
-                          <SelectValue placeholder="Select a company" />
+                          <SelectValue placeholder={t('dialog.selectCompany')} />
                         </SelectTrigger>
                         <SelectContent>
                           {companies.map(c => (
@@ -1848,8 +1951,7 @@ export default function RolesPage() {
                       </Select>
                     )}
                     <p className="text-xs text-muted-foreground max-w-md">
-                      A global default role is visible and assignable in every company.
-                      A specific company role appears only inside the selected company.
+                      {t('dialog.visibilityHint')}
                     </p>
                   </div>
                 )}
@@ -1880,8 +1982,7 @@ export default function RolesPage() {
                   <div className="flex items-start gap-2 mb-3 rounded-lg border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
                     <Info className="size-3.5 mt-0.5 shrink-0" />
                     <span>
-                      You can only grant permissions included in your own access
-                      level. Roles you create or edit apply to your company only.
+                      {t('dialog.grantLimit')}
                     </span>
                   </div>
                 )}
@@ -1906,11 +2007,11 @@ export default function RolesPage() {
                   resetRoleForm();
                 }}
               >
-                Cancel
+                {t('common:actions.cancel')}
               </Button>
               <Button onClick={handleSaveRole} disabled={isActioning} className="gap-2">
                 {isActioning && <Loader2 className="size-4 animate-spin" />}
-                {editingRole ? 'Save Changes' : 'Create Role'}
+                {editingRole ? t('common:actions.saveChanges') : t('dialog.create')}
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -1926,10 +2027,10 @@ export default function RolesPage() {
                 <div className="flex size-9 items-center justify-center rounded-xl bg-primary/10">
                   <UserPlus className="size-4 text-primary" />
                 </div>
-                Assign Role
+                {t('assign.title')}
               </DialogTitle>
               <DialogDescription className="ml-[46px]">
-                Select a user and optionally a scope entity.
+                {t('assign.description')}
               </DialogDescription>
             </DialogHeader>
 
@@ -1938,11 +2039,11 @@ export default function RolesPage() {
             <div className="space-y-4 py-2">
               <div className="space-y-2">
                 <Label className="text-sm font-medium">
-                  User <span className="text-destructive">*</span>
+                  {t('assign.user')} <span className="text-destructive">*</span>
                 </Label>
                 <Select value={assignUserId} onValueChange={setAssignUserId}>
                   <SelectTrigger>
-                    <SelectValue placeholder="Select a user..." />
+                    <SelectValue placeholder={t('assign.selectUser')} />
                   </SelectTrigger>
                   <SelectContent>
                     {users.map(u => (
@@ -1961,10 +2062,10 @@ export default function RolesPage() {
 
               {assignScopeType === 'brand' && (
                 <div className="space-y-2">
-                  <Label className="text-sm font-medium">Brand</Label>
+                  <Label className="text-sm font-medium">{t('common:fields.brand')}</Label>
                   <Select value={assignBrandId} onValueChange={setAssignBrandId}>
                     <SelectTrigger>
-                      <SelectValue placeholder="Select a brand..." />
+                      <SelectValue placeholder={t('assign.selectBrand')} />
                     </SelectTrigger>
                     <SelectContent>
                       {brands.map(b => (
@@ -1979,10 +2080,10 @@ export default function RolesPage() {
 
               {assignScopeType === 'channel' && (
                 <div className="space-y-2">
-                  <Label className="text-sm font-medium">Sales Channel</Label>
+                  <Label className="text-sm font-medium">{t('common:fields.salesChannel')}</Label>
                   <Select value={assignChannelId} onValueChange={setAssignChannelId}>
                     <SelectTrigger>
-                      <SelectValue placeholder="Select a channel..." />
+                      <SelectValue placeholder={t('assign.selectChannel')} />
                     </SelectTrigger>
                     <SelectContent>
                       {channels.map(c => (
@@ -2000,7 +2101,7 @@ export default function RolesPage() {
 
             <DialogFooter>
               <Button variant="outline" onClick={() => setAssignDialogOpen(false)}>
-                Cancel
+                {t('common:actions.cancel')}
               </Button>
               <Button
                 onClick={handleAssignRole}
@@ -2008,7 +2109,7 @@ export default function RolesPage() {
                 className="gap-2"
               >
                 {isActioning && <Loader2 className="size-4 animate-spin" />}
-                Assign Role
+                {t('assign.submit')}
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -2035,22 +2136,28 @@ export default function RolesPage() {
             <AlertDialogHeader>
               <AlertDialogTitle className="flex items-center gap-2">
                 <Trash2 className="size-5 text-destructive" />
-                Delete Role
+                {t('deleteDialog.title')}
               </AlertDialogTitle>
               <AlertDialogDescription asChild>
                 <div>
                   <p>
-                    Are you sure you want to delete{' '}
-                    <strong>{roleToDelete?.name}</strong>? This action cannot be
-                    undone.
+                    <Trans
+                      t={t}
+                      i18nKey="deleteDialog.description"
+                      values={{ name: roleToDelete?.name ?? '' }}
+                      components={{ b: <strong /> }}
+                    />
                   </p>
                   {(roleToDelete?.assignments_count ?? 0) > 0 && (
                     <div className="flex items-start gap-2 mt-3 p-3 rounded-lg bg-destructive/10 text-destructive text-sm">
                       <Info className="size-4 shrink-0 mt-0.5" />
                       <span>
-                        This role has{' '}
-                        <strong>{roleToDelete?.assignments_count} active assignment(s)</strong>.
-                        They will be removed.
+                        <Trans
+                          t={t}
+                          i18nKey="deleteDialog.assignments"
+                          count={roleToDelete?.assignments_count ?? 0}
+                          components={{ b: <strong /> }}
+                        />
                       </span>
                     </div>
                   )}
@@ -2058,14 +2165,14 @@ export default function RolesPage() {
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
-              <AlertDialogCancel disabled={isActioning}>Cancel</AlertDialogCancel>
+              <AlertDialogCancel disabled={isActioning}>{t('common:actions.cancel')}</AlertDialogCancel>
               <AlertDialogAction
                 onClick={confirmDelete}
                 disabled={isActioning}
                 className="bg-destructive hover:bg-destructive/90 gap-2"
               >
                 {isActioning && <Loader2 className="size-4 animate-spin" />}
-                Delete Role
+                {t('deleteDialog.confirm')}
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>

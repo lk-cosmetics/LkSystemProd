@@ -12,6 +12,7 @@ from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework.filters import SearchFilter, OrderingFilter
 from django.db import transaction
 from django.db.models import Sum, F, Q
+from django.utils.translation import gettext as _
 
 from apps.inventory.models import (
     BillOfMaterials,
@@ -112,7 +113,7 @@ class SalesChannelInventoryViewSet(ActionPermissionMixin, viewsets.ModelViewSet)
         items = request.data.get('items')
         if not isinstance(items, list) or not items:
             return Response(
-                {'detail': 'Provide a non-empty "items" list.'},
+                {'detail': _('Provide a non-empty "items" list.')},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         allowed = _allowed_sales_channel_ids(request.user)
@@ -124,13 +125,13 @@ class SalesChannelInventoryViewSet(ActionPermissionMixin, viewsets.ModelViewSet)
                     product_id = int(item.get('product'))
                     quantity = int(item.get('quantity'))
                 except (TypeError, ValueError):
-                    errors.append({'index': idx, 'error': 'sales_channel, product and quantity are required.'})
+                    errors.append({'index': idx, 'error': _('sales_channel, product and quantity are required.')})
                     continue
                 if quantity < 0:
-                    errors.append({'index': idx, 'error': 'Quantity cannot be negative.'})
+                    errors.append({'index': idx, 'error': _('Quantity cannot be negative.')})
                     continue
                 if allowed is not None and channel_id not in allowed:
-                    errors.append({'index': idx, 'error': 'You cannot manage this sales channel.'})
+                    errors.append({'index': idx, 'error': _('You cannot manage this sales channel.')})
                     continue
 
                 # ``mode`` controls how ``quantity`` is applied to the existing
@@ -170,7 +171,7 @@ class SalesChannelInventoryViewSet(ActionPermissionMixin, viewsets.ModelViewSet)
                 transaction.set_rollback(True)
         if errors:
             return Response(
-                {'detail': 'No changes were saved — fix the highlighted rows.', 'errors': errors},
+                {'detail': _('No changes were saved — fix the highlighted rows.'), 'errors': errors},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         return Response({'created': created, 'updated': updated, 'total': created + updated})
@@ -185,7 +186,7 @@ class SalesChannelInventoryViewSet(ActionPermissionMixin, viewsets.ModelViewSet)
         ids = request.data.get('ids')
         if not isinstance(ids, list) or not ids:
             return Response(
-                {'detail': 'Provide a non-empty "ids" list.'},
+                {'detail': _('Provide a non-empty "ids" list.')},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         qs = self.get_queryset().filter(id__in=ids)
@@ -225,7 +226,7 @@ class SalesChannelInventoryViewSet(ActionPermissionMixin, viewsets.ModelViewSet)
         )
         
         return Response({
-            'message': 'Stock adjusted successfully',
+            'message': _('Stock adjusted successfully'),
             'movement_reference': movement.reference_number,
             'new_quantity': movement.quantity_after,
         })
@@ -273,7 +274,7 @@ class SalesChannelInventoryViewSet(ActionPermissionMixin, viewsets.ModelViewSet)
         product_id = request.query_params.get('product')
         if not product_id:
             return Response(
-                {'error': 'product query parameter is required'},
+                {'error': _('product query parameter is required')},
                 status=status.HTTP_400_BAD_REQUEST
             )
         
@@ -400,7 +401,7 @@ class InventoryMovementViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
         serializer.save()
         
         return Response({
-            'message': 'Movement completed successfully',
+            'message': _('Movement completed successfully'),
             'reference_number': movement.reference_number,
         })
     
@@ -415,7 +416,7 @@ class InventoryMovementViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
         transfer_out = serializer.save()
         
         return Response({
-            'message': 'Transfer created successfully',
+            'message': _('Transfer created successfully'),
             'transfer_out_reference': transfer_out.reference_number,
             'transfer_in_reference': transfer_out.related_movement.reference_number if transfer_out.related_movement else None,
         }, status=status.HTTP_201_CREATED)

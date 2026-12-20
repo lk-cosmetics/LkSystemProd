@@ -3,6 +3,7 @@
 import * as React from 'react';
 import { Link } from 'react-router-dom';
 import { type Icon } from '@tabler/icons-react';
+import { useTranslation } from 'react-i18next';
 
 import {
   SidebarGroup,
@@ -32,6 +33,7 @@ export function NavSecondary({
     page?: string;
   }[];
 } & React.ComponentPropsWithoutRef<typeof SidebarGroup>) {
+  const { t } = useTranslation('nav');
   const { isMobile, setOpenMobile } = useSidebar();
   const { user } = useAuthStore();
 
@@ -75,7 +77,7 @@ export function NavSecondary({
                   disabled
                   aria-disabled="true"
                   className="cursor-not-allowed opacity-60"
-                  tooltip={`${item.title} (Coming soon)`}
+                  tooltip={t('sidebar.comingSoon', { title: item.title })}
                 >
                   <item.icon />
                   <span>{item.title}</span>

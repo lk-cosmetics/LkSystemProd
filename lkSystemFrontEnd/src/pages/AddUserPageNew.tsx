@@ -23,6 +23,7 @@ import {
   Home,
   GraduationCap,
   BookOpen,
+  Languages,
 } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
@@ -55,6 +56,8 @@ import { brandService } from '@/services/brand.service';
 import type { CompanyListItem, Brand, EducationLevel } from '@/types';
 import { EDUCATION_LEVELS } from '@/types';
 import { toast } from 'sonner';
+import { useTranslation } from 'react-i18next';
+import i18n, { DEFAULT_LANGUAGE, LANGUAGES, LANGUAGE_NAMES, isLanguage } from '@/i18n';
 
 // Tunisia cities constant
 const TUNISIA_CITIES = [
@@ -84,17 +87,23 @@ const TUNISIA_CITIES = [
   'Kebili',
 ];
 
-// Zod validation schema
+// Zod validation schema. Messages are functions so they are read in the
+// interface language at validation time, not frozen when the module loads.
 const userSchema = z
   .object({
-    first_name: z.string().min(2, 'First name must be at least 2 characters'),
-    last_name: z.string().min(2, 'Last name must be at least 2 characters'),
-    email: z.string().email('Invalid email address'),
+    first_name: z
+      .string()
+      .min(2, { error: () => i18n.t('users:form.errors.firstNameMin') }),
+    last_name: z
+      .string()
+      .min(2, { error: () => i18n.t('users:form.errors.lastNameMin') }),
+    email: z.string().email({ error: () => i18n.t('users:form.errors.invalidEmail') }),
     password: z
       .string()
-      .min(8, 'Password must be at least 8 characters')
-      .regex(/^(?!\d+$)/, 'Password cannot be entirely numeric'),
+      .min(8, { error: () => i18n.t('users:form.errors.passwordMin') })
+      .regex(/^(?!\d+$)/, { error: () => i18n.t('users:form.errors.passwordNumeric') }),
     password_confirm: z.string(),
+    language: z.enum(LANGUAGES),
     role: z.number().nullable().optional(),
     current_company: z.number().nullable().optional(),
     // Profile fields
@@ -110,7 +119,7 @@ const userSchema = z
     diploma_title: z.string().optional(),
   })
   .refine(data => data.password === data.password_confirm, {
-    message: "Passwords don't match",
+    error: () => i18n.t('users:form.errors.passwordsMismatch'),
     path: ['password_confirm'],
   });
 
@@ -125,8 +134,28 @@ interface ImportedUser {
   error?: string;
 }
 
+const IMPORT_STATUS_LABELS = {
+  pending: 'bulk.statuses.pending',
+  success: 'bulk.statuses.success',
+  error: 'bulk.statuses.error',
+} as const satisfies Record<ImportedUser['status'], string>;
+
+/**
+ * Readable message(s) of a DRF error response, if the server sent any. The
+ * server already answers in the interface language (Accept-Language).
+ */
+function serverErrorMessage(error: unknown): string | null {
+  const data = (error as { response?: { data?: unknown } } | null)?.response?.data;
+  if (!data || typeof data !== 'object') return null;
+  const messages = Object.values(data as Record<string, unknown>)
+    .flatMap(value => (Array.isArray(value) ? value : [value]))
+    .filter((value): value is string => typeof value === 'string' && value.trim() !== '');
+  return messages.length > 0 ? messages.join('\n') : null;
+}
+
 export default function AddUserPage() {
   const navigate = useNavigate();
+  const { t } = useTranslation(['users', 'common']);
 
   // Data states
   const [roles, setRoles] = useState<RBACRole[]>([]);
@@ -156,10 +185,12 @@ export default function AddUserPage() {
     resolver: zodResolver(userSchema),
     defaultValues: {
       current_company: null,
+      language: DEFAULT_LANGUAGE,
     },
   });
 
   const selectedCompany = watch('current_company');
+  const selectedLanguage = watch('language');
   const selectedRoleId = watch('role');
 
   // Roles are company-scoped: only show the roles that belong to the company
@@ -214,7 +245,7 @@ export default function AddUserPage() {
         setFilteredBrands(brandsData);
       } catch (error) {
         console.error('Failed to fetch data:', error);
-        toast.error('Failed to load form data');
+        toast.error(t('add.loadFailed'));
       } finally {
         setIsLoadingData(false);
       }
@@ -278,6 +309,7 @@ export default function AddUserPage() {
         address: data.address || undefined,
         education_level: (data.education_level as EducationLevel) || undefined,
         diploma_title: data.diploma_title || undefined,
+        language: data.language,
       });
 
       setCreatedUserName(`${data.first_name} ${data.last_name}`);
@@ -295,8 +327,7 @@ export default function AddUserPage() {
         console.error('Server response:', axiosError.response?.data);
         console.error('Status code:', axiosError.response?.status);
       }
-      const err = error as Error;
-      toast.error(err.message || 'Failed to create user');
+      toast.error(serverErrorMessage(error) ?? t('add.createFailed'));
     }
   };
 
@@ -333,7 +364,7 @@ export default function AddUserPage() {
         const users = parseCSV(text);
         setImportedUsers(users);
       } catch {
-        toast.error('Error parsing CSV file');
+        toast.error(t('bulk.parseError'));
       }
     };
     reader.readAsText(file);
@@ -349,7 +380,7 @@ export default function AddUserPage() {
             return {
               ...user,
               status: 'error' as const,
-              error: 'Missing required fields',
+              error: t('bulk.missingFields'),
             };
           }
 
@@ -364,11 +395,10 @@ export default function AddUserPage() {
 
           return { ...user, status: 'success' as const };
         } catch (error) {
-          const err = error as Error;
           return {
             ...user,
             status: 'error' as const,
-            error: err.message || 'Failed to add user',
+            error: serverErrorMessage(error) ?? t('bulk.addFailed'),
           };
         }
       })
@@ -383,10 +413,10 @@ export default function AddUserPage() {
     const errorCount = updatedUsers.filter(u => u.status === 'error').length;
 
     if (successCount > 0) {
-      toast.success(`Successfully added ${successCount} user(s)`);
+      toast.success(t('bulk.added', { count: successCount }));
     }
     if (errorCount > 0) {
-      toast.error(`Failed to add ${errorCount} user(s)`);
+      toast.error(t('bulk.failed', { count: errorCount }));
     }
   };
 
@@ -407,7 +437,7 @@ export default function AddUserPage() {
       <div className="flex flex-1 items-center justify-center p-6">
         <div className="flex items-center gap-2">
           <Loader2 className="size-6 animate-spin" />
-          <span>Loading form data...</span>
+          <span>{t('add.loading')}</span>
         </div>
       </div>
     );
@@ -417,9 +447,9 @@ export default function AddUserPage() {
     <div className="flex flex-1 flex-col gap-4 p-4 lg:p-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight">Add New Users</h1>
+          <h1 className="text-3xl font-bold tracking-tight">{t('add.title')}</h1>
           <p className="text-l-text-2 dark:text-d-text-2 mt-2">
-            Create user accounts individually or import multiple users via CSV
+            {t('add.subtitle')}
           </p>
         </div>
       </div>
@@ -429,11 +459,11 @@ export default function AddUserPage() {
           <TabsList className="grid w-full max-w-md grid-cols-2">
             <TabsTrigger value="single" className="flex gap-2">
               <User className="size-4" />
-              Single User
+              {t('add.singleTab')}
             </TabsTrigger>
             <TabsTrigger value="bulk" className="flex gap-2">
               <Users className="size-4" />
-              Bulk Import
+              {t('add.bulkTab')}
             </TabsTrigger>
           </TabsList>
         </div>
@@ -445,7 +475,7 @@ export default function AddUserPage() {
               {/* Avatar Section */}
               <div className="flex flex-col items-center gap-4 pb-6 border-b">
                 <Avatar className="size-24">
-                  <AvatarImage src={avatarUrl} alt="User avatar" />
+                  <AvatarImage src={avatarUrl} alt={t('add.avatarAlt')} />
                   <AvatarFallback>
                     <User className="size-12" />
                   </AvatarFallback>
@@ -464,21 +494,21 @@ export default function AddUserPage() {
                   className="gap-2"
                 >
                   <Camera className="size-4" />
-                  Upload Avatar
+                  {t('add.uploadAvatar')}
                 </Button>
               </div>
 
               {/* Basic Information */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-2">
-                  <Label htmlFor="email">Email *</Label>
+                  <Label htmlFor="email">{t('common:fields.email')} *</Label>
                   <div className="relative">
                     <Mail className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
                     <Input
                       id="email"
                       type="email"
                       {...register('email')}
-                      placeholder="john.doe@example.com"
+                      placeholder={t('placeholders.email')}
                       className="pl-10"
                     />
                   </div>
@@ -490,13 +520,13 @@ export default function AddUserPage() {
                 </div>
 
                 <div className="space-y-2">
-                  <Label htmlFor="first_name">First Name *</Label>
+                  <Label htmlFor="first_name">{t('fields.firstName')} *</Label>
                   <div className="relative">
                     <User className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
                     <Input
                       id="first_name"
                       {...register('first_name')}
-                      placeholder="John"
+                      placeholder={t('placeholders.firstName')}
                       className="pl-10"
                     />
                   </div>
@@ -508,13 +538,13 @@ export default function AddUserPage() {
                 </div>
 
                 <div className="space-y-2">
-                  <Label htmlFor="last_name">Last Name *</Label>
+                  <Label htmlFor="last_name">{t('fields.lastName')} *</Label>
                   <div className="relative">
                     <User className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
                     <Input
                       id="last_name"
                       {...register('last_name')}
-                      placeholder="Doe"
+                      placeholder={t('placeholders.lastName')}
                       className="pl-10"
                     />
                   </div>
@@ -526,7 +556,7 @@ export default function AddUserPage() {
                 </div>
 
                 <div className="space-y-2">
-                  <Label htmlFor="phone">Phone Number</Label>
+                  <Label htmlFor="phone">{t('fields.phoneNumber')}</Label>
                   <div className="relative">
                     <Phone className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
                     <Input
@@ -537,12 +567,39 @@ export default function AddUserPage() {
                     />
                   </div>
                 </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="language">{t('common:language.label')}</Label>
+                  <div className="relative">
+                    <Languages className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3 z-10" />
+                    <Select
+                      value={selectedLanguage}
+                      onValueChange={value => {
+                        if (isLanguage(value)) setValue('language', value);
+                      }}
+                    >
+                      <SelectTrigger id="language" className="pl-10">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {LANGUAGES.map(code => (
+                          <SelectItem key={code} value={code} lang={code}>
+                            {LANGUAGE_NAMES[code]}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    {t('form.languageHint')}
+                  </p>
+                </div>
               </div>
 
               {/* Personal Information */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div className="space-y-2">
-                  <Label htmlFor="birth_date">Birth Date</Label>
+                  <Label htmlFor="birth_date">{t('fields.birthDate')}</Label>
                   <div className="relative">
                     <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
                     <Input
@@ -555,25 +612,25 @@ export default function AddUserPage() {
                 </div>
 
                 <div className="space-y-2">
-                  <Label htmlFor="gender">Gender</Label>
+                  <Label htmlFor="gender">{t('fields.gender')}</Label>
                   <Select
                     onValueChange={value =>
                       setValue('gender', value as 'M' | 'F' | 'O' | '')
                     }
                   >
                     <SelectTrigger>
-                      <SelectValue placeholder="Select gender" />
+                      <SelectValue placeholder={t('placeholders.selectGender')} />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="M">Male</SelectItem>
-                      <SelectItem value="F">Female</SelectItem>
-                      <SelectItem value="O">Other</SelectItem>
+                      <SelectItem value="M">{t('genders.male')}</SelectItem>
+                      <SelectItem value="F">{t('genders.female')}</SelectItem>
+                      <SelectItem value="O">{t('genders.other')}</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
 
                 <div className="space-y-2">
-                  <Label htmlFor="cin_number">CIN Number</Label>
+                  <Label htmlFor="cin_number">{t('fields.cinNumber')}</Label>
                   <div className="relative">
                     <CreditCard className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
                     <Input
@@ -584,7 +641,7 @@ export default function AddUserPage() {
                     />
                   </div>
                   <p className="text-xs text-muted-foreground">
-                    National Identity Card number
+                    {t('form.cinHint')}
                   </p>
                 </div>
               </div>
@@ -595,27 +652,27 @@ export default function AddUserPage() {
               <div>
                 <h3 className="text-sm font-medium mb-3 flex items-center gap-2">
                   <MapPin className="size-4" />
-                  Location & Contact
+                  {t('add.locationContact')}
                 </h3>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <div className="space-y-2">
-                    <Label htmlFor="nationality">Nationality</Label>
+                    <Label htmlFor="nationality">{t('fields.nationality')}</Label>
                     <div className="relative">
                       <Globe className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
                       <Input
                         id="nationality"
                         {...register('nationality')}
-                        placeholder="e.g., Tunisian"
+                        placeholder={t('placeholders.nationality')}
                         className="pl-10"
                       />
                     </div>
                   </div>
 
                   <div className="space-y-2">
-                    <Label htmlFor="city">City</Label>
+                    <Label htmlFor="city">{t('common:fields.city')}</Label>
                     <Select onValueChange={value => setValue('city', value)}>
                       <SelectTrigger>
-                        <SelectValue placeholder="Select city" />
+                        <SelectValue placeholder={t('placeholders.selectCity')} />
                       </SelectTrigger>
                       <SelectContent>
                         {TUNISIA_CITIES.map(city => (
@@ -628,7 +685,7 @@ export default function AddUserPage() {
                   </div>
 
                   <div className="space-y-2">
-                    <Label htmlFor="emergency_phone">Emergency Phone</Label>
+                    <Label htmlFor="emergency_phone">{t('fields.emergencyPhone')}</Label>
                     <div className="relative">
                       <Phone className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
                       <Input
@@ -642,13 +699,13 @@ export default function AddUserPage() {
                 </div>
 
                 <div className="mt-4 space-y-2">
-                  <Label htmlFor="address">Full Address</Label>
+                  <Label htmlFor="address">{t('fields.fullAddress')}</Label>
                   <div className="relative">
                     <Home className="absolute left-3 top-3 size-4 text-l-text-3 dark:text-d-text-3" />
                     <Input
                       id="address"
                       {...register('address')}
-                      placeholder="Enter full address"
+                      placeholder={t('placeholders.fullAddress')}
                       className="pl-10"
                     />
                   </div>
@@ -661,18 +718,18 @@ export default function AddUserPage() {
               <div>
                 <h3 className="text-sm font-medium mb-3 flex items-center gap-2">
                   <GraduationCap className="size-4" />
-                  Education
+                  {t('add.education')}
                 </h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="space-y-2">
-                    <Label htmlFor="education_level">Education Level</Label>
+                    <Label htmlFor="education_level">{t('fields.educationLevel')}</Label>
                     <Select
                       onValueChange={value =>
                         setValue('education_level', value)
                       }
                     >
                       <SelectTrigger>
-                        <SelectValue placeholder="Select education level" />
+                        <SelectValue placeholder={t('placeholders.selectEducationLevel')} />
                       </SelectTrigger>
                       <SelectContent>
                         {EDUCATION_LEVELS.map(level => (
@@ -685,13 +742,13 @@ export default function AddUserPage() {
                   </div>
 
                   <div className="space-y-2">
-                    <Label htmlFor="diploma_title">Diploma Title</Label>
+                    <Label htmlFor="diploma_title">{t('fields.diplomaTitle')}</Label>
                     <div className="relative">
                       <BookOpen className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
                       <Input
                         id="diploma_title"
                         {...register('diploma_title')}
-                        placeholder="e.g., Bachelor of Computer Science"
+                        placeholder={t('placeholders.diplomaTitle')}
                         className="pl-10"
                       />
                     </div>
@@ -704,7 +761,7 @@ export default function AddUserPage() {
               {/* Company first → drives the role list and brand access */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-2">
-                  <Label htmlFor="company">Company</Label>
+                  <Label htmlFor="company">{t('common:fields.company')}</Label>
                   <div className="relative">
                     <Building2 className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3 z-10" />
                     <Select
@@ -719,10 +776,10 @@ export default function AddUserPage() {
                       }}
                     >
                       <SelectTrigger className="pl-10">
-                        <SelectValue placeholder="Select a company" />
+                        <SelectValue placeholder={t('placeholders.selectCompany')} />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="none">No Company</SelectItem>
+                        <SelectItem value="none">{t('shared.noCompany')}</SelectItem>
                         {companies.map(company => (
                           <SelectItem
                             key={company.id}
@@ -737,7 +794,7 @@ export default function AddUserPage() {
                 </div>
 
                 <div className="space-y-2">
-                  <Label htmlFor="role">Role</Label>
+                  <Label htmlFor="role">{t('fields.role')}</Label>
                   <div className="relative">
                     <Shield className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3 z-10" />
                     <Select
@@ -751,15 +808,15 @@ export default function AddUserPage() {
                         <SelectValue
                           placeholder={
                             selectedCompany
-                              ? 'Select a role'
-                              : 'Select a company first'
+                              ? t('placeholders.selectRole')
+                              : t('placeholders.selectCompanyFirst')
                           }
                         />
                       </SelectTrigger>
                       <SelectContent>
                         {rolesForCompany.length === 0 && (
                           <div className="px-2 py-1.5 text-sm text-muted-foreground">
-                            No roles for this company
+                            {t('shared.noRolesForCompany')}
                           </div>
                         )}
                         {rolesForCompany.map(role => (
@@ -782,10 +839,9 @@ export default function AddUserPage() {
                   CEO / Company Manager have full company access. */}
               {roleNeedsBrand && filteredBrands.length > 0 && (
                 <div className="space-y-3">
-                  <Label>Brand Access</Label>
+                  <Label>{t('fields.brandAccess')}</Label>
                   <p className="text-sm text-muted-foreground">
-                    This role is scoped to specific brands. Select which brands
-                    this user can access.
+                    {t('form.brandScopeHint')}
                   </p>
                   <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                     {filteredBrands.map(brand => (
@@ -829,7 +885,7 @@ export default function AddUserPage() {
               {/* Password */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-2">
-                  <Label htmlFor="password">Password *</Label>
+                  <Label htmlFor="password">{t('fields.password')} *</Label>
                   <div className="relative">
                     <Lock className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
                     <Input
@@ -846,12 +902,12 @@ export default function AddUserPage() {
                     </p>
                   )}
                   <p className="text-xs text-muted-foreground">
-                    Min 8 characters, not all numbers
+                    {t('form.passwordHint')}
                   </p>
                 </div>
 
                 <div className="space-y-2">
-                  <Label htmlFor="password_confirm">Confirm Password *</Label>
+                  <Label htmlFor="password_confirm">{t('fields.confirmPassword')} *</Label>
                   <div className="relative">
                     <Lock className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
                     <Input
@@ -879,10 +935,10 @@ export default function AddUserPage() {
                   {isSubmitting ? (
                     <>
                       <Loader2 className="size-4 mr-2 animate-spin" />
-                      Adding User...
+                      {t('add.submitting')}
                     </>
                   ) : (
-                    'Add User'
+                    t('add.submit')
                   )}
                 </Button>
                 <Button
@@ -895,7 +951,7 @@ export default function AddUserPage() {
                   }}
                   className="flex-1"
                 >
-                  Reset Form
+                  {t('add.resetForm')}
                 </Button>
               </div>
             </form>
@@ -909,11 +965,10 @@ export default function AddUserPage() {
               <div className="flex items-center justify-between border-b pb-4">
                 <div>
                   <h3 className="text-lg font-semibold">
-                    Import Users from CSV
+                    {t('bulk.title')}
                   </h3>
                   <p className="text-sm text-l-text-2 dark:text-d-text-2 mt-1">
-                    Upload a CSV file with user information to add multiple
-                    users at once
+                    {t('bulk.subtitle')}
                   </p>
                 </div>
                 <Button
@@ -922,7 +977,7 @@ export default function AddUserPage() {
                   className="gap-2"
                 >
                   <Download className="size-4" />
-                  Download Template
+                  {t('bulk.downloadTemplate')}
                 </Button>
               </div>
 
@@ -935,9 +990,9 @@ export default function AddUserPage() {
                   className="hidden"
                 />
                 <FileText className="size-12 mx-auto mb-4 text-l-text-3 dark:text-d-text-3" />
-                <h4 className="text-lg font-medium mb-2">Upload CSV File</h4>
+                <h4 className="text-lg font-medium mb-2">{t('bulk.uploadTitle')}</h4>
                 <p className="text-sm text-l-text-2 dark:text-d-text-2 mb-4">
-                  Click to select or drag and drop your CSV file here
+                  {t('bulk.uploadHint')}
                 </p>
                 <div className="flex justify-center">
                   <Button
@@ -945,7 +1000,7 @@ export default function AddUserPage() {
                     className="gap-2"
                   >
                     <Upload className="size-4" />
-                    Select File
+                    {t('bulk.selectFile')}
                   </Button>
                 </div>
               </div>
@@ -954,7 +1009,7 @@ export default function AddUserPage() {
                 <div className="space-y-4">
                   <div className="flex items-center justify-between">
                     <h4 className="text-lg font-semibold">
-                      Imported Users ({importedUsers.length})
+                      {t('bulk.imported', { total: importedUsers.length })}
                     </h4>
                     <Button
                       onClick={processImportedUsers}
@@ -964,12 +1019,12 @@ export default function AddUserPage() {
                       {isProcessing ? (
                         <>
                           <Loader2 className="size-4 animate-spin" />
-                          Processing...
+                          {t('bulk.processing')}
                         </>
                       ) : (
                         <>
                           <Users className="size-4" />
-                          Add All Users
+                          {t('bulk.addAll')}
                         </>
                       )}
                     </Button>
@@ -981,16 +1036,16 @@ export default function AddUserPage() {
                         <thead className="bg-l-bg-2 dark:bg-d-bg-2 sticky top-0">
                           <tr>
                             <th className="text-left p-3 text-sm font-medium">
-                              Name
+                              {t('common:fields.name')}
                             </th>
                             <th className="text-left p-3 text-sm font-medium">
-                              Email
+                              {t('common:fields.email')}
                             </th>
                             <th className="text-left p-3 text-sm font-medium">
-                              Role
+                              {t('fields.role')}
                             </th>
                             <th className="text-left p-3 text-sm font-medium">
-                              Status
+                              {t('common:fields.status')}
                             </th>
                           </tr>
                         </thead>
@@ -1001,8 +1056,8 @@ export default function AddUserPage() {
                                 {user.first_name} {user.last_name}
                               </td>
                               <td className="p-3 text-sm">{user.email}</td>
-                              <td className="p-3 text-sm capitalize">
-                                {user.role || 'Not specified'}
+                              <td className={`p-3 text-sm${user.role ? ' capitalize' : ''}`}>
+                                {user.role || t('shared.notSpecified')}
                               </td>
                               <td className="p-3">
                                 <Badge
@@ -1014,7 +1069,7 @@ export default function AddUserPage() {
                                         : 'secondary'
                                   }
                                 >
-                                  {user.status}
+                                  {t(IMPORT_STATUS_LABELS[user.status])}
                                 </Badge>
                                 {user.error && (
                                   <p className="text-xs text-red-500 mt-1">
@@ -1040,18 +1095,18 @@ export default function AddUserPage() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle className="text-green-600 dark:text-green-500">
-              ✓ User Created Successfully!
+              {t('add.success.title')}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {createdUserName} has been added to the system successfully.
+              {t('add.success.description', { name: createdUserName })}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogAction onClick={() => navigate('/dashboard/users')}>
-              View Users
+              {t('add.success.viewUsers')}
             </AlertDialogAction>
             <AlertDialogAction onClick={() => setShowSuccessDialog(false)}>
-              Add Another
+              {t('add.success.addAnother')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

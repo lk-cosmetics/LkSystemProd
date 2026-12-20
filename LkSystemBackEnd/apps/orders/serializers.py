@@ -5,6 +5,7 @@ LkSystem Orders App - Serializers
 from decimal import Decimal
 from rest_framework import serializers
 from django.utils import timezone
+from django.utils.translation import gettext as _
 from .models import Order, OrderLine, OrderLog, OrderSyncEvent
 from apps.sales_channels.models import SalesChannel
 from apps.clients.models import Client
@@ -453,7 +454,7 @@ class InvoiceListSerializer(serializers.ModelSerializer):
     def get_client_name(obj):
         return (
             obj.invoice_client_name
-            or 'Walk-in customer'
+            or _('Walk-in customer')
         )
 
     @staticmethod
@@ -503,7 +504,7 @@ class InvoiceMutationSerializer(serializers.Serializer):
     def validate_invoice_number(self, value):
         year, serial = value.split('/', 1)
         if int(year) < 2000 or int(serial) < 1:
-            raise serializers.ValidationError('Invoice year must be valid and the serial must be at least 1.')
+            raise serializers.ValidationError(_('Invoice year must be valid and the serial must be at least 1.'))
         return f'{year}/{int(serial):03d}'
 
     def validate(self, attrs):
@@ -512,7 +513,7 @@ class InvoiceMutationSerializer(serializers.Serializer):
         invoice_number = attrs.get('invoice_number') or order.invoice_number
         if invoice_number and int(invoice_number.split('/', 1)[0]) != invoice_date.year:
             raise serializers.ValidationError({
-                'invoice_number': 'The invoice number year must match the invoice date year.',
+                'invoice_number': _('The invoice number year must match the invoice date year.'),
             })
         return attrs
 
@@ -561,7 +562,7 @@ class ReturnLineConditionSerializer(serializers.Serializer):
             and attrs.get('condition') == OrderLine.ReturnCondition.EXCHANGED
         ):
             raise serializers.ValidationError({
-                'component_conditions': (
+                'component_conditions': _(
                     'Component-level conditions are not supported for exchanges.'
                 ),
             })

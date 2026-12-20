@@ -1,6 +1,8 @@
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import i18n, { applyLanguage, withFrenchMany } from './index';
 import { resources } from './resources';
+import { Trans } from './Trans';
 
 type Tree = { [key: string]: string | Tree };
 
@@ -58,5 +60,19 @@ describe('withFrenchMany', () => {
     expect(withFrenchMany({ a_one: 'x', a_other: 'y', b: { c_other: 'z' }, d_other: 'o', d_many: 'm' })).toEqual({
       a_one: 'x', a_other: 'y', a_many: 'y', b: { c_other: 'z', c_many: 'z' }, d_other: 'o', d_many: 'm',
     });
+  });
+});
+
+describe('Trans', () => {
+  it('shows names exactly as typed, even with < > or &', () => {
+    i18n.addResource('en', 'common', 'zzTransProbe', 'Delete <b>{{name}}</b>?');
+    applyLanguage('en');
+    const render = (name: string) => renderToStaticMarkup(
+      // @ts-expect-error -- probe key added at run time, not in the typed resources
+      <Trans i18nKey="zzTransProbe" values={{ name }} components={{ b: <strong /> }} />,
+    );
+    expect(render('Crème <50ml> & co')).toBe('Delete <strong>Crème &lt;50ml&gt; &amp; co</strong>?');
+    expect(render('<i>x</i>')).toBe('Delete <strong>&lt;i&gt;x&lt;/i&gt;</strong>?');
+    expect(render('Tom & Jerry')).toBe('Delete <strong>Tom &amp; Jerry</strong>?');
   });
 });

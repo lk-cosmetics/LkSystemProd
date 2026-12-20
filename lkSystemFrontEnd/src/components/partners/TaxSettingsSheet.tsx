@@ -4,6 +4,7 @@
  * They apply to NEW documents only; a saved facture keeps its own rates.
  */
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -58,6 +59,7 @@ export function TaxSettingsSheet({ open, onOpenChange, settings, onSaved, canEdi
   onSaved: (settings: PartnerSettings) => void;
   canEdit: boolean;
 }) {
+  const { t } = useTranslation(['partners', 'common']);
   const [form, setForm] = useState<FormState>(() => toForm(settings));
   const [saving, setSaving] = useState(false);
 
@@ -71,7 +73,7 @@ export function TaxSettingsSheet({ open, onOpenChange, settings, onSaved, canEdi
   const save = async () => {
     const rates = [form.purchase_rs_rate, form.sale_rs_rate, form.default_fodec_rate];
     if (rates.some(rate => rate.trim() === '' || num(rate) < 0 || num(rate) > 100)) {
-      toast.error('Rates must be between 0 and 100 %.');
+      toast.error(t('tax.ratesRange'));
       return;
     }
     setSaving(true);
@@ -87,10 +89,10 @@ export function TaxSettingsSheet({ open, onOpenChange, settings, onSaved, canEdi
         default_payment_terms_days: Math.max(0, Math.trunc(num(form.default_payment_terms_days))),
       });
       onSaved(saved);
-      toast.success('Tax settings saved. They apply to new documents.');
+      toast.success(t('tax.saved'));
       onOpenChange(false);
     } catch (error) {
-      toast.error(partnerApiError(error, 'Could not save the tax settings.'));
+      toast.error(partnerApiError(error, t('tax.saveFailed')));
     } finally {
       setSaving(false);
     }
@@ -102,24 +104,24 @@ export function TaxSettingsSheet({ open, onOpenChange, settings, onSaved, canEdi
     <Sheet open={open} onOpenChange={value => !saving && onOpenChange(value)}>
       <SheetContent className="w-full gap-0 sm:max-w-lg">
         <SheetHeader className="border-b px-4 py-4 sm:px-6 sm:py-5">
-          <SheetTitle>Tax settings</SheetTitle>
+          <SheetTitle>{t('ui.taxSettings')}</SheetTitle>
           <SheetDescription>
-            Defaults for new purchases and wholesale sales. A document already saved keeps its own rates.
+            {t('tax.description')}
           </SheetDescription>
         </SheetHeader>
 
         <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="grid grid-cols-1 gap-7 px-4 py-5 sm:gap-8 sm:px-6 sm:py-6">
           <Section
-            title="Retenue à la source on purchases"
-            description="Withheld when we pay a supplier. A supplier's own rate, set on its record, always wins."
+            title={t('tax.purchaseRsTitle')}
+            description={t('tax.purchaseRsHint')}
           >
             <div className="grid grid-cols-2 gap-4">
-              <Field label="Rate (%)">
+              <Field label={t('tax.rate')}>
                 <Input type="number" inputMode="decimal" min={0} max={100} step="0.01"
                   value={form.purchase_rs_rate} onChange={set('purchase_rs_rate')} disabled={disabled} />
               </Field>
-              <Field label="From (DT TTC)" hint="Below this amount, no retenue.">
+              <Field label={t('tax.threshold')} hint={t('tax.thresholdHint')}>
                 <Input type="number" inputMode="decimal" min={0} step="0.001"
                   value={form.purchase_rs_threshold} onChange={set('purchase_rs_threshold')} disabled={disabled} />
               </Field>
@@ -127,28 +129,28 @@ export function TaxSettingsSheet({ open, onOpenChange, settings, onSaved, canEdi
           </Section>
 
           <Section
-            title="Retenue à la source on wholesale sales"
-            description="Withheld by the customer when it pays us. Usually 0, unless the customer is required to withhold."
+            title={t('tax.saleRsTitle')}
+            description={t('tax.saleRsHint')}
           >
             <div className="grid grid-cols-2 gap-4">
-              <Field label="Rate (%)">
+              <Field label={t('tax.rate')}>
                 <Input type="number" inputMode="decimal" min={0} max={100} step="0.01"
                   value={form.sale_rs_rate} onChange={set('sale_rs_rate')} disabled={disabled} />
               </Field>
-              <Field label="From (DT TTC)">
+              <Field label={t('tax.threshold')}>
                 <Input type="number" inputMode="decimal" min={0} step="0.001"
                   value={form.sale_rs_threshold} onChange={set('sale_rs_threshold')} disabled={disabled} />
               </Field>
             </div>
           </Section>
 
-          <Section title="Every new document">
+          <Section title={t('tax.everyDocument')}>
             <div className="grid grid-cols-2 gap-4">
               <Field label="Timbre fiscal (DT)">
                 <Input type="number" inputMode="decimal" min={0} step="0.001"
                   value={form.timbre} onChange={set('timbre')} disabled={disabled} />
               </Field>
-              <Field label="TVA on new lines">
+              <Field label={t('tax.defaultTva')}>
                 <Select value={form.default_tva_rate} disabled={disabled}
                   onValueChange={value => setForm(current => ({ ...current, default_tva_rate: value }))}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
@@ -157,11 +159,11 @@ export function TaxSettingsSheet({ open, onOpenChange, settings, onSaved, canEdi
                   </SelectContent>
                 </Select>
               </Field>
-              <Field label="FODEC (%)" hint="Usually 0.">
+              <Field label="FODEC (%)" hint={t('tax.usuallyZero')}>
                 <Input type="number" inputMode="decimal" min={0} max={100} step="0.01"
                   value={form.default_fodec_rate} onChange={set('default_fodec_rate')} disabled={disabled} />
               </Field>
-              <Field label="Payment terms (days)" hint="For new suppliers and customers.">
+              <Field label={t('ui.paymentTermsDays')} hint={t('tax.termsHint')}>
                 <Input type="number" inputMode="numeric" min={0} max={365}
                   value={form.default_payment_terms_days} onChange={set('default_payment_terms_days')} disabled={disabled} />
               </Field>
@@ -169,11 +171,11 @@ export function TaxSettingsSheet({ open, onOpenChange, settings, onSaved, canEdi
           </Section>
 
           {settings.updated_at && (
-            <p className="text-xs text-muted-foreground">Last changed {dateLabel(settings.updated_at)}.</p>
+            <p className="text-xs text-muted-foreground">{t('tax.lastChanged', { date: dateLabel(settings.updated_at) })}</p>
           )}
           {!canEdit && (
             <p className="rounded-lg bg-muted px-3 py-2.5 text-sm text-muted-foreground">
-              Only a manager can change these settings.
+              {t('tax.managerOnly')}
             </p>
           )}
         </div>
@@ -181,10 +183,10 @@ export function TaxSettingsSheet({ open, onOpenChange, settings, onSaved, canEdi
 
         {canEdit && (
           <SheetFooter className="flex-row justify-end gap-2 border-t px-4 py-3 sm:px-6 sm:py-4">
-            <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={saving}>Cancel</Button>
+            <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={saving}>{t('common:actions.cancel')}</Button>
             <Button onClick={() => void save()} disabled={saving} className="gap-2">
               {saving && <Loader2 className="size-4 animate-spin" />}
-              Save settings
+              {t('tax.submit')}
             </Button>
           </SheetFooter>
         )}

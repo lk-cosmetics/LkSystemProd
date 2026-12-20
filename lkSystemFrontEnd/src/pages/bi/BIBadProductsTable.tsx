@@ -15,6 +15,7 @@
 
 import { memo } from 'react';
 import { IconArrowDown, IconBox } from '@tabler/icons-react';
+import { useTranslation } from 'react-i18next';
 
 import { Badge } from '@/components/ui/badge';
 import {
@@ -39,18 +40,25 @@ import type { BITopProducts } from '@/services/bi.service';
 import { BIPagination } from './BIPagination';
 import { fmtMoney, fmtNumber } from './utils';
 
-const RESALE_LABEL: Record<string, string> = {
+// ``dashboard`` namespace keys, translated at render.
+const RESALE_LABEL = {
   // Canonical taxonomy (current rows)
-  resell_product: 'Resell Product',
-  pack: 'Pack',
-  component: 'Component',
-  packaging_item: 'Packaging Item',
+  resell_product: 'products.types.resellProduct',
+  pack: 'products.types.pack',
+  component: 'products.types.component',
+  packaging_item: 'products.types.packagingItem',
   // Legacy values (kept so historical aggregated rows still render a label)
-  resell: 'Resell',
-  packaging: 'Packaging',
-  finished: 'Finished',
-  raw_material: 'Raw material',
-};
+  resell: 'products.types.resell',
+  packaging: 'products.types.packaging',
+  finished: 'products.types.finished',
+  raw_material: 'products.types.rawMaterial',
+} as const;
+
+function resaleLabelKey(type: string) {
+  return Object.prototype.hasOwnProperty.call(RESALE_LABEL, type)
+    ? RESALE_LABEL[type as keyof typeof RESALE_LABEL]
+    : null;
+}
 
 interface Props {
   data: BITopProducts | undefined;
@@ -75,6 +83,11 @@ function BIBadProductsTableImpl({
   onPageChange,
   onPageSizeChange,
 }: Props) {
+  const { t } = useTranslation(['dashboard', 'common']);
+  const resaleLabel = (type: string) => {
+    const key = resaleLabelKey(type);
+    return key ? t(key) : type;
+  };
   const rows = data?.results ?? [];
   const isEmpty = !isLoading && !isError && rows.length === 0;
 
@@ -84,11 +97,10 @@ function BIBadProductsTableImpl({
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
             <IconArrowDown className="size-4 text-amber-600 dark:text-amber-400" />
-            Underperforming products
+            {t('products.underperforming.title')}
           </CardTitle>
           <CardDescription>
-            Lowest-revenue products that still sold in the selected period —
-            useful for spotting slow-movers worth promoting or discontinuing.
+            {t('products.underperforming.description')}
           </CardDescription>
         </CardHeader>
         <CardContent className="px-0 pb-0">
@@ -97,11 +109,11 @@ function BIBadProductsTableImpl({
               <TableHeader>
                 <TableRow>
                   <TableHead className="pl-4">#</TableHead>
-                  <TableHead>Product</TableHead>
-                  <TableHead>Resale type</TableHead>
-                  <TableHead className="text-right">Sales count</TableHead>
-                  <TableHead className="text-right">Quantity sold</TableHead>
-                  <TableHead className="pr-4 text-right">Revenue</TableHead>
+                  <TableHead>{t('products.product')}</TableHead>
+                  <TableHead>{t('products.resaleType')}</TableHead>
+                  <TableHead className="text-right">{t('products.salesCount')}</TableHead>
+                  <TableHead className="text-right">{t('products.quantitySold')}</TableHead>
+                  <TableHead className="pr-4 text-right">{t('products.revenue')}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -109,14 +121,14 @@ function BIBadProductsTableImpl({
                   <TableRow>
                     <TableCell colSpan={6} className="py-6 text-center text-sm">
                       <div className="flex flex-col items-center gap-2 text-destructive">
-                        <span>Couldn't load underperforming products.</span>
+                        <span>{t('products.underperforming.loadFailed')}</span>
                         {onRetry ? (
                           <button
                             type="button"
                             onClick={onRetry}
                             className="text-xs underline underline-offset-2"
                           >
-                            Retry
+                            {t('common:actions.retry')}
                           </button>
                         ) : null}
                       </div>
@@ -136,7 +148,7 @@ function BIBadProductsTableImpl({
                 ) : isEmpty ? (
                   <TableRow>
                     <TableCell colSpan={6} className="py-8 text-center text-sm text-muted-foreground">
-                      No underperforming products to show — nothing sold in this period yet.
+                      {t('products.underperforming.empty')}
                     </TableCell>
                   </TableRow>
                 ) : (
@@ -162,7 +174,7 @@ function BIBadProductsTableImpl({
                       </TableCell>
                       <TableCell>
                         <Badge variant="secondary">
-                          {RESALE_LABEL[r.product_type] ?? r.product_type}
+                          {resaleLabel(r.product_type)}
                         </Badge>
                       </TableCell>
                       <TableCell className="text-right tabular-nums">
@@ -189,7 +201,7 @@ function BIBadProductsTableImpl({
               totalPages={data.total_pages}
               onPageChange={onPageChange}
               onPageSizeChange={onPageSizeChange}
-              itemLabel="products"
+              itemKind="products"
               isFetching={isFetching}
             />
           ) : null}

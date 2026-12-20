@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from django.utils.translation import gettext as _
 from django.contrib.auth import get_user_model
 from django.db import transaction
 
@@ -50,7 +51,7 @@ class CompanyDeletionService:
             from apps.rbac.services import PermissionService
             if not PermissionService.is_platform_admin(actor):
                 raise CompanyDeletionError(
-                    'Only platform admins can delete a company.'
+                    _('Only platform admins can delete a company.')
                 )
 
         User = get_user_model()

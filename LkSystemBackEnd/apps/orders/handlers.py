@@ -16,6 +16,8 @@ so the system keeps working without a broker.
 
 import logging
 
+from django.utils.translation import gettext as _
+
 from apps.orders.models import Order
 
 logger = logging.getLogger(__name__)
@@ -174,7 +176,7 @@ def soft_delete_wc_order(sales_channel, payload: dict) -> dict:
     try:
         order = Order.all_objects.get(company=company, external_order_id=wc_id)
         if not order.is_deleted:
-            order.soft_delete(reason='Deleted in WooCommerce via webhook')
+            order.soft_delete(reason=_('Deleted in WooCommerce via webhook'))
         return {'detail': 'Order soft-deleted', 'order_id': order.id}
     except Order.DoesNotExist:
         return {'detail': f'Order WC#{wc_id} not found locally — no action needed'}

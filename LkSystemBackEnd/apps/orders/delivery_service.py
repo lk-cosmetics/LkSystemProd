@@ -38,6 +38,8 @@ import requests
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
+from django.utils.translation import gettext as _
+from django.utils.translation import pgettext
 
 from apps.orders.models import Order, OrderLog
 from apps.orders.logging_service import OrderLoggingService
@@ -205,10 +207,20 @@ def canonical_governorate_name(value):
 class DeliveryError(Exception):
     """Raised when the delivery provider rejects or fails to process a submission."""
 
-    def __init__(self, message: str, status_code: int = 0, response_body: str = ''):
+    def __init__(
+        self,
+        message: str,
+        status_code: int = 0,
+        response_body: str = '',
+        unreachable: bool = False,
+    ):
         self.message       = message
         self.status_code   = status_code
         self.response_body = response_body
+        # The provider could not be reached (timeout / connection / unexpected
+        # failure): the view answers 502. A flag, not the message text, since
+        # the message follows the user's language.
+        self.unreachable   = unreachable
         super().__init__(message)
 
 
@@ -254,23 +266,26 @@ class DeliverySubmissionService:
 
             if order.delivery_reference:
                 raise DeliveryError(
-                    f"Order {order.order_number} has already been sent to delivery."
+                    _('Order %(order)s has already been sent to delivery.')
+                    % {'order': order.order_number}
                 )
 
             if not order.can_submit_delivery:
                 raise DeliveryError(
-                    f"Order {order.order_number} is not eligible for delivery submission "
-                    f"(status={order.status})."
+                    _('Order %(order)s is not eligible for delivery submission '
+                      '(status=%(status)s).')
+                    % {'order': order.order_number, 'status': f'{order.status}'}
                 )
 
             if not self._api_token:
                 raise DeliveryError(
-                    f"Delivery API key is not configured for sales channel {order.sales_channel.name}."
+                    _('Delivery API key is not configured for sales channel %(channel)s.')
+                    % {'channel': order.sales_channel.name}
                 )
 
             if not self._api_url:
                 raise DeliveryError(
-                    "DELIVERY_API_URL is not configured in Django settings."
+                    _('DELIVERY_API_URL is not configured in Django settings.')
                 )
 
             payload = self._build_payload(order)
@@ -309,7 +324,10 @@ class DeliverySubmissionService:
                 actor,
                 f"Request timed out: {self._sanitize_error(exc)}",
             )
-            raise DeliveryError(f"Delivery API timeout for order {order.order_number}") from exc
+            raise DeliveryError(
+                _('Delivery API timeout for order %(order)s') % {'order': order.order_number},
+                unreachable=True,
+            ) from exc
 
         except requests.exceptions.ConnectionError as exc:
             self._handle_failure(
@@ -317,7 +335,7 @@ class DeliverySubmissionService:
                 actor,
                 f"Connection error: {self._sanitize_error(exc)}",
             )
-            raise DeliveryError("Cannot reach delivery API.") from exc
+            raise DeliveryError(_('Cannot reach delivery API.'), unreachable=True) from exc
 
         except requests.exceptions.HTTPError as exc:
             body = ''
@@ -328,14 +346,14 @@ class DeliverySubmissionService:
             body = self._sanitize_error(body)
             self._handle_failure(order, actor, f"HTTP {exc.response.status_code}: {body}")
             raise DeliveryError(
-                f"Delivery API returned HTTP {exc.response.status_code}",
+                _('Delivery API returned HTTP %(code)s') % {'code': exc.response.status_code},
                 status_code=exc.response.status_code,
                 response_body=body,
             ) from exc
 
         except Exception as exc:
             self._handle_failure(order, actor, self._sanitize_error(exc))
-            raise DeliveryError("Unexpected delivery API error.") from exc
+            raise DeliveryError(_('Unexpected delivery API error.'), unreachable=True) from exc
 
         # Success — record tracking reference and mark submitted
         delivery_ref = self._delivery_reference(response_data)
@@ -349,7 +367,8 @@ class DeliverySubmissionService:
             )
             if order.delivery_reference:
                 raise DeliveryError(
-                    f"Order {order.order_number} has already been sent to delivery."
+                    _('Order %(order)s has already been sent to delivery.')
+                    % {'order': order.order_number}
                 )
 
             order.delivery_reference    = str(delivery_ref)
@@ -430,21 +449,23 @@ class DeliverySubmissionService:
             if mapped == 'delivered':
                 OrderStatusService.transition(
                     order, Order.Status.DONE, actor=actor,
-                    note='delivery provider confirmed delivered', force=True,
+                    note=_('delivery provider confirmed delivered'), force=True,
                 )
             elif mapped == 'returned':
                 if not order.returned_at:
                     order.returned_at = timezone.now()
-                    order.return_reason = order.return_reason or 'returned by delivery provider'
+                    order.return_reason = order.return_reason or pgettext(
+                        'order return reason', 'returned by delivery provider',
+                    )
                     order.save(update_fields=['returned_at', 'return_reason', 'updated_at'])
                 OrderStatusService.transition(
                     order, Order.Status.RETURNED, actor=actor,
-                    note='delivery provider reported returned', force=True,
+                    note=_('delivery provider reported returned'), force=True,
                 )
             elif mapped == 'cancelled':
                 OrderStatusService.transition(
                     order, Order.Status.CANCELED, actor=actor,
-                    note='delivery provider reported cancelled',
+                    note=_('delivery provider reported cancelled'),
                     force=(order.status in (Order.Status.DONE, Order.Status.RETURNED)),
                 )
 
@@ -507,7 +528,8 @@ class DeliverySubmissionService:
         governorate_id = self._governorate_id(governorate_name)
         if governorate_id is None:
             raise DeliveryError(
-                f'Cannot map governorate "{governorate_name or "empty"}" to a JAX governorate ID.'
+                _('Cannot map governorate "%(name)s" to a JAX governorate ID.')
+                % {'name': governorate_name or _('empty')}
             )
 
         pickup_governorate_id = self._governorate_id(order.sales_channel.state)

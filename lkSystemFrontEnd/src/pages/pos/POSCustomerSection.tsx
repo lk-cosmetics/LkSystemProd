@@ -1,4 +1,5 @@
 import { memo, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -39,6 +40,7 @@ export const POSCustomerSection = memo(function POSCustomerSection({
   onAddClientClick,
   canAddClient = true,
 }: POSCustomerSectionProps) {
+  const { t } = useTranslation('posUi');
   const inputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
@@ -93,7 +95,7 @@ export const POSCustomerSection = memo(function POSCustomerSection({
           </span>
           <div className="min-w-0 flex-1">
             <p className="text-xs font-semibold uppercase text-muted-foreground">
-              Client sélectionné
+              {t('customer.selected')}
             </p>
             <p className="mt-1 break-words text-base font-semibold">
               {selectedClient.full_name}
@@ -101,12 +103,13 @@ export const POSCustomerSection = memo(function POSCustomerSection({
             <p className="mt-0.5 break-words text-sm text-muted-foreground">
               {selectedClient.phone ||
                 selectedClient.email ||
-                'Aucune coordonnée'}
+                t('customer.noContact')}
             </p>
             {selectedClient.is_blocked ? (
               <p className="mt-2 text-sm font-medium text-destructive">
-                Client bloqué · {selectedClient.number_of_returns || 0}{' '}
-                retour(s)
+                {t('customer.blockedReturns', {
+                  count: selectedClient.number_of_returns || 0,
+                })}
               </p>
             ) : null}
           </div>
@@ -115,7 +118,7 @@ export const POSCustomerSection = memo(function POSCustomerSection({
             className="h-11 shrink-0"
             onClick={onClearClient}
           >
-            Modifier
+            {t('customer.change')}
           </Button>
         </div>
       </div>
@@ -130,12 +133,14 @@ export const POSCustomerSection = memo(function POSCustomerSection({
         </span>
         <div className="min-w-0 flex-1">
           <p className="text-xs font-semibold uppercase text-muted-foreground">
-            Vente anonyme
+            {t('customer.anonymousSale')}
           </p>
-          <p className="mt-1 text-base font-semibold">Continuer sans client</p>
+          <p className="mt-1 text-base font-semibold">
+            {t('customer.continueWithout')}
+          </p>
         </div>
         <Button variant="outline" className="h-11" onClick={onClearClient}>
-          Modifier
+          {t('customer.change')}
         </Button>
       </div>
     );
@@ -147,7 +152,7 @@ export const POSCustomerSection = memo(function POSCustomerSection({
     <div className="space-y-4">
       <div className="space-y-2">
         <label htmlFor="pos-customer-search" className="text-sm font-semibold">
-          Rechercher un client
+          {t('customer.searchLabel')}
         </label>
         <div className="relative">
           <Search className="pointer-events-none absolute left-4 top-1/2 size-5 -translate-y-1/2 text-muted-foreground" />
@@ -167,7 +172,7 @@ export const POSCustomerSection = memo(function POSCustomerSection({
                 onSelectClient(matches[0]);
               }
             }}
-            placeholder="Nom, prénom, téléphone ou e-mail"
+            placeholder={t('customer.searchPlaceholder')}
             autoComplete="off"
             className="h-12 pl-12 text-base"
           />
@@ -176,14 +181,16 @@ export const POSCustomerSection = memo(function POSCustomerSection({
         {showResults ? (
           <ScrollArea
             className="max-h-64 rounded-md border"
-            aria-label="Résultats clients"
+            aria-label={t('customer.results')}
           >
             <div className="p-2">
               {matches.length === 0 ? (
                 <div className="px-4 py-8 text-center">
-                  <p className="text-sm font-medium">Aucun client trouvé</p>
+                  <p className="text-sm font-medium">
+                    {t('customer.noneFound')}
+                  </p>
                   <p className="mt-1 text-sm text-muted-foreground">
-                    Vérifiez la recherche ou créez un nouveau client.
+                    {t('customer.noneFoundHint')}
                   </p>
                 </div>
               ) : (
@@ -204,12 +211,12 @@ export const POSCustomerSection = memo(function POSCustomerSection({
                       <span className="block truncate text-sm text-muted-foreground">
                         {[client.phone, client.email]
                           .filter(Boolean)
-                          .join(' · ') || 'Aucune coordonnée'}
+                          .join(' · ') || t('customer.noContact')}
                       </span>
                     </span>
                     {client.is_blocked ? (
                       <span className="shrink-0 text-xs font-semibold text-destructive">
-                        Bloqué
+                        {t('customer.blockedBadge')}
                       </span>
                     ) : null}
                   </button>
@@ -223,16 +230,16 @@ export const POSCustomerSection = memo(function POSCustomerSection({
       <div className="grid gap-3 sm:grid-cols-2">
         <POSActionCard
           icon={<UserPlus className="size-5" />}
-          title="Nouveau client"
-          description="Créer et associer une fiche client"
+          title={t('customer.newTitle')}
+          description={t('customer.newDescription')}
           onClick={onAddClientClick}
           disabled={!canAddClient}
           className="disabled:cursor-not-allowed disabled:opacity-50"
         />
         <POSActionCard
           icon={<UserX className="size-5" />}
-          title="Continuer sans client"
-          description="Vente rapide à un client de passage"
+          title={t('customer.skipTitle')}
+          description={t('customer.skipDescription')}
           onClick={onSkipClient}
         />
       </div>
@@ -242,8 +249,8 @@ export const POSCustomerSection = memo(function POSCustomerSection({
           role="alert"
           className="flex items-center gap-2 text-sm text-amber-700"
         >
-          <AlertTriangle className="size-4 shrink-0" /> Sélectionnez
-          d&apos;abord un point de vente.
+          <AlertTriangle className="size-4 shrink-0" />{' '}
+          {t('customer.selectChannelFirst')}
         </p>
       ) : null}
     </div>

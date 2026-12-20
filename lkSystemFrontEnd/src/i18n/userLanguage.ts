@@ -9,6 +9,7 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/store/authStore';
 import { authService } from '@/services/auth.service';
+import { queryClient } from '@/lib/query-client';
 import i18n, {
   applyLanguage,
   currentLanguage,
@@ -22,6 +23,15 @@ let started = false;
 export function startUserLanguageSync() {
   if (started) return;
   started = true;
+
+  // Server text (role descriptions, status labels…) comes back in the
+  // request language: refetch what is on screen when the language changes.
+  let shown = i18n.language;
+  i18n.on('languageChanged', language => {
+    if (language === shown) return;
+    shown = language;
+    void queryClient.invalidateQueries();
+  });
 
   const fromAccount = useAuthStore.getState().user?.language;
   if (isLanguage(fromAccount)) applyLanguage(fromAccount);

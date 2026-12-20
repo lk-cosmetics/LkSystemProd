@@ -4,6 +4,8 @@ ViewSets for User, Role, and Profile management.
 """
 
 from django.contrib.auth import get_user_model
+from django.utils import translation
+from django.utils.translation import gettext as _
 from rest_framework import viewsets, status, generics
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -97,7 +99,7 @@ class ForgotPasswordView(APIView):
         serializer.save()
         
         return Response({
-            'message': 'If an account with this email exists, a password reset link has been sent.',
+            'message': _('If an account with this email exists, a password reset link has been sent.'),
             'email': serializer.validated_data['email'],
         })
 
@@ -134,7 +136,7 @@ class ResetPasswordView(APIView):
         serializer.save()
         
         return Response({
-            'message': 'Password has been reset successfully. You can now login with your new password.',
+            'message': _('Password has been reset successfully. You can now log in with your new password.'),
         })
 
 
@@ -166,7 +168,7 @@ class ValidateResetTokenView(APIView):
         
         return Response({
             'valid': True,
-            'message': 'Token is valid. You can reset your password.',
+            'message': _('Token is valid. You can reset your password.'),
         })
 
 
@@ -188,7 +190,7 @@ class LogoutView(APIView):
     
     def post(self, request):
         return Response({
-            'message': 'Logged out successfully. Please delete your tokens.',
+            'message': _('Logged out successfully. Please delete your tokens.'),
         })
 
 
@@ -346,7 +348,7 @@ class UserViewSet(viewsets.ModelViewSet):
         if actor.id == target.id:
             if allow_self:
                 return
-            raise PermissionDenied('You cannot perform this action on your own account.')
+            raise PermissionDenied(_('You cannot perform this action on your own account.'))
 
         if actor.is_superuser:
             return
@@ -367,16 +369,16 @@ class UserViewSet(viewsets.ModelViewSet):
                         has_perm = True
                         break
         if not has_perm:
-            raise PermissionDenied('You do not have permission to manage this user.')
+            raise PermissionDenied(_('You do not have permission to manage this user.'))
 
         # (2) Privilege guard — never act on someone more privileged than you.
         if PermissionService.is_platform_admin(target):
-            raise PermissionDenied('You cannot manage a platform administrator.')
+            raise PermissionDenied(_('You cannot manage a platform administrator.'))
         actor_perms = PermissionService.get_user_permissions(actor)
         target_perms = PermissionService.get_user_permissions(target)
         if not target_perms <= actor_perms:
             raise PermissionDenied(
-                'You cannot manage a user whose permissions exceed your own.'
+                _('You cannot manage a user whose permissions exceed your own.')
             )
 
     def destroy(self, request, *args, **kwargs):
@@ -501,7 +503,7 @@ Change the password for a user with role-based permission hierarchy.
                 f'User: {requesting_user.matricule}, Target: {target_user.matricule}'
             )
             return Response(
-                {'detail': 'Too many password change attempts. Please try again in 15 minutes.'},
+                {'detail': _('Too many password change attempts. Please try again in 15 minutes.')},
                 status=status.HTTP_429_TOO_MANY_REQUESTS
             )
         
@@ -520,7 +522,7 @@ Change the password for a user with role-based permission hierarchy.
                 f'User: {requesting_user.matricule} tried to change {target_user.matricule}'
             )
             return Response(
-                {'detail': 'You do not have permission to change this user\'s password.'},
+                {'detail': _('You do not have permission to change this user\'s password.')},
                 status=status.HTTP_403_FORBIDDEN
             )
         
@@ -561,25 +563,32 @@ Change the password for a user with role-based permission hierarchy.
         # =================================================================
         try:
             if target_user.email:
-                subject = 'LkSystem - Your Password Has Been Changed'
-                
-                if is_self_change:
-                    message = (
-                        f'Hello {target_user.get_full_name()},\n\n'
-                        f'Your password was successfully changed.\n\n'
-                        f'If you did not make this change, please contact your administrator immediately.\n\n'
-                        f'Best regards,\n'
-                        f'LkSystem Team'
-                    )
-                else:
-                    message = (
-                        f'Hello {target_user.get_full_name()},\n\n'
-                        f'Your password was changed by {requesting_user.get_full_name()} ({permission_type}).\n\n'
-                        f'If you did not authorize this change, please contact your administrator immediately.\n\n'
-                        f'Best regards,\n'
-                        f'LkSystem Team'
-                    )
-                
+                # The email goes out in the account owner's language, not the
+                # language of whoever made the change.
+                with translation.override(getattr(target_user, 'language', None) or 'fr'):
+                    subject = _('LkSystem - Your Password Has Been Changed')
+
+                    if is_self_change:
+                        message = _(
+                            'Hello %(name)s,\n\n'
+                            'Your password was successfully changed.\n\n'
+                            'If you did not make this change, please contact your administrator immediately.\n\n'
+                            'Best regards,\n'
+                            'LkSystem Team'
+                        ) % {'name': target_user.get_full_name()}
+                    else:
+                        message = _(
+                            'Hello %(name)s,\n\n'
+                            'Your password was changed by %(changed_by)s (%(permission_type)s).\n\n'
+                            'If you did not authorize this change, please contact your administrator immediately.\n\n'
+                            'Best regards,\n'
+                            'LkSystem Team'
+                        ) % {
+                            'name': target_user.get_full_name(),
+                            'changed_by': requesting_user.get_full_name(),
+                            'permission_type': permission_type,
+                        }
+
                 send_mail(
                     subject=subject,
                     message=message,
@@ -591,7 +600,7 @@ Change the password for a user with role-based permission hierarchy.
             logger.error(f'Failed to send password change notification email: {e}')
         
         return Response({
-            'detail': 'Password changed successfully.',
+            'detail': _('Password changed successfully.'),
             'changed_by': permission_type,
             'email_notification_sent': bool(target_user.email),
         })
@@ -659,7 +668,7 @@ Change the password for a user with role-based permission hierarchy.
         brand_id = request.query_params.get('brand_id')
         if not brand_id:
             return Response(
-                {'detail': 'brand_id parameter is required.'},
+                {'detail': _('The brand_id parameter is required.')},
                 status=status.HTTP_400_BAD_REQUEST
             )
         
@@ -741,11 +750,11 @@ class CancelInvitationView(APIView):
             )
         except Invitation.DoesNotExist:
             return Response(
-                {'detail': 'Invitation not found or already processed.'},
+                {'detail': _('Invitation not found or already processed.')},
                 status=status.HTTP_404_NOT_FOUND,
             )
         invitation.cancel()
-        return Response({'detail': 'Invitation cancelled.'})
+        return Response({'detail': _('Invitation cancelled.')})
 
 
 @extend_schema(
@@ -788,7 +797,7 @@ class AcceptInvitationView(APIView):
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
         return Response({
-            'message': 'Account created successfully. You can now log in.',
+            'message': _('Account created successfully. You can now log in.'),
             'matricule': user.matricule,
             'email': user.email,
         }, status=status.HTTP_201_CREATED)

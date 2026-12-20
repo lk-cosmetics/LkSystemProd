@@ -2,6 +2,7 @@
 LkSystem Company App - Views
 """
 
+from django.utils.translation import gettext_lazy as _
 from rest_framework import viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -28,7 +29,7 @@ class _IsPlatformAdmin(BasePermission):
     deliberately excluded — they can manage their own company's data but
     not create or destroy other tenants.
     """
-    message = 'This action requires platform-admin privileges.'
+    message = _('This action requires platform-admin privileges.')
 
     def has_permission(self, request, view):
         user = getattr(request, 'user', None)

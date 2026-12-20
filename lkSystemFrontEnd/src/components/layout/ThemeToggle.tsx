@@ -1,8 +1,10 @@
 import { useEffect } from 'react';
 import useLocalStorage from 'use-local-storage';
 import { Sun, Moon } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
 const ThemeToggle = () => {
+  const { t } = useTranslation('nav');
   const defaultDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
   const [darkMode, setDarkMode] = useLocalStorage(
     'theme',
@@ -24,7 +26,7 @@ const ThemeToggle = () => {
       }}
       className="p-2 rounded-md bg-gray-200 dark:bg-gray-800 dark:text-white flex items-center justify-center cursor-pointer"
       aria-label={
-        darkMode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'
+        darkMode === 'dark' ? t('ui.lightMode') : t('ui.darkMode')
       }
     >
       {darkMode === 'dark' ? <Sun size={20} /> : <Moon size={20} />}

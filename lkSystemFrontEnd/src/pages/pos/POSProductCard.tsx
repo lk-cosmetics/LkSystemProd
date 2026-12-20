@@ -1,5 +1,6 @@
 import { useState, memo } from 'react';
 import { Package } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/badge';
 import { getMediaUrl } from '@/utils/helpers';
 import type { ProductListItem } from '@/types';
@@ -24,6 +25,7 @@ export const POSProductCard = memo(function POSProductCard({
   disabled = false,
   stockMode = 'cached',
 }: POSProductCardProps) {
+  const { t } = useTranslation('posUi');
   const [imgError, setImgError] = useState(false);
 
   const resolvedImg = getMediaUrl(product.image || product.image_url);
@@ -46,7 +48,10 @@ export const POSProductCard = memo(function POSProductCard({
       type="button"
       disabled={isDisabled}
       tabIndex={isDisabled ? -1 : 0}
-      aria-label={`Ajouter ${product.name} au panier — ${fmtTND(displayPrice)} TND`}
+      aria-label={t('productCard.add', {
+        name: product.name,
+        price: fmtTND(displayPrice),
+      })}
       aria-disabled={isDisabled}
       className="group grid h-full min-w-0 grid-rows-[auto_7.75rem] appearance-none overflow-hidden bg-transparent p-0 text-left transition-opacity duration-150 active:scale-[0.985] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 data-[disabled=true]:cursor-not-allowed data-[disabled=true]:opacity-55 select-none"
       data-disabled={isDisabled}
@@ -85,7 +90,7 @@ export const POSProductCard = memo(function POSProductCard({
         {/* Promotion SALE badge */}
         {hasDiscount && (
           <Badge className="absolute left-2 top-2 rounded-sm border-0 bg-black px-2 py-0.5 text-[10px] font-bold uppercase text-white hover:bg-black">
-            Promo
+            {t('productCard.promo')}
           </Badge>
         )}
 
@@ -93,7 +98,7 @@ export const POSProductCard = memo(function POSProductCard({
           <Badge
             className={`absolute rounded-sm bg-white px-2 py-0.5 text-[10px] font-bold uppercase text-black shadow-sm hover:bg-white ${hasDiscount ? 'left-2 top-8' : 'left-2 top-2'}`}
           >
-            Pack
+            {t('productCard.pack')}
           </Badge>
         )}
 
@@ -102,8 +107,14 @@ export const POSProductCard = memo(function POSProductCard({
             variant={outOfStock ? 'destructive' : 'secondary'}
             className="absolute bottom-2 left-2 max-w-[calc(100%-16px)] truncate rounded-sm px-1.5 py-0 text-[10px]"
           >
-            {outOfStock ? 'Rupture' : `Stock ${Math.floor(availableQuantity)}`}
-            {stockMode === 'offline' && !outOfStock ? ' offline' : ''}
+            {outOfStock
+              ? t('productCard.outOfStock')
+              : t(
+                  stockMode === 'offline'
+                    ? 'productCard.stockOffline'
+                    : 'productCard.stock',
+                  { quantity: Math.floor(availableQuantity) }
+                )}
           </Badge>
         )}
       </div>

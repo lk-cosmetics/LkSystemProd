@@ -1,7 +1,9 @@
 import { Outlet, Link } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import ThemeToggle from './ThemeToggle';
 
 const Layout = () => {
+  const { t } = useTranslation('nav');
   return (
     <div className="min-h-screen bg-l-bg-1 dark:bg-d-bg-1 text-l-text-1 dark:text-d-text-1 overflow-x-hidden">
       {/* Navigation */}
@@ -35,8 +37,7 @@ const Layout = () => {
                 React TypeScript Template
               </h3>
               <p className="text-l-text-2 dark:text-d-text-2">
-                Modern, production-ready template with routing, forms, and API
-                integration
+                {t('layout.description')}
               </p>
             </div>
 
@@ -47,7 +48,7 @@ const Layout = () => {
                 rel="noopener noreferrer"
                 className="bg-accent-1 hover:bg-accent-2 text-white px-8 py-4 rounded-lg font-semibold transition-all duration-300 transform hover:scale-105 shadow-lg"
               >
-                Documentation
+                {t('layout.documentation')}
               </a>
             </div>
 
@@ -57,7 +58,7 @@ const Layout = () => {
                 React Query
               </p>
               <p className="mt-1">
-                Built with 💙 by{' '}
+                {t('layout.builtBy')}{' '}
                 <a
                   href="https://github.com/YousifAbozid"
                   target="_blank"

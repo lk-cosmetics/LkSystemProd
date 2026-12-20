@@ -1,5 +1,7 @@
 import { memo } from 'react';
 import { IconTrendingDown, IconTrendingUp } from '@tabler/icons-react';
+import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 
 import { Badge } from '@/components/ui/badge';
 import {
@@ -34,13 +36,14 @@ function trendBadge(delta: number) {
   );
 }
 
-function trendText(delta: number, kind: string) {
-  if (delta > 0) return `${kind} up vs previous period`;
-  if (delta < 0) return `${kind} down vs previous period`;
-  return `${kind} flat vs previous period`;
+function trendText(t: TFunction<'dashboard'>, delta: number, kind: string) {
+  if (delta > 0) return t('kpi.trendUp', { kind });
+  if (delta < 0) return t('kpi.trendDown', { kind });
+  return t('kpi.trendFlat', { kind });
 }
 
 function KpiCard({ label, value, delta, hint }: KpiCardProps) {
+  const { t } = useTranslation('dashboard');
   const Icon = delta >= 0 ? IconTrendingUp : IconTrendingDown;
   return (
     <Card className="@container/card">
@@ -53,7 +56,7 @@ function KpiCard({ label, value, delta, hint }: KpiCardProps) {
       </CardHeader>
       <CardFooter className="flex-col items-start gap-1.5 text-sm">
         <div className="line-clamp-1 flex gap-2 font-medium">
-          {trendText(delta, label)} <Icon className="size-4" />
+          {trendText(t, delta, label)} <Icon className="size-4" />
         </div>
         <div className="text-muted-foreground">{hint}</div>
       </CardFooter>
@@ -82,6 +85,7 @@ interface Props {
 }
 
 function BIKpiCardsImpl({ summary, isLoading }: Props) {
+  const { t } = useTranslation('dashboard');
   const baseGrid =
     'grid grid-cols-1 gap-4 px-4 sm:grid-cols-2 lg:px-6 @xl/main:grid-cols-2 @5xl/main:grid-cols-4';
 
@@ -97,28 +101,31 @@ function BIKpiCardsImpl({ summary, isLoading }: Props) {
 
   const cards: KpiCardProps[] = [
     {
-      label: 'Total Revenue',
+      label: t('kpi.totalRevenue'),
       value: fmtMoneyCompact(summary.total_revenue),
       delta: summary.growth.revenue,
-      hint: `Website ${fmtMoneyCompact(summary.website_revenue)} · POS ${fmtMoneyCompact(summary.pos_revenue)}`,
+      hint: t('kpi.revenueSplit', {
+        website: fmtMoneyCompact(summary.website_revenue),
+        pos: fmtMoneyCompact(summary.pos_revenue),
+      }),
     },
     {
-      label: 'Orders',
+      label: t('kpi.orders'),
       value: fmtNumber(summary.orders_count),
       delta: summary.growth.orders,
-      hint: `Previous period: ${fmtNumber(summary.previous.orders_count)}`,
+      hint: t('kpi.previousPeriod', { value: fmtNumber(summary.previous.orders_count) }),
     },
     {
-      label: 'Customers',
+      label: t('kpi.customers'),
       value: fmtNumber(summary.customers_count),
       delta: summary.growth.customers,
-      hint: `Previous period: ${fmtNumber(summary.previous.customers_count)}`,
+      hint: t('kpi.previousPeriod', { value: fmtNumber(summary.previous.customers_count) }),
     },
     {
-      label: 'Avg. Order Value',
+      label: t('kpi.averageOrderValue'),
       value: fmtMoneyCompact(summary.average_order_value),
       delta: summary.growth.average_order_value,
-      hint: `Previous: ${fmtMoneyCompact(summary.previous.average_order_value)}`,
+      hint: t('kpi.previous', { value: fmtMoneyCompact(summary.previous.average_order_value) }),
     },
   ];
 
