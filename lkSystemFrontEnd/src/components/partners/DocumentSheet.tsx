@@ -44,24 +44,56 @@ import {
 import { useAuthStore } from '@/store/authStore';
 import type { Company } from '@/types';
 import { Attachments, QueuedFiles, uploadFiles } from './Attachments';
-import { DOCUMENT_COPY } from './documentCopy';
+import { DOCUMENT_COPY, validationNotice } from './documentCopy';
 import { dateLabel, dueHint, isOverdue, num, rateLabel, today } from './format';
 import { PartnerDocumentPrint, type PartnerPrintKind } from './PartnerDocumentPrint';
-import { AmountRow, Chip, DocumentStatus, Field, Section, Segmented, SettleBar } from './partner-ui';
+import { AmountRow, Chip, DocumentStatus, Field, ListSkeleton, LoadError, Section, Segmented, SettleBar } from './partner-ui';
 
 type Confirm = 'validate' | 'delete' | 'cancel' | null;
 
-export function DocumentSheet({ doc, docType, canManage, canPay, onClose, onEdit, onUpdated, onDeleted }: {
-  doc: PartnerDocumentDetail | null;
+interface DocumentViewProps {
+  doc: PartnerDocumentDetail;
   docType: PartnerDocType;
   canManage: boolean;
   canPay: boolean;
-  onClose: () => void;
   onEdit: (doc: PartnerDocumentDetail) => void;
   /** The document changed (action, payment, justificatif): show this version and refresh the list. */
   onUpdated: (doc: PartnerDocumentDetail) => void;
   onDeleted: () => void;
+}
+
+export function DocumentSheet({ open, doc, error, onRetry, onClose, ...view }: Omit<DocumentViewProps, 'doc'> & {
+  open: boolean;
+  /** null while it loads. */
+  doc: PartnerDocumentDetail | null;
+  error: string;
+  onRetry: () => void;
+  onClose: () => void;
 }) {
+  return (
+    <Sheet open={open} onOpenChange={next => !next && onClose()}>
+      <SheetContent className="w-full gap-0 sm:max-w-2xl">
+        {doc
+          ? <DocumentView key={doc.id} doc={doc} {...view} />
+          : <DocumentPlaceholder error={error} onRetry={onRetry} />}
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+function DocumentPlaceholder({ error, onRetry }: { error: string; onRetry: () => void }) {
+  return (
+    <>
+      <SheetHeader className="border-b px-4 py-5 sm:px-6">
+        <SheetTitle className="text-lg">{error ? 'Document' : 'Opening…'}</SheetTitle>
+        <SheetDescription className="sr-only">{error || 'The document is loading.'}</SheetDescription>
+      </SheetHeader>
+      {error ? <LoadError message={error} onRetry={onRetry} /> : <ListSkeleton rows={5} />}
+    </>
+  );
+}
+
+function DocumentView({ doc, docType, canManage, canPay, onEdit, onUpdated, onDeleted }: DocumentViewProps) {
   const copy = DOCUMENT_COPY[docType];
   const isPurchase = docType === 'PURCHASE';
   const user = useAuthStore(state => state.user);
@@ -89,16 +121,23 @@ export function DocumentSheet({ doc, docType, canManage, canPay, onClose, onEdit
     }
   };
 
-  const reload = async (current: PartnerDocumentDetail) => onUpdated(await partnerService.getDocument(current.id));
+  /** After a payment was saved: a failed refresh must not read as a failed payment. */
+  const reload = async () => {
+    try {
+      onUpdated(await partnerService.getDocument(doc.id));
+    } catch {
+      toast.error('Saved, but the document could not be refreshed. Close it and open it again.');
+    }
+  };
 
   const confirmCancelPayment = async () => {
-    if (!doc || !cancellingPayment) return;
+    if (!cancellingPayment) return;
     setBusy(true);
     try {
       await partnerService.cancelPayment(cancellingPayment.id, paymentReason.trim());
       toast.success('Payment cancelled. The amount is owed again.');
       setCancellingPayment(null);
-      await reload(doc);
+      await reload();
     } catch (error) {
       toast.error(partnerApiError(error, 'Could not cancel this payment.'));
     } finally {
@@ -117,266 +156,258 @@ export function DocumentSheet({ doc, docType, canManage, canPay, onClose, onEdit
     setPrintKind(kind);
   };
 
-  const validated = doc?.status === 'VALIDATED';
-  const remaining = num(doc?.remaining);
-  const late = doc ? isOverdue(doc) : false;
+  const validated = doc.status === 'VALIDATED';
+  const remaining = num(doc.remaining);
+  const late = isOverdue(doc);
+  const movesStock = doc.sales_channel !== null;
 
   return (
     <>
-      <Sheet open={doc !== null} onOpenChange={open => { if (!open) { setPaying(false); onClose(); } }}>
-        <SheetContent className="w-full gap-0 sm:max-w-2xl">
-          {doc && (
-            <>
-              <SheetHeader className="gap-2 border-b px-6 py-5">
-                <div className="flex flex-wrap items-center gap-2 pr-8">
-                  <SheetTitle className="text-lg tabular-nums">
-                    {doc.number || `Draft ${copy.single}`}
-                  </SheetTitle>
-                  <DocumentStatus doc={doc} />
-                  {doc.is_opening && <Chip>Opening balance</Chip>}
-                </div>
-                <SheetDescription className="text-sm">
-                  {doc.partner_name}
-                  {doc.partner_reference ? ` · réf. ${doc.partner_reference}` : ''}
-                </SheetDescription>
-              </SheetHeader>
+      <SheetHeader className="gap-2 border-b px-4 py-4 sm:px-6 sm:py-5">
+        <div className="flex flex-wrap items-center gap-2 pr-8">
+          <SheetTitle className="text-lg tabular-nums">
+            {doc.number || `Draft ${copy.single}`}
+          </SheetTitle>
+          <DocumentStatus doc={doc} />
+          {doc.is_opening && <Chip>Opening balance</Chip>}
+        </div>
+        <SheetDescription className="text-sm">
+          {doc.partner_name}
+          {doc.partner_reference ? ` · réf. ${doc.partner_reference}` : ''}
+        </SheetDescription>
+      </SheetHeader>
 
-              <div className="min-h-0 flex-1 overflow-y-auto">
-              <div className="grid gap-8 px-6 py-6">
-                <dl className="grid grid-cols-2 gap-x-6 gap-y-4 text-sm sm:grid-cols-3">
-                  <Meta label="Date">{dateLabel(doc.date)}</Meta>
-                  <Meta label="Due">
-                    {doc.due_date ? (
-                      <>
-                        {dateLabel(doc.due_date)}
-                        {validated && remaining > 0 && (
-                          <span className={cn('block text-xs', late ? 'text-rose-700 dark:text-rose-300' : 'text-muted-foreground')}>
-                            {dueHint(doc.due_date)}
+      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="grid grid-cols-1 gap-7 px-4 py-5 sm:gap-8 sm:px-6 sm:py-6">
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-4 text-sm sm:grid-cols-3">
+          <Meta label="Date">{dateLabel(doc.date)}</Meta>
+          <Meta label="Due">
+            {doc.due_date ? (
+              <>
+                {dateLabel(doc.due_date)}
+                {validated && remaining > 0 && (
+                  <span className={cn('block text-xs', late ? 'text-rose-700 dark:text-rose-300' : 'text-muted-foreground')}>
+                    {dueHint(doc.due_date)}
+                  </span>
+                )}
+              </>
+            ) : '—'}
+          </Meta>
+          {!doc.is_opening && <Meta label="Warehouse">{doc.sales_channel_name || 'No stock movement'}</Meta>}
+        </dl>
+
+        {doc.status === 'CANCELLED' && (
+          <div className="rounded-lg bg-rose-500/10 px-4 py-3 text-sm text-rose-800 dark:text-rose-200">
+            <p className="font-medium">Cancelled{doc.cancelled_at ? ` on ${dateLabel(doc.cancelled_at)}` : ''}</p>
+            {doc.cancel_reason && <p className="mt-0.5">{doc.cancel_reason}</p>}
+          </div>
+        )}
+
+        {validated && (
+          <div className="grid grid-cols-1 gap-4 rounded-xl border p-4 sm:p-5">
+            <div className="flex flex-wrap items-end justify-between gap-4">
+              <div>
+                <p className="text-xs font-medium text-muted-foreground">{remaining > 0 ? copy.owed : 'Settled'}</p>
+                <p className="mt-1 text-2xl font-semibold tabular-nums tracking-tight">
+                  {formatDt(remaining > 0 ? doc.remaining : doc.net_to_pay)}
+                </p>
+                <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
+                  {formatDt(doc.amount_paid)} paid of {formatDt(doc.net_to_pay)}
+                </p>
+              </div>
+              {canPay && remaining > 0 && !paying && (
+                <Button className="w-full gap-2 sm:w-auto" onClick={() => setPaying(true)}>
+                  <Wallet className="size-4" />
+                  {copy.pay}
+                </Button>
+              )}
+            </div>
+            <SettleBar paid={doc.amount_paid} total={doc.net_to_pay} />
+            {paying && (
+              <PaymentForm
+                doc={doc}
+                title={copy.paymentTitle}
+                attachLabel={copy.paymentAttachHint}
+                submitLabel={copy.pay}
+                onCancel={() => setPaying(false)}
+                onSaved={async () => {
+                  setPaying(false);
+                  await reload();
+                }}
+              />
+            )}
+          </div>
+        )}
+
+        {doc.lines.length > 0 && (
+          <Section title={`${doc.lines.length} ${doc.lines.length === 1 ? 'line' : 'lines'}`}>
+            <div className="overflow-hidden rounded-xl border">
+              <ul className="divide-y text-sm">
+                {doc.lines.map(line => (
+                  <li key={line.id} className="flex items-start justify-between gap-4 px-4 py-3">
+                    <div className="min-w-0">
+                      <p className="font-medium">{line.description}</p>
+                      <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
+                        {line.quantity} × {formatDt(line.unit_price_ht)}
+                        {num(line.discount_percent) ? ` · remise ${rateLabel(line.discount_percent)}` : ''}
+                        {` · TVA ${rateLabel(line.tva_rate)}`}
+                        {line.product_barcode ? ` · ${line.product_barcode}` : ''}
+                      </p>
+                    </div>
+                    <p className="whitespace-nowrap tabular-nums">{formatDt(line.total_ht)}</p>
+                  </li>
+                ))}
+              </ul>
+              <div className="border-t bg-muted/30 px-4 py-3 text-sm">
+                <AmountRow label="Total HT" value={doc.total_ht} />
+                {num(doc.total_fodec) > 0 && <AmountRow label={`FODEC ${rateLabel(doc.fodec_rate)}`} value={doc.total_fodec} />}
+                {doc.tva_breakdown.length > 1
+                  ? doc.tva_breakdown.map(row => (
+                    <AmountRow key={row.rate} label={`TVA ${rateLabel(row.rate)}`} value={row.tva} />
+                  ))
+                  : <AmountRow label="TVA" value={doc.total_tva} />}
+                <AmountRow label="Total TTC" value={doc.total_ttc} />
+                {num(doc.timbre) > 0 && <AmountRow label="Timbre fiscal" value={doc.timbre} />}
+                {num(doc.rs_amount) > 0 && (
+                  <AmountRow label={`Retenue à la source ${rateLabel(doc.rs_rate_applied)}`} value={doc.rs_amount} negative />
+                )}
+                <AmountRow label="Net à payer" value={doc.net_to_pay} strong className="mt-1 border-t pt-2" />
+              </div>
+            </div>
+          </Section>
+        )}
+
+        {(validated || doc.payments.length > 0) && (
+          <Section title="Payments" description={isPurchase ? 'What we paid this supplier for this document.' : 'What this customer paid us for this document.'}>
+            {doc.payments.length === 0 ? (
+              <p className="rounded-lg bg-muted/60 px-4 py-3 text-sm text-muted-foreground">No payment yet.</p>
+            ) : (
+              <ul className="divide-y rounded-xl border">
+                {doc.payments.map(payment => (
+                  <li key={payment.id} className={cn('grid gap-2 px-4 py-3', payment.status === 'CANCELLED' && 'bg-muted/30')}>
+                    <div className="flex items-start justify-between gap-3">
+                      <div className={cn('min-w-0', payment.status === 'CANCELLED' && 'text-muted-foreground')}>
+                        <p className="text-sm font-medium tabular-nums">
+                          <span className={cn(payment.status === 'CANCELLED' && 'line-through')}>{formatDt(payment.amount)}</span>
+                          <span className="font-normal text-muted-foreground"> · {payment.method_display}
+                            {payment.reference ? ` ${payment.reference}` : ''}
+                            {payment.bank ? ` · ${payment.bank}` : ''}
                           </span>
-                        )}
-                      </>
-                    ) : '—'}
-                  </Meta>
-                  {!doc.is_opening && <Meta label="Warehouse">{doc.sales_channel_name || 'No stock movement'}</Meta>}
-                </dl>
-
-                {doc.status === 'CANCELLED' && (
-                  <div className="rounded-lg bg-rose-500/10 px-4 py-3 text-sm text-rose-800 dark:text-rose-200">
-                    <p className="font-medium">Cancelled{doc.cancelled_at ? ` on ${dateLabel(doc.cancelled_at)}` : ''}</p>
-                    {doc.cancel_reason && <p className="mt-0.5">{doc.cancel_reason}</p>}
-                  </div>
-                )}
-
-                {validated && (
-                  <div className="grid gap-4 rounded-xl border p-5">
-                    <div className="flex flex-wrap items-end justify-between gap-4">
-                      <div>
-                        <p className="text-xs font-medium text-muted-foreground">{remaining > 0 ? copy.owed : 'Settled'}</p>
-                        <p className="mt-1 text-2xl font-semibold tabular-nums tracking-tight">
-                          {formatDt(remaining > 0 ? doc.remaining : doc.net_to_pay)}
                         </p>
-                        <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
-                          {formatDt(doc.amount_paid)} paid of {formatDt(doc.net_to_pay)}
+                        <p className="mt-0.5 text-xs text-muted-foreground">
+                          {dateLabel(payment.date)}
+                          {payment.due_date && payment.due_date !== payment.date ? ` · échéance ${dateLabel(payment.due_date)}` : ''}
+                          {payment.created_by_name ? ` · ${payment.created_by_name}` : ''}
+                          {payment.status === 'CANCELLED' ? ` · cancelled${payment.cancel_reason ? `: ${payment.cancel_reason}` : ''}` : ''}
                         </p>
                       </div>
-                      {canPay && remaining > 0 && !paying && (
-                        <Button className="gap-2" onClick={() => setPaying(true)}>
-                          <Wallet className="size-4" />
-                          {copy.pay}
+                      {payment.status === 'VALID' && canPay && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-8 shrink-0 text-muted-foreground hover:text-destructive"
+                          disabled={busy}
+                          onClick={() => { setPaymentReason(''); setCancellingPayment(payment); }}
+                        >
+                          Cancel
                         </Button>
                       )}
                     </div>
-                    <SettleBar paid={doc.amount_paid} total={doc.net_to_pay} />
-                    {paying && (
-                      <PaymentForm
-                        doc={doc}
-                        title={copy.paymentTitle}
-                        attachLabel={copy.paymentAttachHint}
-                        submitLabel={copy.pay}
-                        onCancel={() => setPaying(false)}
-                        onSaved={async () => {
-                          setPaying(false);
-                          await reload(doc);
-                        }}
+                    {(payment.attachments?.length || (canPay && payment.status === 'VALID')) ? (
+                      <Attachments
+                        compact
+                        target={{ kind: 'payment', id: payment.id }}
+                        attachments={payment.attachments ?? []}
+                        canEdit={canPay}
+                        onChange={next => onUpdated({
+                          ...doc,
+                          payments: doc.payments.map(item => (item.id === payment.id ? { ...item, attachments: next } : item)),
+                        })}
                       />
-                    )}
-                  </div>
-                )}
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Section>
+        )}
 
-                {doc.lines.length > 0 && (
-                  <Section title={`${doc.lines.length} ${doc.lines.length === 1 ? 'line' : 'lines'}`}>
-                    <div className="overflow-hidden rounded-xl border">
-                      <ul className="divide-y text-sm">
-                        {doc.lines.map(line => (
-                          <li key={line.id} className="flex items-start justify-between gap-4 px-4 py-3">
-                            <div className="min-w-0">
-                              <p className="font-medium">{line.description}</p>
-                              <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
-                                {line.quantity} × {formatDt(line.unit_price_ht)}
-                                {num(line.discount_percent) ? ` · remise ${rateLabel(line.discount_percent)}` : ''}
-                                {` · TVA ${rateLabel(line.tva_rate)}`}
-                                {line.product_barcode ? ` · ${line.product_barcode}` : ''}
-                              </p>
-                            </div>
-                            <p className="whitespace-nowrap tabular-nums">{formatDt(line.total_ht)}</p>
-                          </li>
-                        ))}
-                      </ul>
-                      <div className="border-t bg-muted/30 px-4 py-3 text-sm">
-                        <AmountRow label="Total HT" value={doc.total_ht} />
-                        {num(doc.total_fodec) > 0 && <AmountRow label={`FODEC ${rateLabel(doc.fodec_rate)}`} value={doc.total_fodec} />}
-                        {doc.tva_breakdown.length > 1
-                          ? doc.tva_breakdown.map(row => (
-                            <AmountRow key={row.rate} label={`TVA ${rateLabel(row.rate)}`} value={row.tva} />
-                          ))
-                          : <AmountRow label="TVA" value={doc.total_tva} />}
-                        <AmountRow label="Total TTC" value={doc.total_ttc} />
-                        {num(doc.timbre) > 0 && <AmountRow label="Timbre fiscal" value={doc.timbre} />}
-                        {num(doc.rs_amount) > 0 && (
-                          <AmountRow label={`Retenue à la source ${rateLabel(doc.rs_rate_applied)}`} value={doc.rs_amount} negative />
-                        )}
-                        <AmountRow label="Net à payer" value={doc.net_to_pay} strong className="mt-1 border-t pt-2" />
-                      </div>
-                    </div>
-                  </Section>
-                )}
+        <Section title="Justificatifs" description="Photos and PDFs kept with this document.">
+          <Attachments
+            target={{ kind: 'document', id: doc.id }}
+            attachments={doc.attachments ?? []}
+            canEdit={canManage}
+            onChange={next => onUpdated({ ...doc, attachments: next })}
+          />
+        </Section>
 
-                {(validated || doc.payments.length > 0) && (
-                  <Section title="Payments" description={isPurchase ? 'What we paid this supplier for this document.' : 'What this customer paid us for this document.'}>
-                    {doc.payments.length === 0 ? (
-                      <p className="rounded-lg bg-muted/60 px-4 py-3 text-sm text-muted-foreground">No payment yet.</p>
-                    ) : (
-                      <ul className="divide-y rounded-xl border">
-                        {doc.payments.map(payment => (
-                          <li key={payment.id} className={cn('grid gap-2 px-4 py-3', payment.status === 'CANCELLED' && 'bg-muted/30')}>
-                            <div className="flex items-start justify-between gap-3">
-                              <div className={cn('min-w-0', payment.status === 'CANCELLED' && 'text-muted-foreground')}>
-                                <p className="text-sm font-medium tabular-nums">
-                                  <span className={cn(payment.status === 'CANCELLED' && 'line-through')}>{formatDt(payment.amount)}</span>
-                                  <span className="font-normal text-muted-foreground"> · {payment.method_display}
-                                    {payment.reference ? ` ${payment.reference}` : ''}
-                                    {payment.bank ? ` · ${payment.bank}` : ''}
-                                  </span>
-                                </p>
-                                <p className="mt-0.5 text-xs text-muted-foreground">
-                                  {dateLabel(payment.date)}
-                                  {payment.due_date && payment.due_date !== payment.date ? ` · échéance ${dateLabel(payment.due_date)}` : ''}
-                                  {payment.created_by_name ? ` · ${payment.created_by_name}` : ''}
-                                  {payment.status === 'CANCELLED' ? ` · cancelled${payment.cancel_reason ? `: ${payment.cancel_reason}` : ''}` : ''}
-                                </p>
-                              </div>
-                              {payment.status === 'VALID' && canPay && (
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  className="h-8 shrink-0 text-muted-foreground hover:text-destructive"
-                                  disabled={busy}
-                                  onClick={() => { setPaymentReason(''); setCancellingPayment(payment); }}
-                                >
-                                  Cancel
-                                </Button>
-                              )}
-                            </div>
-                            {(payment.attachments?.length || (canPay && payment.status === 'VALID')) ? (
-                              <Attachments
-                                compact
-                                target={{ kind: 'payment', id: payment.id }}
-                                attachments={payment.attachments ?? []}
-                                canEdit={canPay}
-                                onChange={next => onUpdated({
-                                  ...doc,
-                                  payments: doc.payments.map(item => (item.id === payment.id ? { ...item, attachments: next } : item)),
-                                })}
-                              />
-                            ) : null}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </Section>
-                )}
+        {doc.notes && (
+          <Section title="Notes">
+            <p className="whitespace-pre-line text-sm text-muted-foreground">{doc.notes}</p>
+          </Section>
+        )}
+      </div>
+      </div>
 
-                <Section title="Justificatifs" description="Photos and PDFs kept with this document.">
-                  <Attachments
-                    target={{ kind: 'document', id: doc.id }}
-                    attachments={doc.attachments ?? []}
-                    canEdit={canManage}
-                    onChange={next => onUpdated({ ...doc, attachments: next })}
-                  />
-                </Section>
-
-                {doc.notes && (
-                  <Section title="Notes">
-                    <p className="whitespace-pre-line text-sm text-muted-foreground">{doc.notes}</p>
-                  </Section>
-                )}
-              </div>
-              </div>
-
-              <SheetFooter className="flex-row flex-wrap items-center justify-between gap-2 border-t px-6 py-4">
-                <div className="flex flex-wrap gap-1">
-                  {!doc.is_opening && doc.status !== 'CANCELLED' && (
-                    <>
-                      {!isPurchase && (
-                        <Button variant="ghost" className="gap-2" onClick={() => void openPrint('facture')}>
-                          <Printer className="size-4" />
-                          Facture
-                        </Button>
-                      )}
-                      <Button variant="ghost" className="gap-2" onClick={() => void openPrint('bon')}>
-                        <Printer className="size-4" />
-                        {copy.bon}
-                      </Button>
-                    </>
-                  )}
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {canManage && doc.status === 'DRAFT' && (
-                    <>
-                      <Button variant="ghost" size="icon" className="text-muted-foreground hover:text-destructive"
-                        disabled={busy} onClick={() => setConfirm('delete')} aria-label="Delete draft">
-                        <Trash2 className="size-4" />
-                      </Button>
-                      <Button variant="outline" className="gap-2" disabled={busy} onClick={() => onEdit(doc)}>
-                        <Pencil className="size-4" />
-                        Edit
-                      </Button>
-                      <Button className="gap-2" disabled={busy} onClick={() => setConfirm('validate')}>
-                        <CheckCircle2 className="size-4" />
-                        Validate
-                      </Button>
-                    </>
-                  )}
-                  {canManage && validated && (
-                    <Button variant="ghost" className="gap-2 text-muted-foreground hover:text-destructive" disabled={busy}
-                      onClick={() => { setCancelReason(''); setConfirm('cancel'); }}>
-                      <Ban className="size-4" />
-                      Cancel {copy.single}
-                    </Button>
-                  )}
-                </div>
-              </SheetFooter>
+      <SheetFooter className="flex-row flex-wrap items-center justify-between gap-2 border-t px-4 py-3 sm:px-6 sm:py-4">
+        <div className="flex flex-wrap gap-1">
+          {!doc.is_opening && doc.status !== 'CANCELLED' && (
+            <>
+              {!isPurchase && (
+                <Button variant="ghost" className="gap-2" onClick={() => void openPrint('facture')}>
+                  <Printer className="size-4" />
+                  Facture
+                </Button>
+              )}
+              <Button variant="ghost" className="gap-2" onClick={() => void openPrint('bon')}>
+                <Printer className="size-4" />
+                {copy.bon}
+              </Button>
             </>
           )}
-        </SheetContent>
-      </Sheet>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {canManage && doc.status === 'DRAFT' && (
+            <>
+              <Button variant="ghost" size="icon" className="text-muted-foreground hover:text-destructive"
+                disabled={busy} onClick={() => setConfirm('delete')} aria-label="Delete draft">
+                <Trash2 className="size-4" />
+              </Button>
+              <Button variant="outline" className="gap-2" disabled={busy} onClick={() => onEdit(doc)}>
+                <Pencil className="size-4" />
+                Edit
+              </Button>
+              <Button className="gap-2" disabled={busy} onClick={() => setConfirm('validate')}>
+                <CheckCircle2 className="size-4" />
+                Validate
+              </Button>
+            </>
+          )}
+          {canManage && validated && (
+            <Button variant="ghost" className="gap-2 text-muted-foreground hover:text-destructive" disabled={busy}
+              onClick={() => { setCancelReason(''); setConfirm('cancel'); }}>
+              <Ban className="size-4" />
+              Cancel {copy.single}
+            </Button>
+          )}
+        </div>
+      </SheetFooter>
 
       <AlertDialog open={confirm !== null} onOpenChange={open => !open && !busy && setConfirm(null)}>
         <AlertDialogContent>
-          {doc && confirm === 'validate' && (
+          {confirm === 'validate' && (
             <>
               <AlertDialogHeader>
                 <AlertDialogTitle>Validate this {copy.single}?</AlertDialogTitle>
                 <AlertDialogDescription>
-                  It gets its number and {doc.sales_channel_name ? `${copy.stockEffect} ${doc.sales_channel_name}` : 'no stock moves (no warehouse chosen)'}.
-                  {' '}{formatDt(doc.net_to_pay)} becomes {isPurchase ? 'owed to' : 'owed by'} {doc.partner_name}. After this it can no longer be edited, only cancelled.
+                  {validationNotice(docType, { warehouse: doc.sales_channel_name, net: doc.net_to_pay, partner: doc.partner_name })}
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
                 <AlertDialogCancel disabled={busy}>Not yet</AlertDialogCancel>
                 <AlertDialogAction disabled={busy} onClick={event => {
                   event.preventDefault();
-                  void run(() => partnerService.validateDocument(doc.id), 'Validated. Stock updated.');
+                  void run(() => partnerService.validateDocument(doc.id), movesStock ? 'Validated. Stock updated.' : 'Validated.');
                 }}>
                   {busy && <Loader2 className="mr-2 size-4 animate-spin" />}
                   Validate
@@ -384,7 +415,7 @@ export function DocumentSheet({ doc, docType, canManage, canPay, onClose, onEdit
               </AlertDialogFooter>
             </>
           )}
-          {doc && confirm === 'delete' && (
+          {confirm === 'delete' && (
             <>
               <AlertDialogHeader>
                 <AlertDialogTitle>Delete this draft?</AlertDialogTitle>
@@ -406,12 +437,12 @@ export function DocumentSheet({ doc, docType, canManage, canPay, onClose, onEdit
               </AlertDialogFooter>
             </>
           )}
-          {doc && confirm === 'cancel' && (
+          {confirm === 'cancel' && (
             <>
               <AlertDialogHeader>
                 <AlertDialogTitle>Cancel {doc.number}?</AlertDialogTitle>
                 <AlertDialogDescription>
-                  {copy.stockUndo} Payments must be cancelled first if there are any.
+                  {movesStock ? copy.stockUndo : 'No stock had moved.'} Payments must be cancelled first if there are any.
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <Field label="Reason" htmlFor="cancel-reason">
@@ -424,7 +455,7 @@ export function DocumentSheet({ doc, docType, canManage, canPay, onClose, onEdit
                   onClick={event => {
                     event.preventDefault();
                     void run(() => partnerService.cancelDocument(doc.id, cancelReason.trim()),
-                      validated ? 'Cancelled. Stock restored.' : 'Cancelled.');
+                      movesStock ? 'Cancelled. Stock restored.' : 'Cancelled.');
                   }}>
                   Cancel {copy.single}
                 </AlertDialogAction>
@@ -462,9 +493,9 @@ export function DocumentSheet({ doc, docType, canManage, canPay, onClose, onEdit
       <Dialog open={printKind !== null} onOpenChange={open => !open && setPrintKind(null)}>
         <DialogContent className="max-h-[94vh] overflow-y-auto sm:max-w-4xl">
           <DialogHeader>
-            <DialogTitle>{printKind === 'facture' ? 'Facture' : copy.bon} · {doc?.number || 'Draft'}</DialogTitle>
+            <DialogTitle>{printKind === 'facture' ? 'Facture' : copy.bon} · {doc.number || 'Draft'}</DialogTitle>
           </DialogHeader>
-          {doc && printKind && <PartnerDocumentPrint document={doc} company={company} kind={printKind} />}
+          {printKind && <PartnerDocumentPrint document={doc} company={company} kind={printKind} />}
           <DialogFooter>
             <Button variant="ghost" onClick={() => setPrintKind(null)}>Close</Button>
             <Button className="gap-2" onClick={() => printInvoice()}>
@@ -547,7 +578,7 @@ function PaymentForm({ doc, title, attachLabel, submitLabel, onCancel, onSaved }
 
   return (
     <form
-      className="grid gap-4 border-t pt-4"
+      className="grid grid-cols-1 gap-4 border-t pt-4"
       onSubmit={event => {
         event.preventDefault();
         void save();
@@ -556,6 +587,7 @@ function PaymentForm({ doc, title, attachLabel, submitLabel, onCancel, onSaved }
       <p className="text-sm font-semibold">{title}</p>
       <Segmented
         label="Payment method"
+        wrap
         value={form.method}
         options={PAYMENT_METHODS}
         onChange={method => setForm(current => ({ ...current, method }))}
@@ -600,7 +632,7 @@ function PaymentForm({ doc, title, attachLabel, submitLabel, onCancel, onSaved }
       <QueuedFiles files={files} onChange={setFiles} label={attachLabel} />
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" onClick={onCancel} disabled={saving}>Cancel</Button>
-        <Button type="submit" disabled={saving} className="gap-2">
+        <Button type="submit" disabled={saving} className="flex-1 gap-2 sm:flex-none">
           {saving && <Loader2 className="size-4 animate-spin" />}
           {submitLabel}
         </Button>

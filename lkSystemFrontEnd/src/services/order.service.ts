@@ -231,11 +231,14 @@ export interface BulkOrderResponse {
 }
 
 export const orderService = {
-  /** List orders with filters. */
-  async getAll(params?: OrderListParams): Promise<OrderListItem[] | PaginatedResponse<OrderListItem>> {
+  /** List orders with filters. Pass `signal` to abort a superseded request. */
+  async getAll(
+    params?: OrderListParams,
+    options?: { signal?: AbortSignal },
+  ): Promise<OrderListItem[] | PaginatedResponse<OrderListItem>> {
     const { data } = await apiClient.get<OrderListItem[] | PaginatedResponse<OrderListItem>>(
       '/api/v1/orders/',
-      { params },
+      { params, signal: options?.signal },
     );
     return data;
   },
@@ -412,11 +415,11 @@ export const orderService = {
     return data;
   },
 
-  /** Dashboard KPIs. */
-  async getSummary(params?: Partial<OrderListParams>) {
+  /** Dashboard KPIs (honours the same filters as the list, incl. assignment). */
+  async getSummary(params?: Partial<OrderListParams>, options?: { signal?: AbortSignal }) {
     const { data } = await apiClient.get<OrderSummary>(
       '/api/v1/orders/summary/',
-      { params }
+      { params, signal: options?.signal }
     );
     return data;
   },

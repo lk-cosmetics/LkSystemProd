@@ -98,6 +98,16 @@ class OrderStatusService:
                 'status', 'status_changed_at', 'status_changed_by', 'updated_at',
             ]
 
+            # Leaving ``delayed`` clears the call-back date IN THE SAME SAVE as
+            # the status change. ``Order.clean()`` requires a delay date while
+            # the status is delayed, so clearing it in an earlier save (still
+            # delayed) raised a ValidationError and made every exit from
+            # delayed (confirm / cancel / no-answer / restore / override) 500.
+            if old == cls.S.DELAYED and target != cls.S.DELAYED:
+                order.delay_date = None
+                order.delay_reason = ''
+                update_fields += ['delay_date', 'delay_reason']
+
             # Mark the WooCommerce push intent (DB only — the network call is
             # deferred / gated in WooCommerceSyncService, so the lifecycle
             # stays network-free and unit-testable).

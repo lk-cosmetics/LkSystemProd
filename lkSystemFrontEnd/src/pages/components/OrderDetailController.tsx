@@ -2,10 +2,11 @@
  * OrderDetailController — the shared order-detail popup experience.
  *
  * Owns the full detail session: the `OrderDetailDialog` plus every sub-dialog it
- * can spawn (SendToPOS, Packaging, Return, Logs, Take-over, Stock-warning), the
- * working-lock lifecycle (acquire-on-open, heartbeat, take-over, release), the
- * edit form + product loading, and ALL lifecycle handlers — with the dialog's
- * own per-button loading (`activeAction` + `mutatingOrder`).
+ * can spawn (SendToPOS, Packaging, Return, Logs, Move back, Take-over,
+ * Stock-warning), the working-lock lifecycle (acquire-on-open, heartbeat,
+ * take-over, release), the edit form + product loading, and ALL lifecycle
+ * handlers — with the dialog's own per-button loading (`activeAction` +
+ * `mutatingOrder`). Success feedback is a toast; dialogs are only for decisions.
  *
  * It reuses the exact same dialog components as the Order Management page, so
  * the popup is identical on every page that mounts it. Permissions are derived
@@ -21,39 +22,52 @@
 import {
   forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState,
 } from 'react';
+import { AlertTriangle } from 'lucide-react';
+import { toast } from 'sonner';
 
 import { orderService } from '@/services/order.service';
-import { productService } from '@/services/product.service';
 import { useAuthStore } from '@/store/authStore';
 import { hasPermission } from '@/hooks/useAuth';
 import type {
-  OrderDetail, OrderDiscountType, OrderEditLineInput, OrderEditRequest,
-  OrderLogEntry, OrderStatus, ProductListItem, SalesChannel,
+  OrderDetail, OrderEditLineInput, OrderEditRequest,
+  OrderLogEntry, OrderStatus, SalesChannel,
 } from '@/types';
 import type { ReturnLineCondition } from '@/services/order.service';
 
 import {
   OrderDetailDialog, SendToPOSDialog, PackagingDialog, ReturnDialog, LogsDialog,
-  MessageAlert, ALLOWED_NEXT_STATUSES,
 } from './OrderDialogs';
+import { OrderMoveBackDialog, type MoveBackOrder } from './OrderMoveBackDialog';
 import { getMissingStock, type MissingStockLine } from './orderStock';
+import { orderStatusLabel } from './orderStatusBadges';
+import { useBrandProducts } from './useBrandProducts';
 import { Button } from '@/components/ui/button';
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
-import { AlertTriangle } from 'lucide-react';
 
 export interface OrderDetailControllerHandle {
   /** Open the detail popup on an order (acquires the working lock). */
-  open: (id: number) => void;
-  /** Open the detail popup and immediately reveal the audit log. */
-  openWithLogs: (id: number) => void;
+  open: (id: number, options?: { edit?: boolean }) => void;
+  /** Show an order's activity log WITHOUT opening (or locking) the detail. */
+  openLogs: (id: number, orderNumber?: string) => void;
+  /* Row shortcuts: each loads what it needs without opening/locking the detail. */
+  /** Pick a POS location for a confirmed order. */
+  openSendPOS: (id: number) => void;
+  /** Send to the courier — with the same missing-stock review as the detail. */
+  sendToDelivery: (id: number) => void;
+  /** Classify each returned item. */
+  openReturn: (order: number | OrderDetail) => void;
+  /** Pack an order already sent to the courier. */
+  openPackaging: (order: OrderDetail, warnings?: string[]) => void;
+  /** Audited "Move back / Reopen" (manual_status_override). */
+  openMoveBack: (order: MoveBackOrder) => void;
 }
 
 export interface OrderDetailControllerProps {
   /** Sales channels for brand lookups in edit/packaging product loads. */
   channels: SalesChannel[];
-  /** Called after any mutation so the host list refreshes. */
+  /** Called after any mutation so the host list refreshes (silently). */
   onChanged?: () => void | Promise<void>;
   /** Called when the popup fully closes (lock already released). */
   onClose?: () => void;
@@ -75,11 +89,13 @@ function extractErrorMessage(error: unknown, fallback: string): string {
     if (typeof direct === 'string' && direct) return direct;
     for (const v of Object.values(d)) {
       if (typeof v === 'string' && v) return v;
-      if (Array.isArray(v) && typeof v[0] === 'string') return v[0] as string;
+      if (Array.isArray(v) && typeof v[0] === 'string') return v[0];
     }
   }
   return error instanceof Error ? error.message : fallback;
 }
+
+const CONFIRMED_STAGE = ['confirmed', 'packaging', 'done'];
 
 function OrderDetailControllerInner(
   { channels, onChanged, onClose, onCustomerIdentityChanged, onBusyChange }: OrderDetailControllerProps,
@@ -96,12 +112,10 @@ function OrderDetailControllerInner(
   const [takeoverInfo, setTakeoverInfo] = useState<{ orderId: number; userName: string } | null>(null);
   const lockRef = useRef<{ orderId: number; token: string } | null>(null);
   const [editForm, setEditForm] = useState<OrderEditRequest | null>(null);
-  const [editProducts, setEditProducts] = useState<ProductListItem[]>([]);
-  const [loadingEditProducts, setLoadingEditProducts] = useState(false);
-  const [packagingProducts, setPackagingProducts] = useState<ProductListItem[]>([]);
-  const [loadingPackagingProducts, setLoadingPackagingProducts] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
   const [mutatingOrder, setMutatingOrder] = useState(false);
+  // Synchronous guard so a double click can never submit the same action twice.
+  const busyRef = useRef(false);
   const [actionFailures, setActionFailures] = useState<Record<number, number>>({});
   const bumpActionFailure = (id: number) =>
     setActionFailures(prev => ({ ...prev, [id]: (prev[id] ?? 0) + 1 }));
@@ -109,8 +123,10 @@ function OrderDetailControllerInner(
     setActionFailures(prev => (prev[id] ? { ...prev, [id]: 0 } : prev));
   const [stockWarn, setStockWarn] = useState<{ title: string; items: MissingStockLine[]; onProceed: () => void } | null>(null);
   const [logsDialog, setLogsDialog] = useState(false);
+  const [logsOrderNumber, setLogsOrderNumber] = useState<string | undefined>(undefined);
   const [orderLogs, setOrderLogs] = useState<OrderLogEntry[]>([]);
   const [loadingLogs, setLoadingLogs] = useState(false);
+  const logsRequestRef = useRef(0);
   const [sendPOSDialog, setSendPOSDialog] = useState(false);
   const [sendPOSOrder, setSendPOSOrder] = useState<OrderDetail | null>(null);
   const [selectedPOSChannel, setSelectedPOSChannel] = useState('');
@@ -119,16 +135,10 @@ function OrderDetailControllerInner(
   const [packagingDialogOpen, setPackagingDialogOpen] = useState(false);
   const [packagingDialogOrder, setPackagingDialogOrder] = useState<OrderDetail | null>(null);
   const [packagingDialogWarnings, setPackagingDialogWarnings] = useState<string[]>([]);
-  const [packagingDialogProducts, setPackagingDialogProducts] = useState<ProductListItem[]>([]);
-  const [loadingPackagingDialogProducts, setLoadingPackagingDialogProducts] = useState(false);
   const [returnOrder, setReturnOrder] = useState<OrderDetail | null>(null);
   const [returnDialogOpen, setReturnDialogOpen] = useState(false);
-
-  /* ── controller-private alerts (independent of any host alerts) ─── */
-  const [successDialog, setSuccessDialog] = useState(false);
-  const [successMessage, setSuccessMessage] = useState('');
-  const [errorDialog, setErrorDialog] = useState(false);
-  const [errorMessage, setErrorMessage] = useState('');
+  const [returnError, setReturnError] = useState<string | null>(null);
+  const [moveBackOrder, setMoveBackOrder] = useState<MoveBackOrder | null>(null);
 
   /* ── permissions (same codenames as Order Management; user-scoped) ─── */
   const canUpdateUnconfirmedOrders = hasPermission(user, 'update_unconfirmed_orders');
@@ -137,6 +147,7 @@ function OrderDetailControllerInner(
   const canDelayOrders = hasPermission(user, 'delay_orders');
   const canCancelOrders = hasPermission(user, 'cancel_orders_lifecycle');
   const canSendToPos = hasPermission(user, 'send_to_pos_orders');
+  const canValidatePos = hasPermission(user, 'validate_pos_orders');
   const canSendToDelivery = hasPermission(user, 'send_to_delivery_orders');
   const canProcessReturn = hasPermission(user, 'process_return_orders');
   const canPackageOrders = canUpdateConfirmedOrders;
@@ -145,11 +156,36 @@ function OrderDetailControllerInner(
   const canManualOverride = hasPermission(user, 'manual_status_override');
   const canViewInvoices = hasPermission(user, 'view_invoices');
   const canEditInvoiceNumbers = hasPermission(user, 'edit_invoice_numbers');
+  const canEditStatus = (status: string) =>
+    (CONFIRMED_STAGE.includes(status) ? canUpdateConfirmedOrders : canUpdateUnconfirmedOrders);
 
-  const notify = useCallback((msg: string) => { setSuccessMessage(msg); setSuccessDialog(true); }, []);
+  const notify = useCallback((msg: string) => { toast.success(msg); }, []);
   const fail = useCallback((err: unknown, fallback: string) => {
-    setErrorMessage(extractErrorMessage(err, fallback)); setErrorDialog(true);
+    toast.error(extractErrorMessage(err, fallback), { duration: 8000 });
   }, []);
+  // Refresh the host list in the background — never blocks the popup.
+  const refreshHost = useCallback(() => { void Promise.resolve(onChanged?.()).catch(() => undefined); }, [onChanged]);
+
+  /** Run one mutation at a time; resolves false when another one is running. */
+  const withBusy = useCallback(async (fn: () => Promise<boolean>): Promise<boolean> => {
+    if (busyRef.current) return false;
+    busyRef.current = true;
+    setMutatingOrder(true);
+    try {
+      return await fn();
+    } finally {
+      busyRef.current = false;
+      setMutatingOrder(false);
+    }
+  }, []);
+
+  /* ── products (cached per brand) ─── */
+  const brandOf = (order: OrderDetail | null) =>
+    order ? (order.brand ?? channels.find(c => c.id === order.sales_channel)?.brand ?? null) : null;
+  const detailBrandId = brandOf(viewOrder);
+  const packagingProducts = useBrandProducts(detailBrandId, 'packaging', !!viewOrder);
+  const editProducts = useBrandProducts(detailBrandId, 'sellable', editMode && !!viewOrder);
+  const packagingDialogProducts = useBrandProducts(brandOf(packagingDialogOrder), 'packaging', packagingDialogOpen);
 
   /* ── edit form snapshot (pure) ─── */
   const buildEditForm = (detail: OrderDetail): OrderEditRequest => {
@@ -187,7 +223,7 @@ function OrderDetailControllerInner(
   };
 
   /* ── open / lock ─── */
-  const openDetail = useCallback(async (id: number) => {
+  const openDetail = useCallback(async (id: number, options: { edit?: boolean } = {}) => {
     setDetailLoading(true);
     // Release any lock we still hold on a DIFFERENT order before acquiring a new
     // one, so switching orders never abandons a lock until its 90s TTL. Read the
@@ -209,8 +245,9 @@ function OrderDetailControllerInner(
       }
       const detail = lockResult?.order ?? await orderService.getById(id);
       setViewOrder(detail);
-      setEditMode(false);
       setEditForm(buildEditForm(detail));
+      // "Edit order" opens straight in edit mode when we hold the lock and may edit.
+      setEditMode(!!(options.edit && lockResult && !detail.is_deleted && canEditStatus(detail.status)));
       if (lockResult) {
         setEditLockToken(lockResult.lock.token);
         setLockedByOther(null);
@@ -224,7 +261,7 @@ function OrderDetailControllerInner(
     } finally {
       setDetailLoading(false);
     }
-  }, [fail]);
+  }, [fail, canUpdateConfirmedOrders, canUpdateUnconfirmedOrders]);
 
   const closeDetail = useCallback(() => {
     if (viewOrder && editLockToken) {
@@ -238,10 +275,36 @@ function OrderDetailControllerInner(
     onClose?.();
   }, [viewOrder, editLockToken, onClose]);
 
+  const loadLogs = useCallback(async (id: number, orderNumber?: string) => {
+    const requestId = ++logsRequestRef.current;
+    setLogsOrderNumber(orderNumber);
+    setOrderLogs([]); // never show the previous order's history
+    setLoadingLogs(true);
+    setLogsDialog(true);
+    try {
+      const logs = await orderService.getLogs(id);
+      if (requestId === logsRequestRef.current) setOrderLogs(logs);
+    } catch (err) {
+      if (requestId !== logsRequestRef.current) return;
+      fail(err, 'Failed to load logs.');
+      setLogsDialog(false);
+    } finally {
+      if (requestId === logsRequestRef.current) setLoadingLogs(false);
+    }
+  }, [fail]);
+
+  // Latest row-shortcut implementations (declared further down) for the handle.
+  const shortcutsRef = useRef<Omit<OrderDetailControllerHandle, 'open' | 'openLogs'> | null>(null);
+
   useImperativeHandle(ref, () => ({
-    open: (id: number) => { void openDetail(id); },
-    openWithLogs: (id: number) => { void openDetail(id).then(() => setLogsDialog(true)); },
-  }), [openDetail]);
+    open: (id: number, options?: { edit?: boolean }) => { void openDetail(id, options); },
+    openLogs: (id: number, orderNumber?: string) => { void loadLogs(id, orderNumber); },
+    openSendPOS: id => shortcutsRef.current?.openSendPOS(id),
+    sendToDelivery: id => shortcutsRef.current?.sendToDelivery(id),
+    openReturn: order => shortcutsRef.current?.openReturn(order),
+    openPackaging: (order, warnings) => shortcutsRef.current?.openPackaging(order, warnings),
+    openMoveBack: order => shortcutsRef.current?.openMoveBack(order),
+  }), [openDetail, loadLogs]);
 
   const takeOverLock = async (id: number) => {
     try {
@@ -254,21 +317,6 @@ function OrderDetailControllerInner(
       setLockedByOther(null);
     } catch (err) {
       fail(err, 'Failed to take over this order.');
-    }
-  };
-
-  const handleStatusChange = async (id: number, status: OrderStatus) => {
-    try {
-      const current = viewOrder?.id === id ? viewOrder.status : undefined;
-      const onMatrix = current ? (ALLOWED_NEXT_STATUSES[current] ?? []).includes(status) : true;
-      const updated = onMatrix
-        ? await orderService.transitionStatus(id, status)
-        : await orderService.manualTransition(id, status, 'Status changed manually from the order detail.');
-      setViewOrder(updated);
-      await onChanged?.();
-    } catch (err) {
-      console.error('Failed to update status', err);
-      fail(err, 'Failed to update status.');
     }
   };
 
@@ -295,16 +343,15 @@ function OrderDetailControllerInner(
         setEditLockToken('');
         setEditMode(false);
         setLockedByOther({ user_name: lock?.user_name || 'another user', user_id: lock?.user_id ?? null });
-        setErrorMessage(`This order was taken over by ${lock?.user_name || 'another user'}. You're now in read-only mode.`);
-        setErrorDialog(true);
+        toast.warning(`This order was taken over by ${lock?.user_name || 'another user'}. You're now in read-only mode.`, { duration: 8000 });
       }
     }, 20_000);
     return () => window.clearInterval(timer);
-  }, [editLockToken, viewOrder?.id, user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [editLockToken, viewOrder?.id, user?.id]);
 
   useEffect(() => {
     lockRef.current = viewOrder && editLockToken ? { orderId: viewOrder.id, token: editLockToken } : null;
-  }, [editLockToken, viewOrder?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [editLockToken, viewOrder?.id]);
 
   useEffect(() => {
     const release = () => {
@@ -317,40 +364,6 @@ function OrderDetailControllerInner(
       release();
     };
   }, []);
-
-  /* ── product loads (packaging + edit), brand-scoped ─── */
-  useEffect(() => {
-    if (!viewOrder) { setPackagingProducts([]); return; }
-    const brandId = viewOrder.brand ?? channels.find(c => c.id === viewOrder.sales_channel)?.brand;
-    if (!brandId) { setPackagingProducts([]); return; }
-    setLoadingPackagingProducts(true);
-    productService.getAllProducts({ brand: brandId, product_type: 'packaging_item', page_size: 500 })
-      .then(products => setPackagingProducts(products || []))
-      .catch(err => { console.error('Failed to load packaging products:', err); setPackagingProducts([]); })
-      .finally(() => setLoadingPackagingProducts(false));
-  }, [viewOrder?.id, viewOrder?.brand, viewOrder?.sales_channel, channels]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => {
-    if (!packagingDialogOrder) { setPackagingDialogProducts([]); return; }
-    const brandId = packagingDialogOrder.brand ?? channels.find(c => c.id === packagingDialogOrder.sales_channel)?.brand;
-    if (!brandId) { setPackagingDialogProducts([]); return; }
-    setLoadingPackagingDialogProducts(true);
-    productService.getAllProducts({ brand: brandId, product_type: 'packaging_item', page_size: 500 })
-      .then(products => setPackagingDialogProducts(products || []))
-      .catch(err => { console.error('Failed to load packaging products:', err); setPackagingDialogProducts([]); })
-      .finally(() => setLoadingPackagingDialogProducts(false));
-  }, [packagingDialogOrder?.id, packagingDialogOrder?.brand, packagingDialogOrder?.sales_channel, channels]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => {
-    if (!editMode || !viewOrder) { setEditProducts([]); return; }
-    const brandId = viewOrder.brand ?? channels.find(c => c.id === viewOrder.sales_channel)?.brand;
-    if (!brandId) { setEditProducts([]); return; }
-    setLoadingEditProducts(true);
-    productService.getAllProducts({ brand: brandId, page_size: 500 })
-      .then(products => setEditProducts((products || []).filter(product => product.product_type !== 'packaging_item')))
-      .catch(err => { console.error('Failed to load edit products:', err); setEditProducts([]); })
-      .finally(() => setLoadingEditProducts(false));
-  }, [editMode, viewOrder, channels]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ── edit handlers ─── */
   const updateEditLine = useCallback((index: number, key: 'quantity' | 'unit_price', value: string) => {
@@ -369,6 +382,7 @@ function OrderDetailControllerInner(
     });
   }, []);
 
+  const editProductList = editProducts.products;
   const updateEditLineProduct = useCallback((index: number, selectedValue: string) => {
     setEditForm(prev => {
       if (!prev) return prev;
@@ -383,7 +397,7 @@ function OrderDetailControllerInner(
         return { ...prev, lines };
       }
       const pid = Number(selectedValue);
-      const selectedProduct = editProducts.find(x => x.id === pid);
+      const selectedProduct = editProductList.find(x => x.id === pid);
       if (!selectedProduct) return prev;
       const dupIndex = lines.findIndex((l, i) => i !== index && l.product === selectedProduct.id);
       if (dupIndex !== -1) {
@@ -399,7 +413,7 @@ function OrderDetailControllerInner(
       };
       return { ...prev, lines };
     });
-  }, [editProducts]);
+  }, [editProductList]);
 
   const handleAddLine = useCallback(() => {
     setEditForm(prev => prev ? {
@@ -415,7 +429,7 @@ function OrderDetailControllerInner(
   }, []);
 
   const handleSaveEdit = async () => {
-    if (!viewOrder || !editForm) return;
+    if (!viewOrder || !editForm || savingEdit) return;
     if (editForm.lines.some(l => !l.product && !(l.product_name ?? '').trim())) {
       fail(null, 'Each line must have either a product or a name.');
       return;
@@ -424,7 +438,7 @@ function OrderDetailControllerInner(
     try {
       const payload: OrderEditRequest = {
         ...editForm,
-        discount_type: (editForm.discount_type ?? 'NONE') as OrderDiscountType,
+        discount_type: editForm.discount_type ?? 'NONE',
         discount_value: editForm.discount_value ?? '0.00',
         lines: editForm.lines.map(l => ({
           id: l.id, product: l.product, product_name: l.product_name, barcode: l.barcode,
@@ -444,12 +458,9 @@ function OrderDetailControllerInner(
         // A manager host clears its customer search so the row stays visible;
         // every host still refreshes its list so the edit shows immediately.
         onCustomerIdentityChanged?.();
-        await onChanged?.();
-        notify('Order updated. Customer search was cleared to keep the order visible.');
-      } else {
-        await onChanged?.();
-        notify('Order updated successfully.');
       }
+      refreshHost();
+      notify('Order updated.');
     } catch (err) {
       fail(err, 'Failed to update order.');
     } finally {
@@ -457,31 +468,33 @@ function OrderDetailControllerInner(
     }
   };
 
-  const handleSoftDelete = async () => {
-    if (!viewOrder) return;
-    setMutatingOrder(true);
+  const handleSoftDelete = (reason: string) => withBusy(async () => {
+    if (!viewOrder) return false;
     try {
-      await orderService.softDelete(viewOrder.id, 'Deleted from order detail');
-      closeDetail();
-      await onChanged?.();
-      notify('Order soft-deleted.');
+      await orderService.softDelete(viewOrder.id, reason || 'Deleted from order detail');
+      notify(`Order ${viewOrder.order_number} deleted.`);
+      closeDetail(); // releases our lock
+      refreshHost();
+      return true;
     } catch (err) {
       fail(err, 'Failed to delete.');
-    } finally { setMutatingOrder(false); }
-  };
+      return false;
+    }
+  });
 
-  const handleRestoreOrder = async () => {
-    if (!viewOrder) return;
-    setMutatingOrder(true);
+  const handleRestoreOrder = () => withBusy(async () => {
+    if (!viewOrder) return false;
     try {
       const restored = await orderService.restore(viewOrder.id);
       setViewOrder(restored);
-      await onChanged?.();
+      refreshHost();
       notify('Order restored.');
+      return true;
     } catch (err) {
       fail(err, 'Failed to restore.');
-    } finally { setMutatingOrder(false); }
-  };
+      return false;
+    }
+  });
 
   const handleCreateInvoice = async () => {
     if (!viewOrder) return;
@@ -489,10 +502,10 @@ function OrderDetailControllerInner(
     try {
       const updated = await orderService.createInvoice(viewOrder.id);
       setViewOrder(updated);
-      await onChanged?.();
+      refreshHost();
     } catch (err) {
       fail(err, 'Failed to create invoice.');
-      throw err;
+      throw err; // keeps the invoice preview closed; the dialog swallows it
     } finally {
       setMutatingOrder(false);
     }
@@ -502,141 +515,160 @@ function OrderDetailControllerInner(
     if (!viewOrder) return;
     const updated = await orderService.updateInvoice(viewOrder.id, payload);
     setViewOrder(updated);
-    await onChanged?.();
+    refreshHost();
   };
 
-  const handleOpenLogs = async () => {
+  const handleOpenLogs = () => {
     if (!viewOrder) return;
-    setLoadingLogs(true); setLogsDialog(true);
-    try {
-      setOrderLogs(await orderService.getLogs(viewOrder.id));
-    } catch (err) {
-      fail(err, 'Failed to load logs.');
-      setLogsDialog(false);
-    } finally { setLoadingLogs(false); }
+    void loadLogs(viewOrder.id, viewOrder.order_number);
   };
 
   /* ── order outcome handlers ─── */
-  const handleConfirmOrder = async (id: number) => {
-    setMutatingOrder(true);
+  const handleConfirmOrder = (id: number) => withBusy(async () => {
     try {
       const updated = await orderService.confirmOrder(id);
       setViewOrder(updated);
-      await onChanged?.();
       resetActionFailure(id);
-      notify('Order confirmed successfully.');
+      refreshHost();
+      notify('Order confirmed.');
+      return true;
     } catch (err) {
       bumpActionFailure(id);
       fail(err, 'Failed to confirm order.');
-    } finally { setMutatingOrder(false); }
-  };
+      return false;
+    }
+  });
 
-  const handleNotAnswered = async (id: number) => {
-    setMutatingOrder(true);
+  const handleNotAnswered = (id: number) => withBusy(async () => {
     try {
       const updated = await orderService.markNotAnswered(id);
       setViewOrder(updated);
-      await onChanged?.();
+      refreshHost();
       const attempts = updated.not_answered_attempts ?? 0;
       notify(attempts >= 3
-        ? `No answer recorded (${attempts} attempts). Consider delaying the order for a later follow-up.`
+        ? `No answer recorded (${attempts} attempts). Delay the order for a later call, or cancel it.`
         : `No answer recorded (${attempts} attempt${attempts === 1 ? '' : 's'}).`);
+      return true;
     } catch (err) {
       fail(err, 'Failed to record no-answer attempt.');
-    } finally { setMutatingOrder(false); }
-  };
+      return false;
+    }
+  });
 
-  const handleDelayOrder = async (id: number, data: { delay_date: string; delay_reason: string; note?: string }) => {
-    setMutatingOrder(true);
-    try {
-      const updated = await orderService.delayOrder(id, data);
-      setViewOrder(updated);
-      await onChanged?.();
-      resetActionFailure(id);
-      notify('Order marked as delayed.');
-    } catch (err) {
-      bumpActionFailure(id);
-      fail(err, 'Failed to delay order.');
-    } finally { setMutatingOrder(false); }
-  };
+  const handleDelayOrder = (id: number, data: { delay_date: string; delay_reason: string; note?: string }) =>
+    withBusy(async () => {
+      try {
+        const updated = await orderService.delayOrder(id, data);
+        setViewOrder(updated);
+        resetActionFailure(id);
+        refreshHost();
+        notify('Order delayed.');
+        return true;
+      } catch (err) {
+        bumpActionFailure(id);
+        fail(err, 'Failed to delay order.');
+        return false;
+      }
+    });
 
-  const handleRestoreDelayed = async (id: number) => {
-    setMutatingOrder(true);
+  const handleRestoreDelayed = (id: number) => withBusy(async () => {
     try {
       const updated = await orderService.restoreDelayed(id);
       setViewOrder(updated);
-      await onChanged?.();
-      notify('Delayed order restored to pending.');
+      refreshHost();
+      notify('Order moved back to "To confirm".');
+      return true;
     } catch (err) {
       fail(err, 'Failed to restore delayed order.');
-    } finally { setMutatingOrder(false); }
-  };
+      return false;
+    }
+  });
 
-  const handleCancelOrder = async (id: number, data: { cancellation_reason: string; note?: string }) => {
-    setMutatingOrder(true);
-    try {
-      const updated = await orderService.cancelOrder(id, data);
-      setViewOrder(updated);
-      await onChanged?.();
-      notify('Order cancelled.');
-    } catch (err) {
-      fail(err, 'Failed to cancel order.');
-    } finally { setMutatingOrder(false); }
-  };
+  const handleCancelOrder = (id: number, data: { cancellation_reason: string; note?: string }) =>
+    withBusy(async () => {
+      try {
+        const updated = await orderService.cancelOrder(id, data);
+        setViewOrder(updated);
+        refreshHost();
+        notify('Order cancelled.');
+        return true;
+      } catch (err) {
+        fail(err, 'Failed to cancel order.');
+        return false;
+      }
+    });
 
-  const runLifecycleAction = async (
-    action: () => Promise<OrderDetail | unknown>,
+  const runLifecycleAction = (
+    action: () => Promise<unknown>,
     success: string,
-    reloadDetail = false,
-  ) => {
-    setMutatingOrder(true);
+    fallbackError = 'Order action failed.',
+  ) => withBusy(async () => {
     try {
       const result = await action();
-      if (reloadDetail && viewOrder) {
-        setViewOrder(await orderService.getById(viewOrder.id));
-      } else if (result && typeof result === 'object' && 'id' in result) {
-        setViewOrder(result as OrderDetail);
+      if (result && typeof result === 'object' && 'id' in result) {
+        const updated = result as OrderDetail;
+        setViewOrder(current => (current && current.id === updated.id ? updated : current));
       }
-      await onChanged?.();
+      refreshHost();
       notify(success);
+      return true;
     } catch (err) {
-      fail(err, 'Order action failed.');
-    } finally {
-      setMutatingOrder(false);
+      fail(err, fallbackError);
+      return false;
     }
-  };
+  });
+
+  const handleValidatePos = (id: number) =>
+    runLifecycleAction(
+      () => orderService.validatePOS(id),
+      'POS checkout validated: the order is done.',
+      'Failed to validate the POS checkout.',
+    );
+
+  /* ── manager override: move back / reopen ─── */
+  const handleMoveBack = async (order: MoveBackOrder, target: OrderStatus, reason: string) =>
+    withBusy(async () => {
+      try {
+        const updated = await orderService.manualTransition(order.id, target, reason);
+        setViewOrder(current => (current && current.id === updated.id ? updated : current));
+        refreshHost();
+        notify(`Order ${order.order_number} moved to ${orderStatusLabel(updated.status)}.`);
+        return true;
+      } catch (err) {
+        fail(err, 'Failed to move the order back.');
+        return false;
+      }
+    });
 
   /* ── send to POS ─── */
   const openSendPOSDialog = async (order: OrderDetail) => {
     setSendingPOS(false);
     setSelectedPOSChannel('');
     setPosDestinations([]);
+    setSendPOSOrder(order);
     setSendPOSDialog(true);
     try {
-      setMutatingOrder(true);
-      setSendPOSOrder(order);
       // Offer every active same-brand channel as a destination (backend re-checks).
       const dests = await orderService.getPosDestinations(order.id);
       setPosDestinations(dests);
     } catch (err) {
       setSendPOSDialog(false);
-      fail(err, 'Failed to load order before POS routing.');
-    } finally {
-      setMutatingOrder(false);
+      fail(err, 'Failed to load the POS locations.');
     }
   };
 
   const handleSendPOS = async () => {
-    if (!sendPOSOrder || !selectedPOSChannel) return;
+    if (!sendPOSOrder || !selectedPOSChannel || sendingPOS) return;
     setSendingPOS(true);
     try {
       const updated = await orderService.sendToPOS(sendPOSOrder.id, Number(selectedPOSChannel));
+      const destination = posDestinations.find(c => String(c.id) === selectedPOSChannel)?.name;
       setSendPOSDialog(false);
       setSendPOSOrder(null);
       setSelectedPOSChannel('');
       if (viewOrder?.id === updated.id) setViewOrder(updated);
-      await onChanged?.();
-      notify('Order sent to the selected POS location. Status remains Confirmed.');
+      refreshHost();
+      notify(`Order sent to ${destination ?? 'the POS'}. It is now in Packaging, waiting for the POS checkout.`);
     } catch (err) {
       fail(err, 'Failed to send order to POS.');
     } finally {
@@ -645,13 +677,12 @@ function OrderDetailControllerInner(
   };
 
   /* ── delivery + stock guard ─── */
-  const handleSubmitDelivery = async (id: number, force = false) => {
-    setMutatingOrder(true);
+  const handleSubmitDelivery = (id: number, force = false) => withBusy(async () => {
     try {
       await orderService.submitDelivery(id, { force });
       const detail = await orderService.getById(id);
       if (viewOrder?.id === id) setViewOrder(detail);
-      await onChanged?.();
+      refreshHost();
       if (canPackageOrders) {
         if (viewOrder?.id === id && editLockToken) {
           orderService.releaseEditLock(id, editLockToken).catch(() => undefined);
@@ -663,19 +694,19 @@ function OrderDetailControllerInner(
         setPackagingDialogWarnings([]);
         setPackagingDialogOrder(detail);
         setPackagingDialogOpen(true);
+        notify('Order sent to delivery. Pack it now.');
       } else {
-        notify('Order sent to delivery and response saved.');
+        notify('Order sent to delivery.');
       }
+      return true;
     } catch (err) {
       fail(err, 'Failed to send the order to delivery.');
-    } finally {
-      setMutatingOrder(false);
+      return false;
     }
-  };
+  });
 
-  const guardStock = (id: number, title: string, run: (forced: boolean) => void) => {
-    const ord = viewOrder?.id === id ? viewOrder : undefined;
-    const missing = ord ? getMissingStock(ord) : [];
+  const guardStock = (order: OrderDetail | null | undefined, title: string, run: (forced: boolean) => void) => {
+    const missing = order ? getMissingStock(order) : [];
     if (missing.length > 0) {
       setStockWarn({ title, items: missing, onProceed: () => run(true) });
     } else {
@@ -683,51 +714,59 @@ function OrderDetailControllerInner(
     }
   };
   const submitDeliveryWithStockGuard = (id: number) =>
-    guardStock(id, 'Send to delivery with missing products?', forced => handleSubmitDelivery(id, forced));
+    guardStock(
+      viewOrder?.id === id ? viewOrder : null,
+      'Send to delivery with missing products?',
+      forced => { void handleSubmitDelivery(id, forced); },
+    );
 
   /* ── packaging popup ─── */
-  const handlePackageFromDialog = async (
+  const handlePackageFromDialog = (
     items: Array<{ product_id: number; quantity: number }>,
     allowUpdate: boolean,
-  ) => {
-    if (!packagingDialogOrder) return;
+  ) => withBusy(async () => {
+    if (!packagingDialogOrder) return false;
     const targetId = packagingDialogOrder.id;
-    setMutatingOrder(true);
     try {
       const updated = await orderService.packageOrder(targetId, { packaging_items: items, allow_update: allowUpdate });
       if (viewOrder?.id === targetId) setViewOrder(updated);
-      await onChanged?.();
+      refreshHost();
       setPackagingDialogOpen(false);
       setPackagingDialogOrder(null);
       setPackagingDialogWarnings([]);
-      notify('Packaging saved, packaging stock adjusted, and order marked done.');
+      notify('Packaging saved and order marked done.');
+      return true;
     } catch (err) {
       fail(err, 'Could not save packaging.');
-    } finally {
-      setMutatingOrder(false);
+      return false;
     }
-  };
+  });
 
-  const handleUnpackageFromDialog = async () => {
+  const handleUnpackageFromDialog = () => {
     if (!packagingDialogOrder) return;
     if (!window.confirm('Reverse packaging stock movements for this order?')) return;
     const targetId = packagingDialogOrder.id;
-    setMutatingOrder(true);
-    try {
-      const updated = await orderService.unpackageOrder(targetId);
-      if (viewOrder?.id === targetId) setViewOrder(updated);
-      setPackagingDialogOrder(updated);
-      await onChanged?.();
-    } catch (err) {
-      fail(err, 'Could not reverse packaging.');
-    } finally {
-      setMutatingOrder(false);
-    }
+    void withBusy(async () => {
+      try {
+        const updated = await orderService.unpackageOrder(targetId);
+        if (viewOrder?.id === targetId) setViewOrder(updated);
+        setPackagingDialogOrder(updated);
+        refreshHost();
+        notify('Packaging reversed and packaging stock restored.');
+        return true;
+      } catch (err) {
+        fail(err, 'Could not reverse packaging.');
+        return false;
+      }
+    });
   };
 
   /* ── return ─── */
-  const handleProcessReturn = async (id: number) => {
-    let detail = viewOrder && viewOrder.id === id ? viewOrder : null;
+  const handleProcessReturn = async (orderOrId: number | OrderDetail) => {
+    const id = typeof orderOrId === 'number' ? orderOrId : orderOrId.id;
+    let detail = typeof orderOrId === 'number'
+      ? (viewOrder && viewOrder.id === id ? viewOrder : null)
+      : orderOrId;
     if (!detail) {
       try {
         detail = await orderService.getById(id);
@@ -736,48 +775,95 @@ function OrderDetailControllerInner(
         return;
       }
     }
+    setReturnError(null);
     setReturnOrder(detail);
     setReturnDialogOpen(true);
   };
 
-  const handleConfirmReturn = async (payload: {
+  const handleConfirmReturn = (payload: {
     returnReason: string;
     returnType: 'RETURNED' | 'EXCHANGED' | 'DAMAGED' | 'MISSING' | 'OTHER';
     lineConditions: ReturnLineCondition[];
   }) => {
     if (!returnOrder) return;
     const targetId = returnOrder.id;
-    await runLifecycleAction(
-      () => orderService.processReturn(targetId, payload),
-      'Return processed: good items restocked, damaged items written off.',
-    );
-    setReturnDialogOpen(false);
-    setReturnOrder(null);
+    void withBusy(async () => {
+      try {
+        const updated = await orderService.processReturn(targetId, payload);
+        setViewOrder(current => (current && current.id === updated.id ? updated : current));
+        refreshHost();
+        // Close only on success, so a failed save keeps every item's classification.
+        setReturnDialogOpen(false);
+        setReturnOrder(null);
+        setReturnError(null);
+        notify('Return saved: good items restocked, damaged items written off.');
+        return true;
+      } catch (err) {
+        setReturnError(extractErrorMessage(err, 'The return could not be saved.'));
+        return false;
+      }
+    });
   };
 
-  const handlePackageOrder = async (
+  const handlePackageOrder = (
     id: number,
     items: Array<{ product_id: number; quantity: number }>,
     allowUpdate: boolean,
-  ) => {
-    await runLifecycleAction(
-      () => orderService.packageOrder(id, { packaging_items: items, allow_update: allowUpdate }),
-      'Packaging saved, packaging stock adjusted, and order marked done.',
-    );
-  };
+  ) => runLifecycleAction(
+    () => orderService.packageOrder(id, { packaging_items: items, allow_update: allowUpdate }),
+    'Packaging saved and order marked done.',
+  );
 
-  const handleUnpackageOrder = async (id: number) => {
+  const handleUnpackageOrder = (id: number) => {
     if (!window.confirm('Reverse packaging stock movements for this order?')) return;
-    await runLifecycleAction(
+    void runLifecycleAction(
       () => orderService.unpackageOrder(id),
       'Packaging reversed and packaging stock restored.',
     );
   };
 
+  /* ── row shortcuts (exposed on the handle) ─── */
+  /** Load an order for a row shortcut — no lock, nothing opened. */
+  const loadForShortcut = async (id: number, failure: string) => {
+    if (viewOrder?.id === id) return viewOrder;
+    try {
+      return await orderService.getById(id);
+    } catch (err) {
+      fail(err, failure);
+      return null;
+    }
+  };
+  shortcutsRef.current = {
+    openSendPOS: (id) => {
+      void loadForShortcut(id, 'Could not load the order to send it to a POS.')
+        .then(detail => { if (detail) void openSendPOSDialog(detail); });
+    },
+    sendToDelivery: (id) => {
+      if (busyRef.current) return;
+      void loadForShortcut(id, 'Could not load the order to send it to delivery.').then(detail => {
+        if (!detail) return;
+        const missing = getMissingStock(detail);
+        const run = (forced: boolean) => { void handleSubmitDelivery(id, forced); };
+        if (missing.length > 0) {
+          setStockWarn({ title: 'Send to delivery with missing products?', items: missing, onProceed: () => run(true) });
+        } else {
+          run(false);
+        }
+      });
+    },
+    openReturn: (order) => { void handleProcessReturn(order); },
+    openPackaging: (order, warnings = []) => {
+      setPackagingDialogWarnings(warnings);
+      setPackagingDialogOrder(order);
+      setPackagingDialogOpen(true);
+    },
+    openMoveBack: (order) => setMoveBackOrder(order),
+  };
+
   /* ── report busy/open so a host can pause auto-refresh ─── */
   const busy = !!viewOrder || detailLoading || mutatingOrder || savingEdit
     || sendPOSDialog || packagingDialogOpen || returnDialogOpen || logsDialog
-    || !!stockWarn || !!takeoverInfo;
+    || !!stockWarn || !!takeoverInfo || !!moveBackOrder;
   useEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
 
   return (
@@ -789,17 +875,16 @@ function OrderDetailControllerInner(
         isDetailLoading={detailLoading}
         isEditMode={editMode}
         editForm={editForm}
-        editProducts={editProducts}
-        loadingEditProducts={loadingEditProducts}
-        packagingProducts={packagingProducts}
-        loadingPackagingProducts={loadingPackagingProducts}
+        editProducts={editProducts.products}
+        loadingEditProducts={editProducts.loading}
+        packagingProducts={packagingProducts.products}
+        loadingPackagingProducts={packagingProducts.loading}
         savingEdit={savingEdit}
         mutatingOrder={mutatingOrder}
         failedActionAttempts={viewOrder ? (actionFailures[viewOrder.id] ?? 0) : 0}
         isLockOwner={!!editLockToken}
         lockedByName={lockedByOther?.user_name ?? null}
         onTakeOver={() => { if (viewOrder) setTakeoverInfo({ orderId: viewOrder.id, userName: lockedByOther?.user_name || 'another user' }); }}
-        onStatusChange={handleStatusChange}
         onConfirmOrder={handleConfirmOrder}
         onNotAnswered={handleNotAnswered}
         onDelayOrder={handleDelayOrder}
@@ -807,6 +892,8 @@ function OrderDetailControllerInner(
         onCancelOrder={handleCancelOrder}
         onOpenSendPOS={openSendPOSDialog}
         onSendDelivery={submitDeliveryWithStockGuard}
+        onValidatePos={handleValidatePos}
+        onOpenMoveBack={order => setMoveBackOrder(order)}
         onProcessReturn={handleProcessReturn}
         onPackageOrder={handlePackageOrder}
         onUnpackageOrder={handleUnpackageOrder}
@@ -831,11 +918,14 @@ function OrderDetailControllerInner(
         onCreateInvoice={handleCreateInvoice}
         onUpdateInvoice={handleUpdateInvoice}
         permissions={{
-          edit: !!editLockToken && (viewOrder ? (['confirmed', 'packaging', 'done'].includes(viewOrder.status) ? canUpdateConfirmedOrders : canUpdateUnconfirmedOrders) : false),
+          // Every mutating action also requires holding the working lock.
+          edit: !!editLockToken && (viewOrder ? canEditStatus(viewOrder.status) : false),
           confirm: !!editLockToken && canConfirmOrders,
+          noAnswer: !!editLockToken && canUpdateUnconfirmedOrders,
           delay: !!editLockToken && canDelayOrders,
           cancel: !!editLockToken && canCancelOrders,
           sendToPos: !!editLockToken && canSendToPos,
+          validatePos: !!editLockToken && canValidatePos,
           sendToDelivery: !!editLockToken && canSendToDelivery,
           processReturn: !!editLockToken && canProcessReturn,
           packageOrder: !!editLockToken && canPackageOrders,
@@ -868,26 +958,37 @@ function OrderDetailControllerInner(
           if (!open) { setPackagingDialogOrder(null); setPackagingDialogWarnings([]); }
         }}
         order={packagingDialogOrder}
-        packagingProducts={packagingDialogProducts}
-        loadingPackagingProducts={loadingPackagingDialogProducts}
+        packagingProducts={packagingDialogProducts.products}
+        loadingPackagingProducts={packagingDialogProducts.loading}
         isLoading={mutatingOrder}
         canPackage={canPackageOrders}
         warnings={packagingDialogWarnings}
-        onPackageOrder={handlePackageFromDialog}
+        onPackageOrder={(items, allowUpdate) => { void handlePackageFromDialog(items, allowUpdate); }}
         onUnpackageOrder={handleUnpackageFromDialog}
       />
 
       <ReturnDialog
         open={returnDialogOpen}
-        onOpenChange={(open) => { setReturnDialogOpen(open); if (!open) setReturnOrder(null); }}
+        onOpenChange={(open) => {
+          if (!open && mutatingOrder) return; // never drop the classification mid-save
+          setReturnDialogOpen(open);
+          if (!open) { setReturnOrder(null); setReturnError(null); }
+        }}
         order={returnOrder}
         onSubmit={handleConfirmReturn}
         isLoading={mutatingOrder}
+        errorMessage={returnError}
       />
 
       <LogsDialog
         open={logsDialog} onOpenChange={setLogsDialog}
-        orderNumber={viewOrder?.order_number} logs={orderLogs} isLoading={loadingLogs}
+        orderNumber={logsOrderNumber} logs={orderLogs} isLoading={loadingLogs}
+      />
+
+      <OrderMoveBackDialog
+        order={moveBackOrder}
+        onOpenChange={open => { if (!open) setMoveBackOrder(null); }}
+        onSubmit={handleMoveBack}
       />
 
       {/* Take-over confirmation shown when the order is locked by another user */}
@@ -924,7 +1025,7 @@ function OrderDetailControllerInner(
               <AlertTriangle className="size-5" /> {stockWarn?.title}
             </DialogTitle>
             <DialogDescription>
-              This order has products that aren't fully in stock on its fulfilment channel:
+              This order has products that aren&apos;t fully in stock on its fulfilment channel:
             </DialogDescription>
           </DialogHeader>
           <ul className="max-h-60 space-y-1.5 overflow-y-auto rounded-lg border bg-muted/30 p-3 text-sm">
@@ -950,9 +1051,6 @@ function OrderDetailControllerInner(
           </DialogFooter>
         </DialogContent>
       </Dialog>
-
-      <MessageAlert open={successDialog} onOpenChange={setSuccessDialog} type="success" message={successMessage} />
-      <MessageAlert open={errorDialog} onOpenChange={setErrorDialog} type="error" message={errorMessage} />
     </>
   );
 }

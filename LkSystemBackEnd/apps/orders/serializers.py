@@ -244,8 +244,10 @@ class OrderListSerializer(serializers.ModelSerializer):
             'returned_at', 'returned_by', 'return_reason',
             'stock_restored_at', 'stock_restored_by',
             'delete_reason', 'lifecycle_priority',
+            # Who is handling the order ("handled by X"). The lock TOKEN is a
+            # secret of the holder: never listed (see OrderDetailSerializer).
             'edit_locked_by', 'edit_locked_by_name', 'edit_locked_at',
-            'edit_lock_heartbeat_at', 'edit_lock_expires_at', 'edit_lock_token',
+            'edit_lock_heartbeat_at', 'edit_lock_expires_at',
             # Assignment
             'assigned_agent', 'assigned_agent_name',
             'assigned_by', 'assigned_by_name',
@@ -322,9 +324,13 @@ class OrderDetailSerializer(OrderListSerializer):
     shipping_address = serializers.SerializerMethodField()
     stock_check      = serializers.SerializerMethodField()
     stock_by_channel = serializers.SerializerMethodField()
+    # Only the lock holder gets its token (needs ``request`` in the context);
+    # everyone else — and any response built without a request — gets ''.
+    edit_lock_token  = serializers.SerializerMethodField()
 
     class Meta(OrderListSerializer.Meta):
         fields = OrderListSerializer.Meta.fields + [
+            'edit_lock_token',
             'lines',
             'customer_lines', 'packaging_lines',
             # Billing flat columns
@@ -350,6 +356,18 @@ class OrderDetailSerializer(OrderListSerializer):
             'created_by', 'created_by_name',
             'deleted_at', 'deleted_by',
         ]
+
+    def get_edit_lock_token(self, obj) -> str:
+        request = self.context.get('request')
+        user = getattr(request, 'user', None)
+        if (
+            user is not None
+            and user.is_authenticated
+            and obj.edit_locked_by_id
+            and obj.edit_locked_by_id == user.id
+        ):
+            return obj.edit_lock_token or ''
+        return ''
 
     def get_lines(self, obj):
         lines_qs = obj.lines.filter(is_deleted=False).select_related('product')

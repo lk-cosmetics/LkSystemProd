@@ -101,7 +101,7 @@ export function TaxSettingsSheet({ open, onOpenChange, settings, onSaved, canEdi
   return (
     <Sheet open={open} onOpenChange={value => !saving && onOpenChange(value)}>
       <SheetContent className="w-full gap-0 sm:max-w-lg">
-        <SheetHeader className="border-b px-6 py-5">
+        <SheetHeader className="border-b px-4 py-4 sm:px-6 sm:py-5">
           <SheetTitle>Tax settings</SheetTitle>
           <SheetDescription>
             Defaults for new purchases and wholesale sales. A document already saved keeps its own rates.
@@ -109,7 +109,7 @@ export function TaxSettingsSheet({ open, onOpenChange, settings, onSaved, canEdi
         </SheetHeader>
 
         <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="grid gap-8 px-6 py-6">
+        <div className="grid grid-cols-1 gap-7 px-4 py-5 sm:gap-8 sm:px-6 sm:py-6">
           <Section
             title="Retenue à la source on purchases"
             description="Withheld when we pay a supplier. A supplier's own rate, set on its record, always wins."
@@ -180,7 +180,7 @@ export function TaxSettingsSheet({ open, onOpenChange, settings, onSaved, canEdi
         </div>
 
         {canEdit && (
-          <SheetFooter className="flex-row justify-end gap-2 border-t px-6 py-4">
+          <SheetFooter className="flex-row justify-end gap-2 border-t px-4 py-3 sm:px-6 sm:py-4">
             <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={saving}>Cancel</Button>
             <Button onClick={() => void save()} disabled={saving} className="gap-2">
               {saving && <Loader2 className="size-4 animate-spin" />}

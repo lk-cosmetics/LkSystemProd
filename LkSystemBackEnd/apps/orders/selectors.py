@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import re
 from urllib.parse import parse_qs, urlparse
+from zoneinfo import ZoneInfo
 
 from django.db.models import Case, Count, F, IntegerField, Q, Value, When
 from django.db.models.functions import Replace
@@ -48,12 +49,22 @@ def base_list_queryset(*, include_deleted: bool = False):
     return manager.select_related(*_LIST_SELECT_RELATED)
 
 
+#: The business runs on Tunis time while ``settings.TIME_ZONE`` is UTC, so the
+#: "is this call-back due today?" test uses the Tunis calendar date explicitly.
+BUSINESS_TZ = ZoneInfo('Africa/Tunis')
+
+
+def business_today():
+    """Today's date in Africa/Tunis (not the server's UTC date)."""
+    return timezone.localdate(timezone=BUSINESS_TZ)
+
+
 def with_queue_annotations(qs):
     """Attach the computed order-queue fields used by serializers and default
     ordering. DRF applies ``OrderingFilter`` to retrieve/action queries too, so
     these annotations must be available on every Order queryset.
     """
-    today = timezone.localdate()
+    today = business_today()
     S = Order.Status
     return qs.annotate(
         line_count=Count('lines', filter=Q(lines__is_deleted=False)),
@@ -63,24 +74,31 @@ def with_queue_annotations(qs):
             default=Value(2),
             output_field=IntegerField(),
         ),
-        # Action urgency, ranked from the canonical six-state lifecycle:
-        # due delayed orders first, then the confirmation queue (new /
-        # not_answered), then fulfilment (POS routing waits, confirmed
-        # ready to ship, packaging in flight). Deleted rows always sink.
+        # Action urgency (contract shared with the frontend queue):
+        #   0 delayed and due (call-back date <= today, Tunis; a missing date
+        #     counts as due)        1 new (not a POS sale)
+        #   2 not_answered          3 sent to POS, not validated yet
+        #   4 confirmed             5 packaging
+        #   6 delayed, not yet due  10 everything else (done/returned/canceled)
+        # Deleted rows always sink (99).
         lifecycle_priority=Case(
             When(is_deleted=True, then=Value(99)),
-            When(Q(status=S.DELAYED) & Q(delay_date__lte=today), then=Value(0)),
+            When(
+                Q(status=S.DELAYED)
+                & (Q(delay_date__lte=today) | Q(delay_date__isnull=True)),
+                then=Value(0),
+            ),
             When(Q(status=S.NEW) & ~Q(source=Order.Source.POS), then=Value(1)),
             When(status=S.NOT_ANSWERED, then=Value(2)),
-            When(status=S.DELAYED, then=Value(3)),
             When(
-                in_store_pickup=True,
+                status__in=[S.CONFIRMED, S.PACKAGING],
                 sent_to_pos_at__isnull=False,
                 pos_validated_at__isnull=True,
-                then=Value(4),
+                then=Value(3),
             ),
-            When(Q(status=S.CONFIRMED) & ~Q(source=Order.Source.POS), then=Value(5)),
-            When(status=S.PACKAGING, then=Value(6)),
+            When(status=S.CONFIRMED, then=Value(4)),
+            When(status=S.PACKAGING, then=Value(5)),
+            When(status=S.DELAYED, then=Value(6)),
             default=Value(10),
             output_field=IntegerField(),
         ),

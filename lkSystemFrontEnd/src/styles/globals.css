@@ -130,6 +130,14 @@
     overflow-x: hidden;
   }
 
+  /* `hidden` turns <body> and <main> into scroll containers, and
+     `position: sticky` inside them then never sticks. A page that needs it
+     opts in. */
+  body:has([data-sticky-page]),
+  main:has([data-sticky-page]) {
+    overflow-x: clip;
+  }
+
   /* Fix code blocks that might overflow */
   pre,
   code {

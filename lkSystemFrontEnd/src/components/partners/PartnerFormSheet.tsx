@@ -145,7 +145,7 @@ export function PartnerFormSheet({ open, onOpenChange, partner, defaultKind, set
   return (
     <Sheet open={open} onOpenChange={value => !saving && onOpenChange(value)}>
       <SheetContent className="w-full gap-0 sm:max-w-xl">
-        <SheetHeader className="border-b px-6 py-5">
+        <SheetHeader className="border-b px-4 py-4 sm:px-6 sm:py-5">
           <SheetTitle>{partner ? `Edit ${partner.name}` : 'New partner'}</SheetTitle>
           <SheetDescription>The name, matricule fiscal and address are printed on factures and bons.</SheetDescription>
         </SheetHeader>
@@ -158,9 +158,9 @@ export function PartnerFormSheet({ open, onOpenChange, partner, defaultKind, set
             void save();
           }}
         >
-          <div className="grid gap-8 px-6 py-6">
+          <div className="grid grid-cols-1 gap-7 px-4 py-5 sm:gap-8 sm:px-6 sm:py-6">
           <Section title="Who is it">
-            <Segmented label="Partner type" value={form.kind} options={KINDS}
+            <Segmented label="Partner type" wrap value={form.kind} options={KINDS}
               onChange={kind => setForm(current => ({ ...current, kind }))} />
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Name" htmlFor="partner-name" className="sm:col-span-2"
@@ -223,7 +223,7 @@ export function PartnerFormSheet({ open, onOpenChange, partner, defaultKind, set
           </div>
         </form>
 
-        <SheetFooter className="flex-row justify-end gap-2 border-t px-6 py-4">
+        <SheetFooter className="flex-row justify-end gap-2 border-t px-4 py-3 sm:px-6 sm:py-4">
           <Button type="button" variant="ghost" onClick={() => onOpenChange(false)} disabled={saving}>Cancel</Button>
           <Button type="submit" form="partner-form" disabled={saving} className="gap-2">
             {saving && <Loader2 className="size-4 animate-spin" />}

@@ -78,6 +78,13 @@ export function SearchSelect({
     inputRef.current?.blur();
   };
 
+  // Type a few letters, press Enter: the first match is chosen.
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key !== 'Enter' || !open || !query || filtered.length === 0) return;
+    e.preventDefault();
+    handleSelect(filtered[0]);
+  };
+
   const handleClear = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
@@ -96,6 +103,7 @@ export function SearchSelect({
           value={displayValue}
           onChange={handleInputChange}
           onFocus={handleInputFocus}
+          onKeyDown={handleKeyDown}
           placeholder={placeholder}
           disabled={disabled}
           className={`pr-14 ${className ?? ''}`}
