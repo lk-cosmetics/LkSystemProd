@@ -1,46 +1,42 @@
 /**
- * Shared formatters and constants for the BI dashboard.
+ * Shared formatters and constants for the BI dashboard. Numbers keep the French
+ * format in both languages, like the amounts of the rest of the app.
  */
 
 import { formatDate } from '@/i18n/format';
 import type { BIPeriod } from '@/services/bi.service';
 
-export const CURRENCY = 'TND';
-
-const compactNumber = new Intl.NumberFormat('en-US', {
+const compactNumber = new Intl.NumberFormat('fr-FR', {
   notation: 'compact',
   maximumFractionDigits: 1,
 });
 
-const fullNumber = new Intl.NumberFormat('en-US', {
-  maximumFractionDigits: 2,
+const fullNumber = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 });
+
+const percent = new Intl.NumberFormat('fr-FR', {
+  style: 'percent',
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
 });
 
-const fullCurrency = new Intl.NumberFormat('en-US', {
-  maximumFractionDigits: 2,
-  minimumFractionDigits: 0,
-});
-
-export function fmtMoney(value: string | number | null | undefined): string {
-  const n = Number(value ?? 0);
-  if (!Number.isFinite(n)) return `0 ${CURRENCY}`;
-  return `${fullCurrency.format(n)} ${CURRENCY}`;
-}
-
+/** "12,4 k DT": for the axis of a chart and the key figures, where the full amount does not fit. */
 export function fmtMoneyCompact(value: string | number | null | undefined): string {
   const n = Number(value ?? 0);
-  if (!Number.isFinite(n)) return `0 ${CURRENCY}`;
-  return `${compactNumber.format(n)} ${CURRENCY}`;
+  return `${compactNumber.format(Number.isFinite(n) ? n : 0)}\u00a0DT`;
 }
 
 export function fmtNumber(value: number | null | undefined): string {
   return fullNumber.format(value ?? 0);
 }
 
-export function fmtPercent(value: number | null | undefined, digits = 1): string {
-  const n = Number(value ?? 0);
-  const sign = n > 0 ? '+' : '';
-  return `${sign}${n.toFixed(digits)}%`;
+/** `12.3` → "12,3 %". */
+export function fmtPercent(value: number | null | undefined): string {
+  return percent.format(Number(value ?? 0) / 100);
+}
+
+/** A change between two periods: "+12,3 %" or "-4,0 %". */
+export function fmtDelta(value: number | null | undefined): string {
+  return `${Number(value ?? 0) > 0 ? '+' : ''}${fmtPercent(value)}`;
 }
 
 // Dates follow the interface language (month names) and the Tunis time zone.
@@ -79,10 +75,3 @@ export function daysAgoInput(days: number): string {
   d.setDate(d.getDate() - days);
   return d.toISOString().slice(0, 10);
 }
-
-export const CHANNEL_COLORS = {
-  website: 'var(--color-website)',
-  pos:     'var(--color-pos)',
-  revenue: 'var(--color-revenue)',
-  orders:  'var(--color-orders)',
-} as const;

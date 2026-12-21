@@ -84,39 +84,6 @@ export function useCreateCompany() {
 }
 
 /**
- * Update existing company
- */
-export function useUpdateCompany() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationKey: ['companies'],
-    mutationFn: ({ id, data }: { id: number; data: CreateCompanyRequest }) =>
-      companyService.updateCompany(id, data),
-    onMutate: async ({ id, data }) => {
-      await queryClient.cancelQueries({ queryKey: companiesKeys.lists() });
-      const previousCompanies = queryClient.getQueryData<CompanyListItem[]>(companiesKeys.lists());
-      const { logo: _logo, ...safePatch } = data;
-
-      queryClient.setQueryData<CompanyListItem[]>(companiesKeys.lists(), (old = []) =>
-        old.map((company) => (company.id === id ? { ...company, ...safePatch } : company))
-      );
-
-      return { previousCompanies };
-    },
-    onError: (_error, _variables, context) => {
-      if (context?.previousCompanies) {
-        queryClient.setQueryData(companiesKeys.lists(), context.previousCompanies);
-      }
-    },
-    onSettled: (_data, _error, variables) => {
-      queryClient.invalidateQueries({ queryKey: companiesKeys.detail(variables.id) });
-      queryClient.invalidateQueries({ queryKey: companiesKeys.lists() });
-    },
-  });
-}
-
-/**
  * Partial update existing company
  */
 export function usePartialUpdateCompany() {

@@ -40,15 +40,6 @@ const posUi = {
       createFailed: 'Could not add this client.',
     },
   },
-  calculator: {
-    amountReceived: 'Amount received',
-    clearAmount: 'Clear amount',
-    exact: 'Exact',
-    enterAmount: 'Enter amount received',
-    exactAmount: 'Exact amount',
-    missing: 'Missing: {{amount}} TND',
-    change: 'Change (Be9i): {{amount}} TND',
-  },
   scanner: {
     title: 'Scan a barcode',
     cameraHint: 'Hold the product barcode in front of the camera.',

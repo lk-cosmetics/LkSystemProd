@@ -26,17 +26,6 @@ export function useBrands() {
   });
 }
 
-/**
- * Fetch single brand by ID
- */
-export function useBrand(id: number) {
-  return useQuery({
-    queryKey: brandsKeys.detail(id),
-    queryFn: () => brandService.getBrandById(id),
-    enabled: !!id,
-  });
-}
-
 // ============================================================================
 // MUTATIONS
 // ============================================================================
@@ -50,22 +39,6 @@ export function useCreateBrand() {
   return useMutation({
     mutationFn: (data: CreateBrandRequest) => brandService.createBrand(data),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: brandsKeys.lists() });
-    },
-  });
-}
-
-/**
- * Update existing brand
- */
-export function useUpdateBrand() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: ({ id, data }: { id: number; data: CreateBrandRequest }) =>
-      brandService.updateBrand(id, data),
-    onSuccess: (_data, variables) => {
-      queryClient.invalidateQueries({ queryKey: brandsKeys.detail(variables.id) });
       queryClient.invalidateQueries({ queryKey: brandsKeys.lists() });
     },
   });

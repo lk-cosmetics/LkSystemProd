@@ -12,7 +12,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { LANGUAGE_NAMES, LANGUAGES } from '@/i18n';
 import { useLanguage } from '@/i18n/userLanguage';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { SectionCard } from '@/components/common/Section';
 import { cn } from '@/lib/utils';
 
 /** "Language" entry for a dropdown menu (the account menu). */
@@ -103,17 +103,8 @@ export function LanguageToggle({ className }: { className?: string }) {
 export function LanguageCard() {
   const { t } = useTranslation();
   return (
-    <Card className="border-0 shadow-lg">
-      <CardHeader className="pb-4">
-        <CardTitle className="flex items-center gap-2 text-xl">
-          <IconLanguage className="text-primary size-5" />
-          {t('language.label')}
-        </CardTitle>
-        <CardDescription>{t('language.hint')}</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <LanguageToggle />
-      </CardContent>
-    </Card>
+    <SectionCard icon={IconLanguage} title={t('language.label')} hint={t('language.hint')}>
+      <LanguageToggle />
+    </SectionCard>
   );
 }

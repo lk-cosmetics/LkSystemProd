@@ -23,22 +23,23 @@ import {
   Wifi,
   WifiOff,
   RefreshCw,
+  RotateCcw,
   CheckCircle2,
   CloudUpload,
+  Wallet,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
 import i18n from '@/i18n';
 import { formatDateTime } from '@/i18n/format';
+import {
+  AppDialog,
+  AppDialogBody,
+  AppDialogHeader,
+} from '@/components/common/AppDialog';
+import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Dialog } from '@/components/ui/dialog';
-import {
-  Drawer,
-  DrawerContent,
-  DrawerHeader,
-  DrawerTitle,
-} from '@/components/ui/drawer';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { useDebounce } from '@/hooks/useDebounce';
 import { useWebSocket } from '@/hooks/useWebSocket';
@@ -62,6 +63,7 @@ import {
 } from '@/services/offlinePOS.service';
 import { printBridge, buildReceiptPayload } from '@/services/printBridge';
 import { useAuthStore } from '@/store/authStore';
+import { apiErrorMessage } from '@/utils/apiError';
 import type {
   ProductListItem,
   SalesChannel,
@@ -85,21 +87,15 @@ import { useCurrentCompany } from '@/hooks/queries/useCompanies';
 import { POSCameraScanner } from './pos/POSCameraScanner';
 import { POSAddClientDialog } from './pos/POSAddClientDialog';
 import { POSCheckoutDialog } from './pos/POSCheckoutDialog';
-import {
-  POSDialogBody,
-  POSDialogContent,
-  POSDialogFooter,
-  POSDialogHeader,
-  POSPrimaryButton,
-} from './pos/POSDialog';
+import { POSPrimaryButton } from './pos/POSDialog';
 import {
   calculatePOSPayment,
   roundTND,
   type POSPaymentMethod,
 } from './pos/posPayment';
 import POSCaisseTab from './pos/POSCaisseTab';
+import { useWarmPictures } from './pos/useWarmPictures';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Wallet } from 'lucide-react';
 import {
   fmtTND,
   type CartLine,
@@ -188,93 +184,39 @@ const paymentMethodTitle = (method: POSPaymentMethod) => {
   return 'Cash';
 };
 
-const GENERIC_AXIOS_RE = /^request failed with status code/i;
-
 /**
- * Turn any thrown request error into a human-readable message. Handles DRF
- * shapes ({detail}, {message}, {non_field_errors}, field-error dicts, plain
- * strings / lists) plus our custom {pack_errors}. Falls back to ``fallback``
- * rather than leaking the generic "Request failed with status code 400" that
- * axios puts on the Error — so the cashier sees the real reason (e.g. the
- * insufficient-stock detail) instead of a status code.
+ * Why a request failed, ready to show. A pack that is short of components
+ * answers with the list of them: the cashier needs every line.
  */
 const describeRequestError = (err: unknown, fallback: string): string => {
-  const data = (err as { response?: { data?: unknown } })?.response?.data;
-
-  // Plain string body (ignore HTML error pages).
-  if (typeof data === 'string') {
-    const trimmed = data.trim();
-    if (trimmed && !trimmed.startsWith('<')) return trimmed;
+  const data = (
+    err as {
+      response?: {
+        data?: {
+          message?: unknown;
+          detail?: unknown;
+          pack_errors?: Array<{ message?: string; component_name?: string }>;
+        };
+      };
+    } | null
+  )?.response?.data;
+  const packErrors = data?.pack_errors;
+  if (!Array.isArray(packErrors) || packErrors.length === 0) {
+    return apiErrorMessage(err, { fallback });
   }
 
-  // Top-level list body: ["message", …]
-  if (Array.isArray(data) && typeof data[0] === 'string') {
-    return data.join(' ');
-  }
-
-  if (data && typeof data === 'object') {
-    const obj = data as Record<string, unknown>;
-
-    // Custom pack-component shortfalls.
-    const packErrors = obj.pack_errors as
-      | Array<{ message?: string; component_name?: string }>
-      | undefined;
-    if (Array.isArray(packErrors) && packErrors.length) {
-      const lines = packErrors
-        .map(
-          p =>
-            p.message ||
-            (p.component_name
-              ? i18n.t('pos:errors.packComponentShort', {
-                  name: p.component_name,
-                })
-              : null)
-        )
-        .filter(Boolean);
-      const head =
-        typeof obj.message === 'string'
-          ? obj.message
-          : typeof obj.detail === 'string'
-            ? obj.detail
-            : null;
-      return [head, ...lines].filter(Boolean).join('\n');
-    }
-
-    // Common single-message keys (string or string[]).
-    for (const key of [
-      'detail',
-      'message',
-      'error',
-      'non_field_errors',
-    ] as const) {
-      const val = obj[key];
-      if (typeof val === 'string' && val.trim()) return val.trim();
-      if (Array.isArray(val) && typeof val[0] === 'string')
-        return val.join(' ');
-    }
-
-    // Generic DRF field-error dict: { field: ["msg", …] }.
-    const fieldLines = Object.entries(obj)
-      .map(([field, val]) => {
-        if (Array.isArray(val) && typeof val[0] === 'string')
-          return `${field}: ${val.join(' ')}`;
-        if (typeof val === 'string' && val.trim())
-          return `${field}: ${val.trim()}`;
-        return null;
-      })
-      .filter(Boolean);
-    if (fieldLines.length) return fieldLines.join('\n');
-  }
-
-  // Last resort — the JS error text, unless it's the generic axios noise.
-  if (
-    err instanceof Error &&
-    err.message &&
-    !GENERIC_AXIOS_RE.test(err.message)
-  ) {
-    return err.message;
-  }
-  return fallback;
+  const head = [data?.message, data?.detail].find(
+    (text): text is string => typeof text === 'string'
+  );
+  const lines = packErrors.map(
+    shortage =>
+      shortage.message ||
+      (shortage.component_name &&
+        i18n.t('pos:errors.packComponentShort', {
+          name: shortage.component_name,
+        }))
+  );
+  return [head, ...lines].filter(Boolean).join('\n') || fallback;
 };
 
 const isConnectivityError = (err: unknown): boolean => {
@@ -352,6 +294,8 @@ export default function POSPage() {
 
   const queryClient = useQueryClient();
 
+  useWarmPictures(offlineProducts, isOnlineMode);
+
   /* ── Selections ────────────────────────────────────────────────────── */
   const [channelId, setChannelId] = useState(() => readSelectedChannelId());
   const [productSearch, setProductSearch] = useState('');
@@ -406,6 +350,9 @@ export default function POSPage() {
 
   /* ── Order submission ──────────────────────────────────────────────── */
   const [submitting, setSubmitting] = useState(false);
+  const [orderToReturn, setOrderToReturn] = useState<
+    OrderListItem | OrderDetail | null
+  >(null);
   const [returningOrderId, setReturningOrderId] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -458,12 +405,15 @@ export default function POSPage() {
     // link). Merge, so a customer created meanwhile is not dropped.
     setClientsLoading(true);
     void clientService
-      .getAll({ page_size: 1000 })
+      .getAll({ page_size: 500 })
       .then(clRes => {
         const fromServer = Array.isArray(clRes) ? clRes : clRes.results;
         setClients(prev => {
           const known = new Set(fromServer.map(client => client.id));
-          return [...prev.filter(client => !known.has(client.id)), ...fromServer];
+          return [
+            ...prev.filter(client => !known.has(client.id)),
+            ...fromServer,
+          ];
         });
       })
       .catch(err => console.warn('[POS] Could not load customers:', err))
@@ -1012,7 +962,10 @@ export default function POSPage() {
       return true;
     };
 
-    return { products: sortPromotionsFirst(base.filter(matchesType)), typeCounts };
+    return {
+      products: sortPromotionsFirst(base.filter(matchesType)),
+      typeCounts,
+    };
   }, [
     channelId,
     typeFilter,
@@ -1556,24 +1509,29 @@ export default function POSPage() {
     [clients, isMobile, t]
   );
 
-  const handleReturnHistoryOrder = useCallback(
-    async (order: OrderListItem | OrderDetail) => {
+  const askReturnHistoryOrder = useCallback(
+    (order: OrderListItem | OrderDetail) => {
       if (!order?.id || returningOrderId) return;
       if (order.returned_at || order.status === 'returned') {
         setErrorMsg(t('history.alreadyReturned'));
         return;
       }
+      setOrderToReturn(order);
+    },
+    [returningOrderId, t]
+  );
 
+  const returnHistoryOrder = useCallback(
+    async (order: OrderListItem | OrderDetail) => {
       const ticket = order.ticket_id || order.order_number;
-      const confirmed = window.confirm(t('history.confirmReturn', { ticket }));
-      if (!confirmed) return;
-
       setReturningOrderId(order.id);
       setErrorMsg(null);
       try {
         await orderService.processReturn(order.id, {
           returnReason: 'Returned from POS history',
         });
+        // Done: the lists can refresh behind the cashier's back.
+        setOrderToReturn(null);
         if (activeHistoryOrder?.id === order.id) {
           releaseHistoryOrder();
         }
@@ -1585,6 +1543,7 @@ export default function POSPage() {
         setScanFeedback(t('history.returned', { ticket }));
         setScanFeedbackType('success');
       } catch (err: unknown) {
+        setOrderToReturn(null);
         setErrorMsg(describeRequestError(err, t('history.returnFailed')));
       } finally {
         setReturningOrderId(null);
@@ -1597,7 +1556,6 @@ export default function POSPage() {
       notifyCaisseStatsChanged,
       refreshPOSProductCache,
       releaseHistoryOrder,
-      returningOrderId,
       t,
     ]
   );
@@ -2501,7 +2459,8 @@ export default function POSPage() {
     readOnlyCart: !!activePickupOrder,
     lockedOrderLabel: activeHistoryOrder
       ? t('history.editingLabel', {
-          ticket: activeHistoryOrder.ticket_id || activeHistoryOrder.order_number,
+          ticket:
+            activeHistoryOrder.ticket_id || activeHistoryOrder.order_number,
         })
       : pickupOrderLabel,
     lockedOrderMeta: activeHistoryOrder
@@ -2511,7 +2470,7 @@ export default function POSPage() {
       ? releaseHistoryOrder
       : releasePickupOrder,
     onReturnLockedOrder: activeHistoryOrder
-      ? () => void handleReturnHistoryOrder(activeHistoryOrder)
+      ? () => askReturnHistoryOrder(activeHistoryOrder)
       : undefined,
     returningLockedOrder: activeHistoryOrder
       ? returningOrderId === activeHistoryOrder.id
@@ -2605,17 +2564,15 @@ export default function POSPage() {
             </div>
             <Button
               variant="outline"
-              size="sm"
-              className="h-8 gap-2 self-start sm:self-auto"
+              icon={RefreshCw}
+              loading={syncingOffline}
+              className="self-start sm:self-auto"
               onClick={() => {
                 void refreshPOSProductCache();
                 void syncOfflineTickets();
               }}
-              disabled={!channelId || syncingOffline}
+              disabled={!channelId}
             >
-              <RefreshCw
-                className={`size-3.5 ${syncingOffline ? 'animate-spin' : ''}`}
-              />
               {t('status.sync')}
             </Button>
           </div>
@@ -2684,9 +2641,7 @@ export default function POSPage() {
                 onHistoryDateToChange={setPosHistoryDateTo}
                 selectedHistoryOrderId={activeHistoryOrder?.id ?? null}
                 onSelectHistoryOrder={handleSelectHistoryOrder}
-                onReturnHistoryOrder={order =>
-                  void handleReturnHistoryOrder(order)
-                }
+                onReturnHistoryOrder={askReturnHistoryOrder}
                 onRefreshHistoryOrders={fetchPOSHistoryOrders}
               />
             </TabsContent>
@@ -2695,7 +2650,9 @@ export default function POSPage() {
               value="depenses"
               className="mt-0 min-h-0 flex-1 overflow-y-auto"
             >
+              {/* Another store is another register: start from nothing. */}
               <POSCaisseTab
+                key={channelId}
                 channelId={channelId ? Number(channelId) : null}
                 channelName={selectedChannel?.name}
                 refreshSignal={caisseRefreshSignal}
@@ -2726,10 +2683,10 @@ export default function POSPage() {
               </p>
             </div>
             <Button
-              className="gap-2 h-11 px-5"
+              icon={ShoppingCart}
+              className="h-11 px-5"
               onClick={() => setCartDrawerOpen(true)}
             >
-              <ShoppingCart className="size-4" />
               {t('page.cart')}
               {cartItemCount > 0 && (
                 <Badge
@@ -2744,22 +2701,15 @@ export default function POSPage() {
         )}
       </div>
 
-      {/* ── Mobile: Cart Drawer ───────────────────────────────────────── */}
+      {/* ── Mobile: Cart popup ────────────────────────────────────────── */}
       {isMobile && (
-        <Drawer
-          open={cartDrawerOpen}
-          onOpenChange={setCartDrawerOpen}
-          direction="bottom"
-        >
-          <DrawerContent className="flex h-[90dvh] max-h-[90dvh] flex-col">
-            <DrawerHeader className="shrink-0 pb-2">
-              <DrawerTitle>{t('page.shoppingCart')}</DrawerTitle>
-            </DrawerHeader>
-            <div className="min-h-0 flex-1 overflow-hidden px-4 pb-4">
-              <POSCart {...cartProps} />
-            </div>
-          </DrawerContent>
-        </Drawer>
+        <AppDialog open={cartDrawerOpen} onOpenChange={setCartDrawerOpen}>
+          <AppDialogHeader title={t('page.shoppingCart')} />
+          {/* The cart scrolls its own lines and keeps the total in view. */}
+          <AppDialogBody className="overflow-hidden pb-[max(1rem,env(safe-area-inset-bottom))]">
+            <POSCart {...cartProps} />
+          </AppDialogBody>
+        </AppDialog>
       )}
 
       {/* ── Camera barcode scanner ─────────────────────────────────── */}
@@ -2818,33 +2768,51 @@ export default function POSPage() {
         onPrintInvoice={() => handlePrint('invoice')}
       />
 
+      {/* ── Return a ticket ──────────────────────────────────────────── */}
+      <ConfirmDialog
+        open={orderToReturn !== null}
+        onOpenChange={open => {
+          if (!open) setOrderToReturn(null);
+        }}
+        title={t('history.confirmReturn.title', {
+          ticket: orderToReturn?.ticket_id || orderToReturn?.order_number || '',
+        })}
+        description={t('history.confirmReturn.description')}
+        confirmLabel={t('history.confirmReturn.submit')}
+        icon={RotateCcw}
+        destructive
+        busy={returningOrderId !== null}
+        onConfirm={() => {
+          if (orderToReturn) void returnHistoryOrder(orderToReturn);
+        }}
+      />
+
       {/* ── Error dialog ─────────────────────────────────────────────── */}
-      <Dialog open={!!errorMsg} onOpenChange={() => setErrorMsg(null)}>
-        <POSDialogContent size="compact">
-          <POSDialogHeader
-            title={t('errorDialog.title')}
-            description={t('errorDialog.description')}
-            aside={
-              <span className="flex size-11 items-center justify-center rounded-md bg-destructive/10 text-destructive">
-                <AlertTriangle className="size-5" />
-              </span>
-            }
+      <AppDialog
+        open={!!errorMsg}
+        onOpenChange={() => setErrorMsg(null)}
+        size="md"
+        title={t('errorDialog.title')}
+        description={t('errorDialog.description')}
+        badges={
+          <AlertTriangle
+            className="size-5 text-destructive"
+            aria-hidden="true"
           />
-          <POSDialogBody>
-            <p
-              role="alert"
-              className="whitespace-pre-line rounded-md border border-destructive/30 bg-destructive/5 px-4 py-4 text-base leading-6 text-destructive"
-            >
-              {errorMsg}
-            </p>
-          </POSDialogBody>
-          <POSDialogFooter className="sm:justify-end">
-            <POSPrimaryButton onClick={() => setErrorMsg(null)}>
-              {t('errorDialog.ok')}
-            </POSPrimaryButton>
-          </POSDialogFooter>
-        </POSDialogContent>
-      </Dialog>
+        }
+        footer={
+          <POSPrimaryButton autoFocus onClick={() => setErrorMsg(null)}>
+            {t('errorDialog.ok')}
+          </POSPrimaryButton>
+        }
+      >
+        <p
+          role="alert"
+          className="whitespace-pre-line rounded-md border border-destructive/30 bg-destructive/5 px-4 py-4 text-base leading-6 text-destructive"
+        >
+          {errorMsg}
+        </p>
+      </AppDialog>
 
       {/* ── Hidden print targets ─────────────────────────────────────── */}
       {printMode === 'receipt' && printData && (

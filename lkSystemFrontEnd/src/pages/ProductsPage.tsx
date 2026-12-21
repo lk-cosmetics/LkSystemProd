@@ -1,93 +1,85 @@
 /**
- * ProductsPage — Product management with soft delete, barcode scanning,
- * pack/bundle support, and responsive modern UI.
- *
- * Performance optimizations:
- *   - Memoized ProductRow prevents unnecessary re-renders
- *   - Debounced search (300ms) for live table filtering
- *   - Lazy-loaded camera scanner (html5-qrcode only when dialog opens)
- *   - Stable callback refs avoid effect re-subscriptions
- *   - PackBuilder only fetches all products when pack form is open
+ * Products: the catalogue, with barcode scanning, packs, trash, CSV and
+ * WooCommerce sync. The list comes page by page from the server.
  */
 import {
-  useCallback, useEffect, useState, useMemo, useRef, memo, lazy, Suspense,
+  lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState,
+  type ChangeEvent, type Dispatch, type MouseEvent, type SetStateAction,
 } from 'react';
 import {
-  Eye, Pencil, Trash2, Search, MoreVertical, Package,
-  Plus, RefreshCw, Globe, Loader2, Check,
-  ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight,
-  RotateCcw, ScanBarcode, ExternalLink, X, Filter, Warehouse, Boxes,
-  Upload, Download, FileText, AlertTriangle, EyeOff, FileWarning, FileCheck2,
-  HelpCircle,
+  AlertTriangle, ArrowLeft, Download, ExternalLink, Eye, Filter, Globe, HelpCircle, Loader2,
+  Minus, MoreVertical, Package, Pencil, Plus, RefreshCw, RotateCcw, ScanBarcode, Tag, Trash2,
+  Upload, X,
 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Badge } from '@/components/ui/badge';
-import { Card } from '@/components/ui/card';
-import {
-  Table, TableBody, TableCell, TableHead,
-  TableHeader, TableRow,
-} from '@/components/ui/table';
-import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem,
-  DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel,
-  AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
-  AlertDialogHeader, AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
-import {
-  Dialog, DialogContent, DialogDescription,
-  DialogHeader, DialogTitle, DialogFooter,
-} from '@/components/ui/dialog';
-import {
-  Select, SelectContent, SelectItem,
-  SelectTrigger, SelectValue,
-} from '@/components/ui/select';
-import {
-  Drawer, DrawerContent, DrawerHeader, DrawerTitle,
-} from '@/components/ui/drawer';
-import { Checkbox } from '@/components/ui/checkbox';
-import { Switch } from '@/components/ui/switch';
-import { Separator } from '@/components/ui/separator';
-import { useIsMobile } from '@/hooks/use-mobile';
-import { useDebounce } from '@/hooks/useDebounce';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { Trans } from '@/i18n/Trans';
-import i18n from '@/i18n';
-import { formatDate, formatDateTime } from '@/i18n/format';
-import { useAuthStore } from '@/store/authStore';
-import { isPlatformAdmin, hasPermission } from '@/hooks/useAuth';
-import { getMediaUrl } from '@/utils/helpers';
-import { useThumbnail } from '@/hooks/useThumbnail';
-import { Thumbnail } from '@/components/ui/thumbnail';
-import { productService } from '@/services/product.service';
+import { toast } from 'sonner';
+import { ChoiceSelect } from '@/components/common/ChoiceSelect';
+import { InfoItem } from '@/components/common/InfoItem';
+import { Page } from '@/components/common/Page';
+import { AppDialog } from '@/components/common/AppDialog';
+import { ConfirmDialog } from '@/components/common/ConfirmDialog';
+import { DeleteDialog } from '@/components/common/DeleteDialog';
+import type { PickedFile } from '@/components/common/FileButton';
+import { ListError, ListLoading, ListMessage } from '@/components/common/ListMessage';
+import { PageHeader } from '@/components/common/PageHeader';
+import { Picture } from '@/components/common/Picture';
+import { SearchInput } from '@/components/common/SearchInput';
+import { SelectionBar } from '@/components/common/SelectionBar';
+import { StatCard } from '@/components/common/StatCard';
+import { TablePagination } from '@/components/common/TablePagination';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
 import {
-  useProducts,
-  useProductsPaginated,
-  useSalesChannels,
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { SearchSelect } from '@/components/ui/search-select';
+import { Switch } from '@/components/ui/switch';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Thumbnail } from '@/components/ui/thumbnail';
+import {
   useBrands,
-  useCategories,
-  useDeleteProduct,
-  useHardDeleteProduct,
+  useBulkChangeProductStatus,
   useBulkDeleteProducts,
   useBulkHardDeleteProducts,
   useBulkRestoreProducts,
-  useBulkChangeProductStatus,
-  useImportProductsCSV,
+  useCategories,
   useCreateProduct,
+  useDeleteProduct,
+  useHardDeleteProduct,
+  useImportProductsCSV,
   usePartialUpdateProduct,
-  useRestoreProduct,
-  useSyncProductsFromWooCommerce,
   usePreviewProductsFromWooCommerce,
+  useProducts,
+  useProductsPaginated,
+  useRestoreProduct,
+  useSalesChannels,
+  useSyncProductsFromWooCommerce,
   useSyncSelectedProductsFromWooCommerce,
 } from '@/hooks/queries';
+import { useIsMobile } from '@/hooks/use-mobile';
+import { hasPermission, isPlatformAdmin } from '@/hooks/useAuth';
+import { useDebounce } from '@/hooks/useDebounce';
+import { useDialog, type DialogProps } from '@/hooks/useDialog';
+import { usePagination } from '@/hooks/usePagination';
+import { useRowSelection } from '@/hooks/useRowSelection';
+import i18n from '@/i18n';
+import { formatDate, formatDateTime } from '@/i18n/format';
+import { Trans } from '@/i18n/Trans';
+import { cn } from '@/lib/utils';
+import { ImageField, WooSyncDialog } from '@/pages/components/CatalogParts';
+import { FormField } from '@/components/common/FormField';
+import { productService } from '@/services/product.service';
+import { useAuthStore } from '@/store/authStore';
 import type {
-  Product, ProductListItem, ProductStatus, ProductType, PackItem, PackItemDetail,
+  Brand, CategoryListItem, PackItem, Product, ProductListItem, ProductStatus, ProductType, SalesChannel,
 } from '@/types';
+import { apiErrorMessage } from '@/utils/apiError';
+import { formatMoney } from '@/utils/money';
 
 const POSCameraScanner = lazy(async () => {
   const mod = await import('./pos/POSCameraScanner');
@@ -96,21 +88,19 @@ const POSCameraScanner = lazy(async () => {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-const fmtPrice = (p: string | number | null | undefined): string => {
-  if (p == null || p === '') return '—';
-  const n = typeof p === 'number' ? p : Number.parseFloat(p);
-  return Number.isNaN(n) ? '—' : `${n.toFixed(2)} TND`;
-};
+const formatPrice = (value: string | number | null | undefined) =>
+  value === null || value === undefined || value === '' ? '—' : formatMoney(value);
 
-// Dates follow the interface language (Tunis time); '—' when empty/invalid.
-const fmtDate = (d: string | null | undefined): string =>
-  formatDate(d, { day: '2-digit', month: '2-digit', year: 'numeric' });
+const fileSizeKb = (file: File) => (file.size / 1024).toFixed(1);
 
-const fmtDateTime = (d: string | null | undefined): string =>
-  formatDateTime(d, {
-    day: '2-digit', month: '2-digit', year: 'numeric',
-    hour: '2-digit', minute: '2-digit',
-  });
+/** What the server said, with the field names of the product form. */
+function errorText(error: unknown, fallback?: string): string {
+  const labels: Record<string, string | undefined> = i18n.t('products:apiFields', { returnObjects: true });
+  return apiErrorMessage(error, { fallback, label: field => labels[field] });
+}
+
+const toastError = (error: unknown, fallback?: string) =>
+  toast.error(errorText(error, fallback), { className: 'whitespace-pre-line' });
 
 /** Every product status / type, in display order (labels in `products:statuses` / `products:types`). */
 const PRODUCT_STATUSES = ['publish', 'draft', 'pending', 'private'] as const satisfies readonly ProductStatus[];
@@ -125,25 +115,6 @@ const STATUS_VARIANT: Record<ProductStatus, 'default' | 'secondary' | 'outline'>
   private: 'outline',
 };
 
-function StatusBadge({ status }: { status: ProductStatus }) {
-  const { t } = useTranslation('products');
-  const variant = STATUS_VARIANT[status];
-  // A status this screen does not know: show the raw value.
-  if (!variant) return <Badge variant="outline">{status}</Badge>;
-  return <Badge variant={variant}>{t(`statuses.${status}`)}</Badge>;
-}
-
-/** Fields the product API may report validation errors on (labels in `products:apiFields`). */
-const API_FIELDS = [
-  'name', 'barcode', 'brand', 'categories', 'product_type', 'status', 'purchase_price',
-  'sales_price', 'image', 'image_url', 'product_link', 'is_pack', 'pack_items',
-] as const;
-type ApiField = (typeof API_FIELDS)[number];
-const isApiField = (field: string): field is ApiField =>
-  (API_FIELDS as readonly string[]).includes(field);
-/** Keys whose message is shown on its own, without a field label. */
-const GENERIC_ERROR_KEYS = new Set(['detail', 'message', 'error', 'non_field_errors']);
-
 /** Markup of the help / import texts: <b> UI element, <i> emphasis, <strong>, <code>. */
 const HELP_TAGS = {
   b: <span className="font-medium text-foreground" />,
@@ -154,267 +125,259 @@ const HELP_TAGS = {
 /** Columns the CSV import recognises (column names: never translated). */
 const CSV_COLUMNS = 'name, product_type, status, purchase_price, sales_price, brand_id, product_link, image_url';
 
-const HTML_TAG_RE = /<[^>]+>/;
+/** Rows of a menu are a finger high on a phone. */
+const MENU_CLASS = 'w-56 max-sm:*:data-[slot=dropdown-menu-item]:min-h-10';
 
-const normalizeErrorText = (value: string): string => {
-  const trimmed = value.trim();
-  if (!trimmed) return '';
-
-  const looksLikeHtml = trimmed.includes('<!DOCTYPE html') || HTML_TAG_RE.test(trimmed);
-  const plain = looksLikeHtml
-    ? trimmed
-        .replace(/<[^>]+>/g, ' ')
-        .replace(/&quot;/g, '"')
-        .replace(/&#x27;/g, "'")
-        .replace(/&#39;/g, "'")
-        .replace(/&amp;/g, '&')
-        .replace(/&lt;/g, '<')
-        .replace(/&gt;/g, '>')
-        .replace(/\s+/g, ' ')
-        .trim()
-    : trimmed;
-
-  if (!plain) return '';
-
-  if (looksLikeHtml || plain.length > 320) {
-    return i18n.t('products:errors.serverPersist');
-  }
-
-  return plain;
+const NO_FILTERS = {
+  brand: 'all',
+  category: 'all',
+  status: 'all',
+  type: 'all',
+  /** 'all' | 'pack' | 'single' */
+  pack: 'all',
+  showDeleted: false,
 };
+type Filters = typeof NO_FILTERS;
 
-const extractErr = (error: unknown): string => {
-  const fallback = i18n.t('products:errors.generic');
-  if (!error || typeof error !== 'object') return fallback;
-  const e = error as {
-    response?: { data?: Record<string, unknown> | string; status?: number };
-    message?: string;
-  };
+/** Group actions on the ticked rows, with their texts. */
+const BULK_ACTIONS = {
+  trash: {
+    icon: Trash2,
+    title: 'confirm.bulkDeleteTitle',
+    body: 'confirm.bulkDeleteBody',
+    label: 'common:trash.move',
+    done: 'toast.bulkDeleted',
+    partly: 'toast.bulkDeletedPartial',
+  },
+  restore: {
+    icon: RotateCcw,
+    title: 'confirm.bulkRestoreTitle',
+    body: 'confirm.bulkRestoreBody',
+    label: 'common:trash.restore',
+    done: 'toast.bulkRestored',
+    partly: 'toast.bulkRestoredPartial',
+  },
+  purge: {
+    icon: Trash2,
+    title: 'confirm.bulkHardTitle',
+    body: 'confirm.bulkHardBody',
+    label: 'common:trash.purge',
+    done: 'toast.bulkHardDeleted',
+    partly: 'toast.bulkHardDeletedPartial',
+  },
+} as const;
+type BulkAction = keyof typeof BULK_ACTIONS;
 
-  if (e.response?.status && e.response.status >= 500) {
-    return i18n.t('products:errors.server');
-  }
+// ─── Small pieces ─────────────────────────────────────────────────────────────
 
-  if (e.response?.data) {
-    const d = e.response.data;
-    if (typeof d === 'string') return normalizeErrorText(d) || fallback;
-    const msgs = Object.entries(d).flatMap(([k, v]) => {
-      // Server messages arrive already translated; only the field label is ours.
-      const name = GENERIC_ERROR_KEYS.has(k)
-        ? null
-        : isApiField(k)
-          ? i18n.t(`products:apiFields.${k}`)
-          : k.split('_').map(w => w[0].toUpperCase() + w.slice(1)).join(' ');
-      const label = (m: string) =>
-        name ? i18n.t('products:errors.fieldMessage', { field: name, message: m }) : m;
-      if (Array.isArray(v)) {
-        return v
-          .map(m => normalizeErrorText(String(m)))
-          .filter(Boolean)
-          .map(label);
-      }
-      if (typeof v === 'string') {
-        const safeMsg = normalizeErrorText(v);
-        return safeMsg ? [label(safeMsg)] : [];
-      }
-      return [];
-    });
-    if (msgs.length) return msgs.join('\n');
-    return normalizeErrorText((d.detail as string) ?? (d.message as string) ?? '') || fallback;
-  }
-  // No server answer: axios' own (English) messages.
-  if (e.message?.includes('Network Error')) return i18n.t('common:errors.network');
-  if (e.message?.includes('timeout')) return i18n.t('products:errors.timeout');
-  return normalizeErrorText(e.message ?? '') || fallback;
-};
-
-// ─── ProductRow (memoized) ────────────────────────────────────────────────────
-
-interface RowProps {
-  product: ProductListItem;
-  isSelected: boolean;
-  selectionMode: boolean;
-  onSelect: (id: number) => void;
-  onView: (p: ProductListItem) => void;
-  onEdit: (p: ProductListItem) => void;
-  onDelete: (p: ProductListItem) => void;
-  onHardDelete: (p: ProductListItem) => void;
-  onRestore: (p: ProductListItem) => void;
-  onScanBarcode: (p: ProductListItem) => void;
-  canEdit: boolean;
-  canDelete: boolean;
+function StatusBadge({ status }: { status: ProductStatus }) {
+  const { t } = useTranslation('products');
+  const variant = STATUS_VARIANT[status];
+  // A status this screen does not know: show the raw value.
+  if (!variant) return <Badge variant="outline">{status}</Badge>;
+  return <Badge variant={variant}>{t(`statuses.${status}`)}</Badge>;
 }
 
-const ProductRow = memo(function ProductRow({
-  product: p, isSelected, selectionMode,
-  onSelect, onView, onEdit, onDelete, onHardDelete, onRestore, onScanBarcode,
-  canEdit, canDelete,
-}: RowProps) {
-  const { t } = useTranslation(['products', 'common']);
-  const image = useThumbnail(p.image_url, 40);
+function TypeBadge({ type }: { type: string }) {
+  const { t } = useTranslation('products');
+  return <Badge variant="outline">{isProductType(type) ? t(`types.${type}`) : type}</Badge>;
+}
 
-  const onRowClick = useCallback((e: React.MouseEvent<HTMLTableRowElement>) => {
-    const t = e.target as HTMLElement;
-    if (t.closest('[role="checkbox"]') || t.closest('button') || t.closest('[role="menu"]') || t.closest('[role="menuitem"]')) return;
-    selectionMode ? onSelect(p.id) : onView(p);
-  }, [selectionMode, p, onSelect, onView]);
+// ─── One product of the list ──────────────────────────────────────────────────
+
+interface ProductActions {
+  canEdit: boolean;
+  canDelete: boolean;
+  onView: (product: ProductListItem) => void;
+  onEdit: (product: ProductListItem) => void;
+  onScanBarcode: (product: ProductListItem) => void;
+  onRemove: (product: ProductListItem) => void;
+  onRestore: (product: ProductListItem) => void;
+}
+
+interface ProductItemProps {
+  product: ProductListItem;
+  isSelected: boolean;
+  /** Some rows are ticked: a click on a row ticks it instead of opening it. */
+  selectionMode: boolean;
+  onSelect: (id: number) => void;
+  actions: ProductActions;
+}
+
+function ProductMenu({ product, actions, className }: {
+  product: ProductListItem;
+  actions: ProductActions;
+  className?: string;
+}) {
+  const { t } = useTranslation(['products', 'common']);
+  const { canEdit, canDelete } = actions;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          icon={MoreVertical}
+          className={className}
+          aria-label={t('common:fields.actions')}
+        />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className={MENU_CLASS}>
+        <DropdownMenuItem onClick={() => actions.onView(product)}>
+          <Eye /> {t('row.viewDetails')}
+        </DropdownMenuItem>
+        {canEdit && !product.is_deleted && (
+          <>
+            <DropdownMenuItem onClick={() => actions.onEdit(product)}>
+              <Pencil /> {t('common:actions.edit')}
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => actions.onScanBarcode(product)}>
+              <ScanBarcode /> {t('row.scanBarcode')}
+            </DropdownMenuItem>
+          </>
+        )}
+        {canEdit && product.is_deleted && (
+          <DropdownMenuItem onClick={() => actions.onRestore(product)}>
+            <RotateCcw /> {t('common:trash.restore')}
+          </DropdownMenuItem>
+        )}
+        {canDelete && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem variant="destructive" onClick={() => actions.onRemove(product)}>
+              <Trash2 /> {product.is_deleted ? t('common:trash.purge') : t('common:trash.move')}
+            </DropdownMenuItem>
+          </>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+const stopPropagation = (event: MouseEvent) => event.stopPropagation();
+
+const ProductRow = memo(function ProductRow({
+  product, isSelected, selectionMode, onSelect, actions,
+}: ProductItemProps) {
+  const { t } = useTranslation(['products', 'common']);
+  const categories = product.category_names ?? [];
 
   return (
     <TableRow
-      className={`cursor-pointer transition-colors hover:bg-muted/50
-        ${isSelected ? 'bg-primary/5 hover:bg-primary/10' : ''}
-        ${p.is_deleted ? 'opacity-50' : ''}`}
-      onClick={onRowClick}
+      data-state={isSelected ? 'selected' : undefined}
+      className={cn('cursor-pointer', product.is_deleted && 'text-muted-foreground')}
+      onClick={() => (selectionMode ? onSelect(product.id) : actions.onView(product))}
     >
-      {/* Checkbox */}
-      <TableCell className="w-10 px-3" onClick={e => e.stopPropagation()}>
-        <Checkbox checked={isSelected} onCheckedChange={() => onSelect(p.id)} />
-      </TableCell>
-
-      {/* Product name + image */}
+      {(actions.canEdit || actions.canDelete) && (
+        <TableCell className="w-10 px-3" onClick={stopPropagation}>
+          <Checkbox
+            checked={isSelected}
+            onCheckedChange={() => onSelect(product.id)}
+            aria-label={t('common:selection.row', { name: product.name })}
+          />
+        </TableCell>
+      )}
       <TableCell>
         <div className="flex items-center gap-3">
-          <div className="size-10 rounded-lg overflow-hidden bg-muted flex items-center justify-center border flex-shrink-0">
-            {image.src
-              ? <img src={image.src} alt={p.name} className="size-full object-cover" loading="lazy" decoding="async" onError={image.onError} />
-              : <Package className="size-4 text-muted-foreground" />}
-          </div>
+          <Picture src={product.image_url} size={40} />
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
-              <p className="font-medium truncate max-w-[140px] sm:max-w-[200px] md:max-w-[260px]">{p.name}</p>
-              {p.is_pack && <Badge variant="secondary" className="text-[10px] px-1.5 py-0 h-4 shrink-0">{t('row.pack')}</Badge>}
+              <p className="max-w-[260px] truncate font-medium" title={product.name}>{product.name}</p>
+              {product.is_pack && <Badge variant="secondary">{t('row.pack')}</Badge>}
             </div>
-            {p.brand_name && <p className="text-xs text-muted-foreground truncate">{p.brand_name}</p>}
+            {product.brand_name && <p className="truncate text-xs text-muted-foreground">{product.brand_name}</p>}
           </div>
         </div>
       </TableCell>
-
-      {/* Barcode */}
-      <TableCell className="min-w-[150px]">
-        <span className="text-sm font-mono text-muted-foreground">{p.barcode || '—'}</span>
-      </TableCell>
-
-      {/* Type */}
-      <TableCell className="min-w-[110px]">
-        <Badge variant="outline" className="text-xs">
-          {isProductType(p.product_type) ? t(`types.${p.product_type}`) : p.product_type}
-        </Badge>
-      </TableCell>
-
-      {/* Categories */}
-      <TableCell className="min-w-[150px]">
-        {p.category_names && p.category_names.length > 0 ? (
-          <div className="flex flex-wrap gap-1 max-w-[220px]">
-            {p.category_names.slice(0, 3).map((name) => (
-              <Badge key={name} variant="secondary" className="text-[10px] font-normal">{name}</Badge>
+      <TableCell className="font-mono text-muted-foreground">{product.barcode || '—'}</TableCell>
+      <TableCell><TypeBadge type={product.product_type} /></TableCell>
+      <TableCell>
+        {categories.length > 0 ? (
+          <div className="flex max-w-[220px] flex-wrap gap-1">
+            {categories.slice(0, 3).map(name => (
+              <Badge key={name} variant="secondary" className="font-normal">{name}</Badge>
             ))}
-            {p.category_names.length > 3 && (
-              <Badge variant="outline" className="text-[10px] font-normal">+{p.category_names.length - 3}</Badge>
+            {categories.length > 3 && (
+              <Badge variant="outline" className="font-normal" title={categories.slice(3).join(', ')}>
+                +{categories.length - 3}
+              </Badge>
             )}
           </div>
-        ) : (
-          <span className="text-xs text-muted-foreground">—</span>
-        )}
+        ) : <span className="text-muted-foreground">—</span>}
       </TableCell>
-
-      {/* Purchase price */}
-      <TableCell className="text-right min-w-[120px] tabular-nums">{fmtPrice(p.purchase_price)}</TableCell>
-
-      {/* Sales price */}
-      <TableCell className="text-right font-medium min-w-[120px] tabular-nums">{fmtPrice(p.sales_price)}</TableCell>
-
-      {/* Total stock */}
-      <TableCell className="text-right min-w-[100px] tabular-nums">
-        <Badge variant="outline" className="rounded-full">
-          {Number(p.stock_total ?? 0)}
-        </Badge>
+      <TableCell className="text-right tabular-nums">{formatPrice(product.purchase_price)}</TableCell>
+      <TableCell className="text-right font-medium tabular-nums">{formatPrice(product.sales_price)}</TableCell>
+      <TableCell className="text-right tabular-nums">{Number(product.stock_total ?? 0)}</TableCell>
+      <TableCell>
+        <div className="flex items-center gap-1">
+          <StatusBadge status={product.status} />
+          {product.is_deleted && <Badge variant="destructive">{t('row.deleted')}</Badge>}
+        </div>
       </TableCell>
-
-      {/* Status */}
-      <TableCell className="min-w-[110px]"><StatusBadge status={p.status} /></TableCell>
-
-      {/* Deleted badge */}
-      <TableCell className="min-w-[100px]">
-        {p.is_deleted && <Badge variant="destructive" className="text-xs">{t('row.deleted')}</Badge>}
-      </TableCell>
-
-      {/* Created at */}
-      <TableCell className="text-xs text-muted-foreground whitespace-nowrap min-w-[110px]">
-        {fmtDate(p.created_at)}
-      </TableCell>
-
-      {/* Actions — ALWAYS VISIBLE */}
-      <TableCell className="text-right pr-3 w-14 sticky right-0 bg-card border-l" onClick={e => e.stopPropagation()}>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-8 bg-background border border-border/70 shadow-sm hover:bg-accent opacity-100"
-            >
-              <MoreVertical className="size-4" />
-              <span className="sr-only">{t('common:fields.actions')}</span>
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-48">
-            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{t('common:fields.actions')}</DropdownMenuLabel>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={() => onView(p)} className="gap-2">
-              <Eye className="size-4" /> {t('row.viewDetails')}
-            </DropdownMenuItem>
-            {!p.is_deleted && (
-              <>
-                {canEdit && (
-                  <DropdownMenuItem onClick={() => onEdit(p)} className="gap-2">
-                    <Pencil className="size-4" /> {t('common:actions.edit')}
-                  </DropdownMenuItem>
-                )}
-                {canEdit && (
-                  <DropdownMenuItem onClick={() => onScanBarcode(p)} className="gap-2">
-                    <ScanBarcode className="size-4" /> {t('row.scanBarcode')}
-                  </DropdownMenuItem>
-                )}
-                {canDelete && (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem onClick={() => onDelete(p)} className="gap-2 text-destructive focus:text-destructive">
-                      <Trash2 className="size-4" /> {t('row.softDelete')}
-                    </DropdownMenuItem>
-                  </>
-                )}
-              </>
-            )}
-            {p.is_deleted && (
-              <>
-                {canEdit && (
-                  <DropdownMenuItem onClick={() => onRestore(p)} className="gap-2 text-green-600 focus:text-green-600">
-                    <RotateCcw className="size-4" /> {t('row.restore')}
-                  </DropdownMenuItem>
-                )}
-                {canDelete && (
-                  <DropdownMenuItem onClick={() => onHardDelete(p)} className="gap-2 text-destructive focus:text-destructive">
-                    <Trash2 className="size-4" /> {t('row.deletePermanently')}
-                  </DropdownMenuItem>
-                )}
-              </>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
+      <TableCell className="text-xs text-muted-foreground">{formatDate(product.created_at)}</TableCell>
+      <TableCell className="sticky right-0 w-14 border-l bg-card text-right" onClick={stopPropagation}>
+        <ProductMenu product={product} actions={actions} />
       </TableCell>
     </TableRow>
   );
 });
 
+/** The same product on a phone. */
+const ProductCard = memo(function ProductCard({
+  product, isSelected, selectionMode, onSelect, actions,
+}: ProductItemProps) {
+  const { t } = useTranslation(['products', 'common']);
+  return (
+    <li className={cn('flex items-start gap-1 px-1 py-2', isSelected && 'bg-muted')}>
+      {(actions.canEdit || actions.canDelete) && (
+        <label className="flex size-10 shrink-0 items-center justify-center">
+          <Checkbox
+            checked={isSelected}
+            onCheckedChange={() => onSelect(product.id)}
+            aria-label={t('common:selection.row', { name: product.name })}
+          />
+        </label>
+      )}
+      <button
+        type="button"
+        className="flex min-w-0 flex-1 items-start gap-3 py-1 text-left"
+        onClick={() => (selectionMode ? onSelect(product.id) : actions.onView(product))}
+      >
+        <Picture src={product.image_url} size={56} />
+        <span className="min-w-0 flex-1">
+          <span className="line-clamp-2 text-sm leading-snug font-medium break-words">{product.name}</span>
+          {product.brand_name && (
+            <span className="block truncate text-xs text-muted-foreground">{product.brand_name}</span>
+          )}
+          <span className="block truncate font-mono text-xs text-muted-foreground">
+            {product.barcode || t('row.noBarcode')}
+          </span>
+          <span className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="text-sm font-semibold tabular-nums">{formatPrice(product.sales_price)}</span>
+            <StatusBadge status={product.status} />
+            {product.is_pack && <Badge variant="secondary">{t('row.pack')}</Badge>}
+            {product.is_deleted && <Badge variant="destructive">{t('row.deleted')}</Badge>}
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {t('row.stock', { value: Number(product.stock_total ?? 0) })}
+            </span>
+          </span>
+        </span>
+      </button>
+      <ProductMenu product={product} actions={actions} className="size-10" />
+    </li>
+  );
+});
+
 // ─── Form data ────────────────────────────────────────────────────────────────
 
-interface FormData {
+interface ProductForm {
   id?: number;
   name: string;
   barcode: string;
   brand: string;
   categories: number[];
-  product_type: string;
-  status: string;
+  product_type: ProductType;
+  status: ProductStatus;
   purchase_price: string;
   sales_price: string;
   image_url: string;
@@ -423,2325 +386,1446 @@ interface FormData {
   pack_items: PackItem[];
 }
 
-const EMPTY_FORM: FormData = {
+const EMPTY_FORM: ProductForm = {
   name: '', barcode: '', brand: '', product_type: 'resell_product', status: 'draft',
   purchase_price: '0.00', sales_price: '0.00', image_url: '', product_link: '',
   categories: [], is_pack: false, pack_items: [],
 };
 
-// ─── ResponsiveSheet (Dialog on desktop / Drawer on mobile) ───────────────────
+/** The product that gets the barcode scanned next. */
+type ScanTarget = Pick<ProductListItem, 'id' | 'name'>;
 
-function ResponsiveSheet({
-  open, onOpenChange, title, description, children, footer, className = '',
-}: {
-  open: boolean;
-  onOpenChange: (v: boolean) => void;
-  title: string;
-  description?: string;
-  children: React.ReactNode;
-  footer?: React.ReactNode;
-  className?: string;
+// ─── Barcode scanning with the camera ─────────────────────────────────────────
+
+interface ScanResult { ok: boolean; text: string }
+
+function BarcodeScanner({ onClose, onScan }: {
+  onClose: () => void;
+  onScan: (code: string) => Promise<ScanResult>;
 }) {
-  const mobile = useIsMobile();
+  const [result, setResult] = useState<ScanResult | null>(null);
 
-  if (mobile) {
-    return (
-      <Drawer open={open} onOpenChange={onOpenChange}>
-        <DrawerContent className="max-h-[92dvh]">
-          <DrawerHeader className="text-left px-4 pt-4 pb-2">
-            <DrawerTitle>{title}</DrawerTitle>
-            {description && <p className="text-sm text-muted-foreground mt-0.5">{description}</p>}
-          </DrawerHeader>
-          <div className="flex-1 overflow-y-auto px-4 pb-2">{children}</div>
-          {footer && <div className="flex gap-2 p-4 pt-2 border-t">{footer}</div>}
-        </DrawerContent>
-      </Drawer>
-    );
-  }
+  useEffect(() => {
+    if (!result) return;
+    const timer = setTimeout(() => setResult(null), 3000);
+    return () => clearTimeout(timer);
+  }, [result]);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className={`max-h-[85vh] flex flex-col ${className}`}>
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          {description && <DialogDescription>{description}</DialogDescription>}
-        </DialogHeader>
-        <div className="flex-1 overflow-y-auto pr-1">{children}</div>
-        {footer && <DialogFooter>{footer}</DialogFooter>}
-      </DialogContent>
-    </Dialog>
+    <Suspense fallback={null}>
+      <POSCameraScanner
+        open
+        onOpenChange={open => { if (!open) onClose(); }}
+        onBarcodeDetected={async code => setResult(await onScan(code))}
+        feedbackMessage={result?.text}
+        feedbackType={result && (result.ok ? 'success' : 'error')}
+      />
+    </Suspense>
   );
 }
 
-// ─── PackBuilder — searchable product picker with images + barcode ────────────
+// ─── Pack contents ────────────────────────────────────────────────────────────
 
-function PackBuilder({
-  form, setForm, initialDetails, onScanRequest,
-}: {
-  form: FormData;
-  setForm: React.Dispatch<React.SetStateAction<FormData>>;
-  /**
-   * Pre-resolved metadata for items already saved on the product being
-   * edited. The backend returns this on the detail endpoint as
-   * ``pack_items_detail`` (name, image, barcode). We use it to render the
-   * "already in pack" rows without ever guessing from a partial product
-   * list. New items added in this session enrich the same lookup with the
-   * full ``ProductListItem`` we picked from the search results.
-   */
-  initialDetails?: PackItemDetail[] | null;
-  onScanRequest: () => void;
+function PackBuilder({ form, setForm }: {
+  form: ProductForm;
+  setForm: Dispatch<SetStateAction<ProductForm>>;
 }) {
   const { t } = useTranslation(['products', 'common']);
-  const [packSearch, setPackSearch] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
-
-  // Local lookup: ``product_id`` → display data. Seeded from the backend's
-  // ``pack_items_detail`` for existing items, then grown as the user adds
-  // products via the picker. This is the single source of truth for what
-  // gets rendered in each "already in pack" row — no more ``allProducts``
-  // lookups that could be stale or missing.
-  const [productMeta, setProductMeta] = useState<Record<number, {
-    name: string;
-    image_url: string;
-    barcode: string;
-    sales_price?: string | number;
-  }>>({});
-
-  // Hydrate from initialDetails when the form changes (e.g. switching from
-  // edit dialog "Product A" to "Product B"). The id-anchored update means
-  // re-renders that don't actually change the set are no-ops.
-  useEffect(() => {
-    if (!initialDetails || initialDetails.length === 0) return;
-    setProductMeta(prev => {
-      const next = { ...prev };
-      for (const d of initialDetails) {
-        if (!next[d.product_id]) {
-          next[d.product_id] = {
-            name: d.product_name,
-            image_url: d.product_image,
-            barcode: d.product_barcode,
-          };
-        }
-      }
-      return next;
-    });
-  }, [initialDetails]);
-  // Server-side search: debounce the input so we don't slam the API while
-  // the user is typing, then call the paginated products endpoint. Backend
-  // ``SearchFilter`` already covers name + barcode (icontains), so the
-  // search box matches by either field.
-  const debouncedSearch = useDebounce(packSearch, 250);
-  const [results, setResults] = useState<ProductListItem[]>([]);
-  const [isSearching, setIsSearching] = useState(false);
-  const [searchError, setSearchError] = useState(false);
-
-  useEffect(() => {
-    if (!pickerOpen) return;
-    let cancelled = false;
-    setIsSearching(true);
-    setSearchError(false);
-    productService
-      .getProductsPaginated({
-        search: debouncedSearch.trim() || undefined,
-        page_size: 50,
-      })
-      .then(page => {
-        if (!cancelled) setResults(page.results);
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setSearchError(true);
-          setResults([]);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setIsSearching(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [pickerOpen, debouncedSearch]);
-
-  const usedIds = useMemo(
-    () => new Set(form.pack_items.map(pi => pi.product_id)),
-    [form.pack_items],
+  const [scanOpen, setScanOpen] = useState(false);
+  // A pack only stores product ids: names and pictures come from the catalogue.
+  // What has just been picked is kept too, in case the catalogue is still loading.
+  const { data: catalogue = [], isLoading } = useProducts();
+  const [picked, setPicked] = useState<ProductListItem[]>([]);
+  const byId = useMemo(
+    () => new Map([...catalogue, ...picked].map(product => [product.id, product])),
+    [catalogue, picked],
   );
+  const usedIds = useMemo(() => new Set(form.pack_items.map(item => item.product_id)), [form.pack_items]);
 
-  const filteredProducts = useMemo(
-    () =>
-      results.filter(p => !p.is_deleted && p.id !== form.id && !usedIds.has(p.id)),
-    [results, form.id, usedIds],
-  );
+  const setQuantity = (id: number, quantity: number) => setForm(f => ({
+    ...f,
+    pack_items: f.pack_items.map(item =>
+      item.product_id === id ? { ...item, quantity: Math.max(1, quantity) } : item),
+  }));
 
-  const addProduct = useCallback((p: ProductListItem) => {
-    setForm(f => ({
-      ...f,
-      pack_items: [...f.pack_items, { product_id: p.id, quantity: 1 }],
-    }));
-    // Cache name / image / barcode at the moment of selection so the
-    // already-in-pack row can render full info without another fetch.
-    setProductMeta(prev => ({
-      ...prev,
-      [p.id]: {
-        name: p.name,
-        image_url: p.image_url ?? '',
-        barcode: p.barcode ?? '',
-        sales_price: p.sales_price,
-      },
-    }));
-    setPackSearch('');
-    setPickerOpen(false);
-  }, [setForm]);
+  const add = (product: ProductListItem) => {
+    setPicked(list => [...list, product]);
+    setForm(f => ({ ...f, pack_items: [...f.pack_items, { product_id: product.id, quantity: 1 }] }));
+  };
 
-  const updateQty = useCallback((pid: number, qty: number) => {
-    setForm(f => ({
-      ...f,
-      pack_items: f.pack_items.map(pi =>
-        pi.product_id === pid ? { ...pi, quantity: Math.max(1, qty) } : pi
-      ),
-    }));
-  }, [setForm]);
+  const scan = async (value: string): Promise<ScanResult> => {
+    const code = value.trim();
+    let found: ProductListItem | undefined;
+    try {
+      const { results } = await productService.getProductsPaginated({ search: code, page_size: 10 });
+      // The search also matches part of a barcode: keep the exact one only.
+      found = results.find(p => !p.is_deleted && (p.barcode || '').toLowerCase() === code.toLowerCase());
+    } catch {
+      return { ok: false, text: t('scan.lookupFailed') };
+    }
+    if (!found) return { ok: false, text: t('scan.notFound', { code }) };
+    if (found.id === form.id) return { ok: false, text: t('scan.packSelf') };
 
-  const removeItem = useCallback((pid: number) => {
-    setForm(f => ({ ...f, pack_items: f.pack_items.filter(pi => pi.product_id !== pid) }));
-  }, [setForm]);
+    const existing = form.pack_items.find(item => item.product_id === found.id);
+    if (existing) {
+      setQuantity(found.id, existing.quantity + 1);
+      return { ok: true, text: t('scan.packIncremented', { name: found.name, qty: existing.quantity + 1 }) };
+    }
+    add(found);
+    return { ok: true, text: t('scan.packAdded', { name: found.name }) };
+  };
 
   return (
-    <div className="space-y-3 rounded-lg border bg-muted/20 p-3">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <Package className="size-4 text-muted-foreground" />
-          <span className="text-sm font-medium">{t('pack.title')}</span>
-          {form.pack_items.length > 0 && (
-            <Badge variant="secondary" className="text-xs">{form.pack_items.length}</Badge>
-          )}
-        </div>
-        <div className="flex gap-1.5">
-          <Button type="button" variant="outline" size="sm" className="h-7 gap-1 text-xs" onClick={onScanRequest}>
-            <ScanBarcode className="size-3" /> {t('pack.scan')}
+    <section className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="flex items-center gap-2 text-sm font-medium">
+          {t('pack.title')}
+          {form.pack_items.length > 0 && <Badge variant="secondary">{form.pack_items.length}</Badge>}
+        </h3>
+        <div className="flex gap-2">
+          <Button type="button" variant="outline" size="sm" icon={ScanBarcode} onClick={() => setScanOpen(true)}>
+            {t('header.scan')}
           </Button>
-          <Button type="button" variant="outline" size="sm" className="h-7 gap-1 text-xs" onClick={() => { setPickerOpen(true); setPackSearch(''); }}>
-            <Plus className="size-3" /> {t('common:actions.add')}
+          <Button type="button" variant="outline" size="sm" icon={Plus} onClick={() => setPickerOpen(true)}>
+            {t('common:actions.add')}
           </Button>
         </div>
       </div>
 
-      {/* Current items */}
       {form.pack_items.length === 0 ? (
-        <div className="text-center py-6 space-y-2">
-          <Package className="size-8 text-muted-foreground/40 mx-auto" />
-          <p className="text-xs text-muted-foreground">{t('pack.empty')}</p>
-        </div>
+        <p className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">
+          {t('pack.empty')}
+        </p>
       ) : (
-        <div className="space-y-1.5">
+        <ul className="divide-y rounded-lg border">
           {form.pack_items.map(item => {
-            const meta = productMeta[item.product_id];
+            const product = byId.get(item.product_id);
             return (
-              <div key={item.product_id} className="flex items-center gap-2.5 rounded-md border bg-background p-2 transition-colors hover:bg-muted/30">
-                <div className="size-9 rounded-md overflow-hidden bg-muted flex items-center justify-center border flex-shrink-0">
-                  <Thumbnail src={meta?.image_url} width={36} className="size-full object-cover" fallback={<Package className="size-3.5 text-muted-foreground" />} />
-                </div>
+              <li key={item.product_id} className="flex flex-wrap items-center gap-x-3 gap-y-1 p-2">
+                <Picture src={product?.image_url} size={36} />
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium truncate">{meta?.name ?? `#${item.product_id}`}</p>
-                  {meta?.barcode && <p className="text-[11px] text-muted-foreground font-mono truncate">{meta.barcode}</p>}
+                  <p className="truncate text-sm font-medium">
+                    {product?.name ?? (isLoading
+                      ? t('common:states.loading')
+                      : t('details.productNumber', { id: item.product_id }))}
+                  </p>
+                  {product?.barcode && (
+                    <p className="truncate font-mono text-xs text-muted-foreground">{product.barcode}</p>
+                  )}
                 </div>
-                <div className="flex items-center gap-1 shrink-0">
-                  <Button aria-label={t('pack.decrease')} type="button" variant="ghost" size="icon" className="size-6"
-                    onClick={() => updateQty(item.product_id, item.quantity - 1)}
-                    disabled={item.quantity <= 1}>
-                    <span className="text-sm font-bold">−</span>
-                  </Button>
-                  <Input
-                    type="number" min={1} value={item.quantity}
-                    aria-label={t('common:fields.quantity')}
-                    onChange={e => updateQty(item.product_id, parseInt(e.target.value) || 1)}
-                    className="w-12 h-7 text-center text-sm p-0 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                <div className="ml-auto flex items-center gap-1">
+                  <Button
+                    type="button" variant="ghost" size="icon" icon={Minus}
+                    aria-label={t('pack.decrease')}
+                    disabled={item.quantity <= 1}
+                    onClick={() => setQuantity(item.product_id, item.quantity - 1)}
                   />
-                  <Button aria-label={t('pack.increase')} type="button" variant="ghost" size="icon" className="size-6"
-                    onClick={() => updateQty(item.product_id, item.quantity + 1)}>
-                    <span className="text-sm font-bold">+</span>
-                  </Button>
+                  <Input
+                    type="number" min={1} inputMode="numeric"
+                    className="w-14 [appearance:textfield] px-1 text-center tabular-nums [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                    aria-label={t('common:fields.quantity')}
+                    value={item.quantity}
+                    onChange={e => setQuantity(item.product_id, parseInt(e.target.value) || 1)}
+                  />
+                  <Button
+                    type="button" variant="ghost" size="icon" icon={Plus}
+                    aria-label={t('pack.increase')}
+                    onClick={() => setQuantity(item.product_id, item.quantity + 1)}
+                  />
+                  <Button
+                    type="button" variant="ghost" size="icon" icon={X}
+                    aria-label={t('pack.removeItem')}
+                    onClick={() => setForm(f => ({
+                      ...f,
+                      pack_items: f.pack_items.filter(other => other.product_id !== item.product_id),
+                    }))}
+                  />
                 </div>
-                <Button aria-label={t('pack.removeItem')} type="button" variant="ghost" size="icon" className="size-7 text-destructive hover:text-destructive shrink-0"
-                  onClick={() => removeItem(item.product_id)}>
-                  <X className="size-3.5" />
-                </Button>
-              </div>
+              </li>
             );
           })}
-        </div>
+        </ul>
       )}
 
-      {/* Product Picker */}
       {pickerOpen && (
-        <div className="rounded-lg border bg-background shadow-lg">
-          <div className="p-2 border-b">
-            <div className="relative">
-              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground" />
-              <Input
-                autoFocus
-                placeholder={t('pack.searchPlaceholder')}
-                className="pl-8 h-8 text-sm"
-                value={packSearch}
-                onChange={e => setPackSearch(e.target.value)}
-                onKeyDown={e => { if (e.key === 'Escape') setPickerOpen(false); }}
-              />
-            </div>
-          </div>
-          <div className="max-h-[260px] overflow-y-auto">
-            {isSearching && results.length === 0 ? (
-              <p className="text-xs text-muted-foreground text-center py-4">
-                {t('pack.searching')}
-              </p>
-            ) : searchError ? (
-              <p className="text-xs text-destructive text-center py-4">
-                {t('pack.loadFailed')}
-              </p>
-            ) : filteredProducts.length === 0 ? (
-              <p className="text-xs text-muted-foreground text-center py-4">
-                {packSearch ? t('pack.noMatch') : t('pack.noneAvailable')}
-              </p>
-            ) : (
-              filteredProducts.slice(0, 50).map(p => {
-                return (
-                  <button
-                    key={p.id} type="button"
-                    className="w-full flex items-center gap-2.5 px-3 py-2 text-left hover:bg-muted/50 transition-colors"
-                    onClick={() => addProduct(p)}
-                  >
-                    <div className="size-8 rounded overflow-hidden bg-muted flex items-center justify-center border flex-shrink-0">
-                      <Thumbnail src={p.image_url} width={32} className="size-full object-cover" fallback={<Package className="size-3 text-muted-foreground" />} />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium truncate">{p.name}</p>
-                      <p className="text-[11px] text-muted-foreground truncate">
-                        {p.barcode && <span className="font-mono">{p.barcode}</span>}
-                        {p.barcode && p.brand_name && ' · '}
-                        {p.brand_name}
-                        {!p.barcode && !p.brand_name && '—'}
-                      </p>
-                    </div>
-                    <span className="text-xs text-muted-foreground tabular-nums shrink-0">{fmtPrice(p.sales_price)}</span>
-                  </button>
-                );
-              })
-            )}
-          </div>
-          <div className="p-1.5 border-t">
-            <Button type="button" variant="ghost" size="sm" className="w-full h-7 text-xs" onClick={() => setPickerOpen(false)}>{t('common:actions.close')}</Button>
-          </div>
-        </div>
+        <PackPicker
+          isExcluded={product => product.is_deleted || product.id === form.id || usedIds.has(product.id)}
+          onPick={product => { add(product); setPickerOpen(false); }}
+          onClose={() => setPickerOpen(false)}
+        />
+      )}
+      {scanOpen && <BarcodeScanner onClose={() => setScanOpen(false)} onScan={scan} />}
+    </section>
+  );
+}
+
+/** Finds a product to put in a pack (searched on the server, by name or barcode). */
+function PackPicker({ isExcluded, onPick, onClose }: {
+  isExcluded: (product: ProductListItem) => boolean;
+  onPick: (product: ProductListItem) => void;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation(['products', 'common']);
+  const [query, setQuery] = useState('');
+  const search = useDebounce(query, 250).trim();
+  const { data, isLoading, isError } = useProductsPaginated({ search: search || undefined, page_size: 50 });
+  const products = (data?.results ?? []).filter(product => !isExcluded(product));
+
+  const message = isLoading
+    ? t('common:states.loading')
+    : isError
+      ? t('pack.loadFailed')
+      : products.length === 0
+        ? t(search ? 'pack.noMatch' : 'pack.noneAvailable')
+        : null;
+
+  return (
+    <div className="rounded-lg border">
+      <div className="flex items-center gap-1 border-b p-2">
+        <SearchInput
+          autoFocus
+          value={query}
+          onChange={setQuery}
+          placeholder={t('pack.searchPlaceholder')}
+        />
+        <Button type="button" variant="ghost" size="icon" icon={X} onClick={onClose} aria-label={t('common:actions.close')} />
+      </div>
+      {message ? (
+        <p className={cn('p-4 text-center text-sm text-muted-foreground', isError && 'text-destructive')}>{message}</p>
+      ) : (
+        <ul className="max-h-64 overflow-y-auto">
+          {products.map(product => (
+            <li key={product.id}>
+              <button
+                type="button"
+                className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-muted"
+                onClick={() => onPick(product)}
+              >
+                <Picture src={product.image_url} size={32} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium">{product.name}</span>
+                  <span className="block truncate text-xs text-muted-foreground">
+                    {[product.barcode, product.brand_name].filter(Boolean).join(' · ') || '—'}
+                  </span>
+                </span>
+                <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{formatPrice(product.sales_price)}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );
 }
 
-// ─── Toast notification ───────────────────────────────────────────────────────
+// ─── New / edit popup ─────────────────────────────────────────────────────────
 
-function Toast({ toast, onClose }: { toast: { type: 'success' | 'error'; msg: string }; onClose: () => void }) {
-  const { t } = useTranslation();
+function ProductFormDialog({ open, onOpenChange, initial, activeBrandId, brands, categories, onScanBarcode }: DialogProps & {
+  initial: ProductForm;
+  /** Inside a brand workspace every product belongs to that brand (the server enforces it too). */
+  activeBrandId: number | null;
+  brands: Brand[];
+  categories: CategoryListItem[];
+  onScanBarcode: (product: ScanTarget) => void;
+}) {
+  const { t } = useTranslation(['products', 'common']);
+  const createMut = useCreateProduct();
+  const updateMut = usePartialUpdateProduct();
+  const saving = createMut.isPending || updateMut.isPending;
+  const isNew = initial.id === undefined;
+
+  const [form, setForm] = useState(initial);
+  const setField = (key: 'name' | 'barcode' | 'purchase_price' | 'sales_price' | 'product_link') =>
+    (event: ChangeEvent<HTMLInputElement>) => setForm(f => ({ ...f, [key]: event.target.value }));
+
+  const [picture, setPicture] = useState<PickedFile | null>(null);
+
+  const brandNameOf = (id: string | number | null) => brands.find(brand => brand.id === Number(id))?.name;
+  const brandName = brandNameOf(activeBrandId ?? form.brand);
+
+  /** The categories that belong to another brand leave with the old one. */
+  const changeBrand = (brand: string) => {
+    const name = brandNameOf(brand);
+    setForm(f => ({
+      ...f,
+      brand,
+      categories: f.categories.filter(id => {
+        const category = categories.find(c => c.id === id);
+        return !name || !category?.brand_name || category.brand_name === name;
+      }),
+    }));
+  };
+
+  const submit = async () => {
+    if (!form.name.trim()) { toast.error(t('toast.nameRequired')); return; }
+    if (form.is_pack && form.pack_items.length === 0) { toast.error(t('toast.packNeedsItem')); return; }
+    const data = {
+      name: form.name.trim(), barcode: form.barcode,
+      product_type: form.product_type, status: form.status,
+      categories: form.categories,
+      purchase_price: form.purchase_price, sales_price: form.sales_price,
+      image_url: form.image_url, product_link: form.product_link,
+      is_pack: form.is_pack,
+      pack_items: form.is_pack ? form.pack_items : null,
+    };
+    const brand = form.brand ? Number(form.brand) : null;
+    const imageFile = picture?.file ?? null;
+    try {
+      if (form.id === undefined) {
+        await createMut.mutateAsync({ ...data, brand: brand ?? undefined, imageFile });
+        toast.success(t('toast.created'));
+      } else {
+        await updateMut.mutateAsync({ id: form.id, data: { ...data, brand }, imageFile });
+        toast.success(t('toast.updated'));
+      }
+      onOpenChange(false);
+    } catch (error) {
+      toastError(error);
+    }
+  };
+
   return (
-    <div className={`fixed top-4 right-4 z-50 flex items-center gap-3 px-4 py-3 rounded-lg shadow-lg border text-sm font-medium animate-in slide-in-from-top-2 duration-300
-      ${toast.type === 'success'
-        ? 'bg-green-50 text-green-800 border-green-200 dark:bg-green-950 dark:text-green-300 dark:border-green-800'
-        : 'bg-red-50 text-red-800 border-red-200 dark:bg-red-950 dark:text-red-300 dark:border-red-800'}`}
+    <AppDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      size="lg"
+      busy={saving}
+      title={isNew ? t('form.newTitle') : t('form.editTitle')}
+      description={isNew ? t('form.newDescription') : initial.name}
+      footer={<>
+        <Button variant="outline" disabled={saving} onClick={() => onOpenChange(false)}>{t('common:actions.cancel')}</Button>
+        <Button loading={saving} onClick={submit}>
+          {isNew ? t('common:actions.create') : t('common:actions.saveChanges')}
+        </Button>
+      </>}
     >
-      {toast.type === 'success' ? <Check className="size-4 shrink-0" /> : <X className="size-4 shrink-0" />}
-      <span className="max-w-xs truncate">{toast.msg}</span>
-      <Button variant="ghost" size="icon" className="size-6 -mr-1 shrink-0" onClick={onClose} aria-label={t('actions.close')}><X className="size-3" /></Button>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <FormField label={t('form.name')} required className="sm:col-span-2">
+          {id => (
+            <Input id={id} value={form.name} onChange={setField('name')} placeholder={t('form.namePlaceholder')} />
+          )}
+        </FormField>
+
+        <FormField label={t('form.barcode')}>
+          {id => (
+            <div className="flex gap-2">
+              <Input id={id} value={form.barcode} onChange={setField('barcode')} placeholder={t('form.barcodePlaceholder')} />
+              {form.id !== undefined && (
+                <Button
+                  type="button" variant="outline" size="icon" icon={ScanBarcode}
+                  aria-label={t('form.scanBarcodeTitle')}
+                  onClick={() => {
+                    onOpenChange(false);
+                    onScanBarcode({ id: form.id!, name: initial.name });
+                  }}
+                />
+              )}
+            </div>
+          )}
+        </FormField>
+
+        <FormField label={t('common:fields.brand')}>
+          {id => (
+            <SearchSelect
+              id={id}
+              value={activeBrandId ? String(activeBrandId) : (form.brand || 'none')}
+              onChange={value => changeBrand(value === 'none' ? '' : value)}
+              disabled={!!activeBrandId}
+              placeholder={t('form.selectBrand')}
+              options={[
+                { value: 'none', label: t('form.noBrand') },
+                ...brands.map(brand => ({ value: String(brand.id), label: brand.name })),
+              ]}
+            />
+          )}
+        </FormField>
+
+        <CategoryPicker
+          categories={categories.filter(c => !brandName || !c.brand_name || c.brand_name === brandName)}
+          chosen={categories.filter(c => form.categories.includes(c.id))}
+          selected={form.categories}
+          onChange={ids => setForm(f => ({ ...f, categories: ids }))}
+        />
+
+        {/* The server keeps `is_pack` and the type "pack" in step: so does the form. */}
+        <FormField label={t('common:fields.type')}>
+          {id => (
+            <ChoiceSelect
+              id={id}
+              value={form.product_type}
+              onChange={(type: ProductType) => setForm(f => ({
+                ...f,
+                product_type: type,
+                is_pack: type === 'pack',
+                pack_items: type === 'pack' ? f.pack_items : [],
+              }))}
+              options={PRODUCT_TYPES.map(type => ({ value: type, label: t(`types.${type}`) }))}
+            />
+          )}
+        </FormField>
+        <FormField label={t('common:fields.status')}>
+          {id => (
+            <ChoiceSelect
+              id={id}
+              value={form.status}
+              onChange={(status: ProductStatus) => setForm(f => ({ ...f, status }))}
+              options={PRODUCT_STATUSES.map(status => ({ value: status, label: t(`statuses.${status}`) }))}
+            />
+          )}
+        </FormField>
+
+        <FormField label={t('form.purchasePrice')}>
+          {id => (
+            <Input id={id} type="number" step="0.01" min="0" value={form.purchase_price} onChange={setField('purchase_price')} />
+          )}
+        </FormField>
+        <FormField label={t('form.salesPrice')}>
+          {id => (
+            <Input id={id} type="number" step="0.01" min="0" value={form.sales_price} onChange={setField('sales_price')} />
+          )}
+        </FormField>
+
+        <div className="sm:col-span-2">
+          <ImageField
+            label={t('form.image')}
+            current={form.image_url}
+            picked={picture}
+            onPick={setPicture}
+            onUrl={image_url => setForm(f => ({ ...f, image_url }))}
+          />
+        </div>
+        <FormField label={t('form.productLink')} className="sm:col-span-2">
+          {id => (
+            <Input id={id} value={form.product_link} onChange={setField('product_link')} placeholder="https://..." />
+          )}
+        </FormField>
+
+        {form.is_pack && (
+          <div className="border-t pt-4 sm:col-span-2">
+            <PackBuilder form={form} setForm={setForm} />
+          </div>
+        )}
+      </div>
+    </AppDialog>
+  );
+}
+
+/** The categories of a product: the chosen ones on top, and a searched list to tick. */
+function CategoryPicker({ categories, chosen, selected, onChange }: {
+  /** The ones that can be ticked. */
+  categories: CategoryListItem[];
+  chosen: CategoryListItem[];
+  selected: number[];
+  onChange: (ids: number[]) => void;
+}) {
+  const { t } = useTranslation(['products', 'common']);
+  const [query, setQuery] = useState('');
+  const words = query.trim().toLowerCase();
+  const shown = categories
+    .filter(c => !words || [c.name, c.slug, c.sales_channel_name].some(text => text.toLowerCase().includes(words)))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const toggle = (id: number) =>
+    onChange(selected.includes(id) ? selected.filter(other => other !== id) : [...selected, id]);
+
+  return (
+    <div className="space-y-2 sm:col-span-2">
+      <div className="flex min-h-8 items-center justify-between gap-3">
+        <Label htmlFor="pf-categories">{t('form.categories')}</Label>
+        {selected.length > 0 && (
+          <Button type="button" variant="ghost" size="sm" onClick={() => onChange([])}>{t('common:actions.clear')}</Button>
+        )}
+      </div>
+      {chosen.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {chosen.map(category => (
+            <Badge key={category.id} variant="secondary" className="py-0 pr-0">
+              <span className="max-w-44 truncate">{category.name}</span>
+              <button
+                type="button"
+                className="rounded-full p-1.5 hover:bg-background"
+                aria-label={t('form.removeCategory', { name: category.name })}
+                onClick={() => toggle(category.id)}
+              >
+                <X className="size-3" />
+              </button>
+            </Badge>
+          ))}
+        </div>
+      )}
+      <div className="rounded-lg border">
+        <div className="border-b p-2">
+          <SearchInput id="pf-categories" value={query} onChange={setQuery} placeholder={t('form.categorySearch')} />
+        </div>
+        {shown.length === 0 ? (
+          <p className="p-4 text-center text-sm text-muted-foreground">
+            {t(words ? 'common:states.noResults' : 'form.noCategories')}
+          </p>
+        ) : (
+          <ul className="max-h-44 overflow-y-auto p-1">
+            {shown.map(category => (
+              <li key={category.id}>
+                <label className="flex cursor-pointer items-center gap-3 rounded-md px-2 py-2 hover:bg-muted">
+                  <Checkbox checked={selected.includes(category.id)} onCheckedChange={() => toggle(category.id)} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-medium">{category.name}</span>
+                    <span className="block truncate text-xs text-muted-foreground">
+                      {[category.sales_channel_name, category.parent_name].filter(Boolean).join(' · ')}
+                    </span>
+                  </span>
+                </label>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <p className="text-xs text-muted-foreground">{t('form.categoriesHint')}</p>
+    </div>
+  );
+}
+
+// ─── Product details popup ────────────────────────────────────────────────────
+
+function ProductDetailsDialog({ open, onOpenChange, product, canEdit, onEdit, onScanBarcode, onRestore }: DialogProps & {
+  product: ProductListItem;
+  canEdit: boolean;
+  onEdit: (product: ProductListItem) => void;
+  onScanBarcode: (product: ProductListItem) => void;
+  onRestore: (product: ProductListItem) => void;
+}) {
+  const { t } = useTranslation(['products', 'common']);
+  // The list row is shown at once; stock and pack contents come with the detail.
+  const [detail, setDetail] = useState<Product | null>(null);
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    let ignored = false;
+    productService.getProductById(product.id)
+      .then(loaded => { if (!ignored) setDetail(loaded); })
+      .catch(error => { if (!ignored) toastError(error); })
+      .finally(() => { if (!ignored) setLoading(false); });
+    return () => { ignored = true; };
+  }, [product.id]);
+
+  const shown = detail ?? product;
+  const packItems = detail?.pack_items_detail ?? [];
+  const { data: catalogue = [] } = useProducts(open && shown.is_pack);
+
+  const closeThen = (action: (product: ProductListItem) => void) => () => {
+    onOpenChange(false);
+    action(shown);
+  };
+
+  return (
+    <AppDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      size="lg"
+      title={shown.name}
+      badges={<>
+        <StatusBadge status={shown.status} />
+        {shown.is_pack && <Badge variant="secondary">{t('row.pack')}</Badge>}
+        {shown.is_deleted && <Badge variant="destructive">{t('row.deleted')}</Badge>}
+      </>}
+      description={shown.is_deleted ? t('common:trash.deletedOn', { date: formatDateTime(shown.deleted_at) }) : undefined}
+      footer={canEdit && (shown.is_deleted ? (
+        <Button variant="outline" icon={RotateCcw} onClick={closeThen(onRestore)}>{t('common:trash.restore')}</Button>
+      ) : <>
+        <Button variant="outline" icon={ScanBarcode} onClick={closeThen(onScanBarcode)}>{t('row.scanBarcode')}</Button>
+        <Button icon={Pencil} onClick={closeThen(onEdit)}>{t('common:actions.edit')}</Button>
+      </>)}
+    >
+      <div className="space-y-6">
+        {shown.image_url && (
+          <div className="flex justify-center rounded-lg border bg-muted/40">
+            <Thumbnail
+              src={shown.image_url}
+              width={192}
+              alt={shown.name}
+              className="max-h-48 object-contain p-2"
+              fallback={<Package className="my-8 size-10 text-muted-foreground/40" />}
+            />
+          </div>
+        )}
+
+        <div className="grid grid-cols-2 gap-x-6 gap-y-4">
+          <InfoItem label={t('common:fields.brand')}>{shown.brand_name ?? '—'}</InfoItem>
+          <InfoItem label={t('table.barcode')}><span className="font-mono">{shown.barcode || '—'}</span></InfoItem>
+          <InfoItem label={t('form.salesPrice')}>
+            <span className="font-semibold tabular-nums">{formatPrice(shown.sales_price)}</span>
+          </InfoItem>
+          <InfoItem label={t('form.purchasePrice')}>
+            <span className="tabular-nums">{formatPrice(shown.purchase_price)}</span>
+          </InfoItem>
+          <InfoItem label={t('common:fields.type')}><TypeBadge type={shown.product_type} /></InfoItem>
+          {!!shown.category_names?.length && (
+            <InfoItem label={t('form.categories')}>
+              <span className="flex flex-wrap gap-1">
+                {shown.category_names.map(name => <Badge key={name} variant="secondary">{name}</Badge>)}
+              </span>
+            </InfoItem>
+          )}
+          <InfoItem label={t('common:fields.createdAt')}>{formatDateTime(shown.created_at)}</InfoItem>
+          <InfoItem label={t('common:fields.updatedAt')}>{formatDateTime(shown.updated_at)}</InfoItem>
+          {shown.product_link && (
+            <InfoItem label={t('form.productLink')} className="col-span-2">
+              <a
+                href={shown.product_link}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 break-all text-primary hover:underline"
+              >
+                {shown.product_link} <ExternalLink className="size-3 shrink-0" />
+              </a>
+            </InfoItem>
+          )}
+        </div>
+
+        <section className="space-y-3 border-t pt-4">
+          <h3 className="flex items-center justify-between gap-2 text-sm font-medium">
+            {t('details.stockBySalesPoint')}
+            <Badge variant="outline" className="tabular-nums">
+              {t('details.stockTotal', { value: Number(shown.stock_total ?? 0) })}
+            </Badge>
+          </h3>
+          {loading ? (
+            <p className="flex items-center gap-2 text-sm text-muted-foreground">
+              <Loader2 className="size-4 animate-spin" /> {t('details.loadingStock')}
+            </p>
+          ) : detail?.stock_by_channel?.length ? (
+            <ul className="divide-y rounded-lg border">
+              {detail.stock_by_channel.map(row => {
+                const isOut = row.available_quantity <= 0;
+                const isLow = row.available_quantity <= row.minimum_quantity;
+                return (
+                  <li key={row.sales_channel_id} className="space-y-2 p-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium">{row.sales_channel_name}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {row.sales_channel_type || t('details.salesPoint')}
+                          {row.bin_location && ` · ${t('details.location', { location: row.bin_location })}`}
+                        </p>
+                      </div>
+                      <Badge variant={isOut ? 'destructive' : isLow ? 'secondary' : 'outline'}>
+                        {isOut ? t('details.stockOut') : isLow ? t('details.stockLow') : t('details.stockOk')}
+                      </Badge>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 tabular-nums">
+                      <InfoItem label={t('details.available')}><span className="font-semibold">{row.available_quantity}</span></InfoItem>
+                      <InfoItem label={t('details.qty')}>{String(row.quantity)}</InfoItem>
+                      <InfoItem label={t('details.reserved')}>{String(row.reserved_quantity)}</InfoItem>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">{t('details.noStock')}</p>
+          )}
+        </section>
+
+        {shown.is_pack && packItems.length > 0 && (
+          <section className="space-y-3 border-t pt-4">
+            <h3 className="flex items-center gap-2 text-sm font-medium">
+              {t('details.packContents')}
+              <Badge variant="secondary">{packItems.length}</Badge>
+            </h3>
+            <ul className="divide-y rounded-lg border">
+              {packItems.map(item => {
+                const price = catalogue.find(p => p.id === item.product_id)?.sales_price;
+                return (
+                  <li key={item.product_id} className="flex items-center gap-3 p-2">
+                    <Picture src={item.product_image} size={36} />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium">
+                        {item.product_name || t('details.productNumber', { id: item.product_id })}
+                      </p>
+                      <p className="flex gap-2 text-xs text-muted-foreground">
+                        {item.product_barcode && <span className="truncate font-mono">{item.product_barcode}</span>}
+                        {price && <span className="shrink-0 tabular-nums">{formatPrice(price)}</span>}
+                      </p>
+                    </div>
+                    <span className="shrink-0 px-1 text-sm font-medium tabular-nums">× {item.quantity}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
+      </div>
+    </AppDialog>
+  );
+}
+
+// ─── CSV import ───────────────────────────────────────────────────────────────
+
+function ImportDialog({ open, onOpenChange }: DialogProps) {
+  const { t } = useTranslation(['products', 'common']);
+  const importMut = useImportProductsCSV();
+  const [file, setFile] = useState<File | null>(null);
+  const result = importMut.data;
+
+  const upload = async () => {
+    if (!file) return;
+    try {
+      const { created, updated, errors } = await importMut.mutateAsync(file);
+      if (errors.length === 0) toast.success(t('toast.imported', { created, updated }));
+      else toast.warning(t('toast.importedWithIssues', { count: errors.length }));
+    } catch (error) {
+      toastError(error, t('toast.importFailed'));
+    }
+  };
+
+  return (
+    <AppDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      busy={importMut.isPending}
+      title={t('import.title')}
+      description={t('import.description')}
+      footer={<>
+        <Button variant="outline" disabled={importMut.isPending} onClick={() => onOpenChange(false)}>
+          {result ? t('common:actions.close') : t('common:actions.cancel')}
+        </Button>
+        {!result && (
+          <Button icon={Upload} loading={importMut.isPending} disabled={!file} onClick={upload}>
+            {t('common:actions.upload')}
+          </Button>
+        )}
+      </>}
+    >
+      {result ? (
+        <div className="space-y-4">
+          <div className="grid grid-cols-3 gap-2">
+            <StatCard label={t('import.created')} value={result.created} tone="success" />
+            <StatCard label={t('import.updated')} value={result.updated} />
+            <StatCard label={t('import.skipped')} value={result.skipped} tone={result.skipped > 0 ? 'warning' : 'default'} />
+          </div>
+          {result.errors.length > 0 && (
+            <div className="space-y-1.5">
+              <p className="text-sm font-medium">{t('import.issues', { value: result.errors.length })}</p>
+              <ul className="divide-y rounded-lg border text-sm">
+                {result.errors.map((issue, index) => (
+                  <li key={index} className="flex items-start gap-2 p-2">
+                    <Badge variant="secondary" className="tabular-nums">{t('import.row', { row: issue.row })}</Badge>
+                    <span className="min-w-0 break-words text-muted-foreground">{issue.message}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-5">
+          <FormField label={t('import.file')}>
+            {id => <>
+              <Input
+                id={id}
+                type="file"
+                accept=".csv,text/csv"
+                onChange={e => setFile(e.target.files?.[0] ?? null)}
+                disabled={importMut.isPending}
+              />
+              {file && (
+                <p className="text-xs break-all text-muted-foreground">
+                  {file.name} · {t('form.fileSize', { size: fileSizeKb(file) })}
+                </p>
+              )}
+            </>}
+          </FormField>
+          <div className="space-y-1.5 text-sm text-muted-foreground">
+            <p className="font-medium text-foreground">{t('import.format')}</p>
+            <p><Trans t={t} i18nKey="import.formatBody" components={HELP_TAGS} /></p>
+            <p className="font-mono text-xs break-words">{CSV_COLUMNS}</p>
+            <p><Trans t={t} i18nKey="import.tip" components={HELP_TAGS} /></p>
+          </div>
+        </div>
+      )}
+    </AppDialog>
+  );
+}
+
+// ─── WooCommerce sync ─────────────────────────────────────────────────────────
+
+function ProductSyncDialog(props: DialogProps & { channels: SalesChannel[] }) {
+  const { t } = useTranslation('products');
+  const { mutateAsync: loadProducts } = usePreviewProductsFromWooCommerce();
+  const { mutateAsync: syncAll } = useSyncProductsFromWooCommerce();
+  const { mutateAsync: syncSelected } = useSyncSelectedProductsFromWooCommerce();
+  return (
+    <WooSyncDialog
+      {...props}
+      title={t('sync.title')}
+      description={t('sync.description')}
+      loadPreview={async channel => {
+        const { sales_channel_name, products } = await loadProducts(channel);
+        return {
+          channel: sales_channel_name,
+          items: products.map(product => ({
+            id: product.wc_id,
+            name: product.name,
+            image: product.image,
+            details: [`${product.sku || t('sync.noSku')} · ${formatPrice(product.price)}`],
+            exists: product.exists_locally,
+          })),
+        };
+      }}
+      syncAll={syncAll}
+      syncSelected={(salesChannelId, wcProductIds) => syncSelected({ salesChannelId, wcProductIds })}
+      onError={toastError}
+    />
+  );
+}
+
+// ─── Help ─────────────────────────────────────────────────────────────────────
+
+const HELP_SECTIONS = [
+  {
+    title: 'help.toolbar.title',
+    items: [
+      'help.toolbar.add', 'help.toolbar.scan', 'help.toolbar.trash', 'help.toolbar.more', 'help.toolbar.sync',
+      'help.toolbar.export', 'help.toolbar.import', 'help.toolbar.refresh',
+    ],
+  },
+  { title: 'help.search.title', items: ['help.search.box', 'help.search.panel', 'help.search.clear'] },
+  { title: 'help.rows.title', items: ['help.rows.view', 'help.rows.edit', 'help.rows.delete'] },
+  {
+    title: 'help.bulk.title',
+    items: ['help.bulk.select', 'help.bulk.status', 'help.bulk.delete', 'help.bulk.deleted'],
+  },
+  {
+    title: 'help.csv.title',
+    items: [
+      'help.csv.step1', 'help.csv.step2', 'help.csv.step3', 'help.csv.step4', 'help.csv.step5', 'help.csv.columns',
+    ],
+  },
+] as const;
+
+function HelpDialog({ open, onOpenChange }: DialogProps) {
+  const { t } = useTranslation(['products', 'common']);
+  return (
+    <AppDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      size="lg"
+      title={t('help.title')}
+      description={t('help.description')}
+      footer={<Button onClick={() => onOpenChange(false)}>{t('help.gotIt')}</Button>}
+    >
+      <div className="space-y-6 text-sm leading-relaxed text-muted-foreground">
+        {HELP_SECTIONS.map(section => (
+          <section key={section.title}>
+            <h3 className="mb-2 font-medium text-foreground">{t(section.title)}</h3>
+            <ul className="list-disc space-y-2 pl-5">
+              {section.items.map(item => (
+                <li key={item}>
+                  <Trans t={t} i18nKey={item} values={{ columns: CSV_COLUMNS }} components={HELP_TAGS} />
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+        <p className="flex items-start gap-2 rounded-lg bg-amber-500/10 p-3 text-amber-800 dark:text-amber-300">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+          <span><Trans t={t} i18nKey="help.csv.warning" components={HELP_TAGS} /></span>
+        </p>
+      </div>
+    </AppDialog>
+  );
+}
+
+// ─── Filters ──────────────────────────────────────────────────────────────────
+
+function ProductFilters({ filters, onChange, inTrash, brands, categories, className }: {
+  filters: Filters;
+  onChange: (change: Partial<Filters>) => void;
+  /** The trash only holds deleted products: no need to ask. */
+  inTrash: boolean;
+  brands: Brand[];
+  categories: CategoryListItem[];
+  className?: string;
+}) {
+  const { t } = useTranslation(['products', 'common']);
+  return (
+    <div className={cn('grid gap-4 sm:grid-cols-2', className)}>
+      <FormField label={t('common:fields.brand')}>
+        {id => (
+          <SearchSelect
+            id={id}
+            value={filters.brand}
+            onChange={brand => onChange({ brand })}
+            options={[
+              { value: 'all', label: t('filters.allBrands') },
+              ...brands.map(brand => ({ value: String(brand.id), label: brand.name })),
+            ]}
+          />
+        )}
+      </FormField>
+      <FormField label={t('common:fields.category')}>
+        {id => (
+          <SearchSelect
+            id={id}
+            value={filters.category}
+            onChange={category => onChange({ category })}
+            options={[
+              { value: 'all', label: t('filters.allCategories') },
+              // Two sales channels often have a category of the same name.
+              ...categories.map(category => ({
+                value: String(category.id),
+                label: category.name,
+                hint: category.sales_channel_name,
+              })),
+            ]}
+          />
+        )}
+      </FormField>
+      <FormField label={t('common:fields.status')}>
+        {id => (
+          <ChoiceSelect
+            id={id}
+            value={filters.status}
+            onChange={status => onChange({ status })}
+            options={[
+              { value: 'all', label: t('filters.allStatuses') },
+              ...PRODUCT_STATUSES.map(status => ({ value: status, label: t(`statuses.${status}`) })),
+            ]}
+          />
+        )}
+      </FormField>
+      <FormField label={t('common:fields.type')}>
+        {id => (
+          <ChoiceSelect
+            id={id}
+            value={filters.type}
+            onChange={type => onChange({ type })}
+            options={[
+              { value: 'all', label: t('filters.allTypes') },
+              ...PRODUCT_TYPES.map(type => ({ value: type, label: t(`types.${type}`) })),
+            ]}
+          />
+        )}
+      </FormField>
+      <FormField label={t('row.pack')}>
+        {id => (
+          <ChoiceSelect
+            id={id}
+            value={filters.pack}
+            onChange={pack => onChange({ pack })}
+            options={[
+              { value: 'all', label: t('common:states.all') },
+              { value: 'pack', label: t('filters.packsOnly') },
+              { value: 'single', label: t('filters.singlesOnly') },
+            ]}
+          />
+        )}
+      </FormField>
+      {!inTrash && (
+        <div className="flex min-h-10 items-center gap-2 self-end sm:min-h-9">
+          <Switch
+            id="filter-deleted"
+            checked={filters.showDeleted}
+            onCheckedChange={showDeleted => onChange({ showDeleted })}
+          />
+          <Label htmlFor="filter-deleted" className="cursor-pointer">{t('filters.showDeleted')}</Label>
+        </div>
+      )}
     </div>
   );
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
-// Main Page
+// Main page
 // ═════════════════════════════════════════════════════════════════════════════
 
 export default function ProductsPage() {
   const { t } = useTranslation(['products', 'common']);
   const { user } = useAuthStore();
-  // Active brand workspace — when set, brand-scoped forms lock to it.
   const activeBrandId = user?.current_brand_id ?? null;
-  // RBAC (UX only — the backend is the real gate): hide actions the user can't
-  // perform, driven by permission codenames, never role names.
-  const canCreateProducts = hasPermission(user, 'create_products');
-  const canEditProducts = hasPermission(user, 'edit_products');
-  const canDeleteProducts = hasPermission(user, 'delete_products');
+  // The server is the real gate: this only hides what it would refuse.
+  const canCreate = hasPermission(user, 'create_products');
+  const canEdit = hasPermission(user, 'edit_products');
+  const canDelete = hasPermission(user, 'delete_products');
+  const canSync = isPlatformAdmin(user) || canCreate;
   const isMobile = useIsMobile();
 
-  // ── Pagination & filters ──
-  const [page, setPage] = useState(1);
-  const [pageSize] = useState(20);
+  // ── List ──
+  const paging = usePagination('products');
+  const { page, pageSize, setPage } = paging;
+  const [searchText, setSearchText] = useState('');
   const [search, setSearch] = useState('');
-  const [debSearch, setDebSearch] = useState('');
-  const [brandF, setBrandF] = useState('all');
-  const [statusF, setStatusF] = useState('all');
-  const [typeF, setTypeF] = useState('all');
-  const [packF, setPackF] = useState('all'); // 'all' | 'pack' | 'single'
-  const [showDeleted, setShowDeleted] = useState(false);
-  const [onlyDeleted, setOnlyDeleted] = useState(false);
-  // ?category=<id> arrives from the category drill-down (clicking a category
-  // row on the Categories page); it preselects the filter and opens the panel.
+  const [inTrash, setInTrash] = useState(false);
+  // A category opened from the Categories page arrives as ?category=<id>.
   const [searchParams] = useSearchParams();
-  const [categoryF, setCategoryF] = useState(() => searchParams.get('category') ?? 'all');
-  const [filtersOpen, setFiltersOpen] = useState(() => !!searchParams.get('category'));
+  const [filters, setFilters] = useState<Filters>(() => ({
+    ...NO_FILTERS,
+    category: searchParams.get('category') ?? NO_FILTERS.category,
+  }));
+  const activeFilters = (Object.keys(NO_FILTERS) as (keyof Filters)[])
+    .filter(key => filters[key] !== NO_FILTERS[key]).length;
+  const [filtersOpen, setFiltersOpen] = useState(() => !isMobile && activeFilters > 0);
 
-  // Debounce search — 300ms for snappy live filtering
   useEffect(() => {
-    const t = setTimeout(() => { setDebSearch(search); setPage(1); }, 300);
-    return () => clearTimeout(t);
-  }, [search]);
+    const timer = setTimeout(() => {
+      setSearch(searchText);
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchText, setPage]);
 
-  // Reset page when filters change
-  useEffect(() => { setPage(1); }, [brandF, statusF, typeF, packF, categoryF, showDeleted, onlyDeleted]);
+  const changeFilters = (change: Partial<Filters>) => {
+    setFilters(current => ({ ...current, ...change }));
+    setPage(1);
+  };
+  const toggleTrash = () => {
+    setInTrash(current => !current);
+    changeFilters({ showDeleted: false });
+  };
 
-  // Count active filters (excluding search)
-  const activeFilterCount = useMemo(() => {
-    let count = 0;
-    if (brandF !== 'all') count++;
-    if (statusF !== 'all') count++;
-    if (typeF !== 'all') count++;
-    if (packF !== 'all') count++;
-    if (categoryF !== 'all') count++;
-    if (showDeleted) count++;
-    if (onlyDeleted) count++;
-    return count;
-  }, [brandF, statusF, typeF, packF, categoryF, showDeleted, onlyDeleted]);
+  const query = {
+    search: search || undefined,
+    brand: filters.brand !== 'all' ? Number(filters.brand) : undefined,
+    categories: filters.category !== 'all' ? Number(filters.category) : undefined,
+    status: filters.status !== 'all' ? (filters.status as ProductStatus) : undefined,
+    product_type: filters.type !== 'all' ? filters.type : undefined,
+    is_pack: filters.pack !== 'all' ? filters.pack === 'pack' : undefined,
+    show_deleted: filters.showDeleted || inTrash || undefined,
+    only_deleted: inTrash || undefined,
+  };
+  const list = useProductsPaginated({ page, page_size: pageSize, ...query });
+  const products = useMemo(() => list.data?.results ?? [], [list.data]);
+  const total = list.data?.count ?? 0;
 
-  const qp = useMemo(() => ({
-    page,
-    page_size: pageSize,
-    search: debSearch || undefined,
-    brand: brandF !== 'all' ? Number(brandF) : undefined,
-    categories: categoryF !== 'all' ? Number(categoryF) : undefined,
-    status: (statusF !== 'all' ? statusF : undefined) as ProductStatus | undefined,
-    product_type: typeF !== 'all' ? typeF : undefined,
-    is_pack: packF === 'pack' ? true : packF === 'single' ? false : undefined,
-    show_deleted: (showDeleted || onlyDeleted) || undefined,
-    only_deleted: onlyDeleted || undefined,
-  }), [page, pageSize, debSearch, brandF, categoryF, statusF, typeF, packF, showDeleted, onlyDeleted]);
-
-  // ── Data ──
-  const { data: paginated, isLoading, refetch } = useProductsPaginated(qp);
-  const products = paginated?.results ?? [];
-  const total = paginated?.count ?? 0;
-  const totalPages = Math.ceil(total / pageSize);
+  // The only row of the last page has just been deleted: the API answers 404 for that page.
+  const pageIsGone = page > 1
+    && (list.error as { response?: { status?: number } } | null)?.response?.status === 404;
+  useEffect(() => {
+    if (pageIsGone) setPage(page - 1);
+  }, [pageIsGone, page, setPage]);
 
   const { data: salesChannels = [] } = useSalesChannels();
   const { data: brands = [] } = useBrands();
   const { data: categories = [] } = useCategories();
-  const brandById = useMemo(() => new Map(brands.map(b => [b.id, b])), [brands]);
+  const wooChannels = useMemo(() => salesChannels.filter(c => c.channel_type === 'WOOCOMMERCE'), [salesChannels]);
 
-  // ── Mutations ──
+  // ── Popups ──
+  const details = useDialog<ProductListItem | null>(null);
+  const editor = useDialog(EMPTY_FORM);
+  const removal = useDialog<ProductListItem | null>(null);
+  const bulk = useDialog<{ action: BulkAction; ids: number[] }>({ action: 'trash', ids: [] });
+  const importer = useDialog(null);
+  const syncer = useDialog(null);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [scanOpen, setScanOpen] = useState(false);
+  /** The product that receives the next scanned barcode. */
+  const [scanTarget, setScanTarget] = useState<ScanTarget | null>(null);
+
+  // ── Actions on one product ──
   const deleteMut = useDeleteProduct();
   const hardDeleteMut = useHardDeleteProduct();
-  const bulkStatusMut = useBulkChangeProductStatus();
-  const importMut = useImportProductsCSV();
-  const bulkDeleteMut = useBulkDeleteProducts();
-  const bulkHardDeleteMut = useBulkHardDeleteProducts();
-  const bulkRestoreMut = useBulkRestoreProducts();
-  const createMut = useCreateProduct();
   const updateMut = usePartialUpdateProduct();
-  const restoreMut = useRestoreProduct();
-  const syncMut = useSyncProductsFromWooCommerce();
-  const previewMut = usePreviewProductsFromWooCommerce();
-  const syncSelMut = useSyncSelectedProductsFromWooCommerce();
+  const { mutateAsync: restoreProduct } = useRestoreProduct();
 
-  // ── UI state ──
-  const [selected, setSelected] = useState<(ProductListItem | Product) | null>(null);
-  const [selectedLoading, setSelectedLoading] = useState(false);
-  const [toDelete, setToDelete] = useState<ProductListItem | null>(null);
-  const [toHardDelete, setToHardDelete] = useState<ProductListItem | null>(null);
-  const [viewOpen, setViewOpen] = useState(false);
-  const [deleteOpen, setDeleteOpen] = useState(false);
-  const [hardDeleteOpen, setHardDeleteOpen] = useState(false);
-  const [addOpen, setAddOpen] = useState(false);
-  const [editOpen, setEditOpen] = useState(false);
-  const [form, setForm] = useState<FormData>(EMPTY_FORM);
-  const [categorySearch, setCategorySearch] = useState('');
-  // Locally-picked image file for upload (null = keep existing image_url / none).
-  const [imageFile, setImageFile] = useState<File | null>(null);
-  // Object URL for previewing the chosen file; recomputed only when the file
-  // changes and revoked on change/unmount so we don't leak blob URLs.
-  const imagePreviewUrl = useMemo(
-    () => (imageFile ? URL.createObjectURL(imageFile) : null),
-    [imageFile],
-  );
-  useEffect(
-    () => () => { if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl); },
-    [imagePreviewUrl],
-  );
-  const [toast, setToast] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
-
-  // ── Camera barcode scanner states ──
-  const [scanOpen, setScanOpen] = useState(false);
-  const [scanFeedback, setScanFeedback] = useState<string | null>(null);
-  const [scanFeedbackType, setScanFeedbackType] = useState<'success' | 'error' | null>(null);
-
-  const [bcUpdateOpen, setBcUpdateOpen] = useState(false);
-  const [bcUpdateProduct, setBcUpdateProduct] = useState<ProductListItem | null>(null);
-  const [bcUpdateFeedback, setBcUpdateFeedback] = useState<string | null>(null);
-  const [bcUpdateFeedbackType, setBcUpdateFeedbackType] = useState<'success' | 'error' | null>(null);
-
-  const [packScanOpen, setPackScanOpen] = useState(false);
-  const [packScanFeedback, setPackScanFeedback] = useState<string | null>(null);
-  const [packScanFeedbackType, setPackScanFeedbackType] = useState<'success' | 'error' | null>(null);
-
-  // ── Hardware barcode buffer ──
-  const barBuf = useRef('');
-  const barTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  // ── Bulk selection ──
-  const [selIds, setSelIds] = useState<number[]>([]);
-  const [bulkActionOpen, setBulkActionOpen] = useState(false);
-  const [bulkActionType, setBulkActionType] = useState<'soft-delete' | 'hard-delete' | 'restore' | null>(null);
-
-  // In-page help dialog. Triggered by the "?" button in the header.
-  const [helpOpen, setHelpOpen] = useState(false);
-
-  // CSV import / export
-  const [importOpen, setImportOpen] = useState(false);
-  const [importFile, setImportFile] = useState<File | null>(null);
-  const [importResult, setImportResult] = useState<{
-    created: number;
-    updated: number;
-    skipped: number;
-    errors: { row: number; message: string }[];
-  } | null>(null);
-  const [exportingCSV, setExportingCSV] = useState(false);
-  const selMode = selIds.length > 0;
-  const selSet = useMemo(() => new Set(selIds), [selIds]);
-  const selectedProducts = useMemo(
-    () => products.filter(p => selSet.has(p.id)),
-    [products, selSet],
-  );
-  const selectedActiveIds = useMemo(
-    () => selectedProducts.filter(p => !p.is_deleted).map(p => p.id),
-    [selectedProducts],
-  );
-  const selectedDeletedIds = useMemo(
-    () => selectedProducts.filter(p => p.is_deleted).map(p => p.id),
-    [selectedProducts],
-  );
-  const hasSelectedActive = selectedActiveIds.length > 0;
-  const hasSelectedDeleted = selectedDeletedIds.length > 0;
-
-  // ── Sync ──
-  const [syncOpen, setSyncOpen] = useState(false);
-  const [syncCh, setSyncCh] = useState('');
-  const [prevOpen, setPrevOpen] = useState(false);
-  const [prevData, setPrevData] = useState<{
-    sales_channel: number; sales_channel_name: string;
-    total_count: number; existing_count: number; new_count: number;
-    products: Array<{
-      wc_id: number; name: string; sku: string; price: string;
-      status: string; type: string; image: string; exists_locally: boolean;
-    }>;
-  } | null>(null);
-  const [selWc, setSelWc] = useState<number[]>([]);
-
-  const needAllProducts = useMemo(
-    () => ((addOpen || editOpen) && form.is_pack) || (viewOpen && !!selected?.is_pack),
-    [addOpen, editOpen, form.is_pack, viewOpen, selected?.is_pack],
-  );
-  const { data: allProducts = [] } = useProducts(needAllProducts);
-
-  const isSuperAdmin = isPlatformAdmin(user);
-  // Anyone who can manage products may sync the catalogue from a WooCommerce
-  // channel (CEO, Manager, Brand Manager…) — gated by permission, not the
-  // platform-admin flag, so company-scoped users see the Sync button too.
-  const canSyncProducts = isSuperAdmin || hasPermission(user, 'create_products');
-  const wcCh = useMemo(() => salesChannels.filter(c => c.channel_type === 'WOOCOMMERCE'), [salesChannels]);
-
-  const formBrandId = activeBrandId ?? (form.brand ? Number(form.brand) : null);
-  const formBrandName = formBrandId ? brandById.get(formBrandId)?.name ?? null : null;
-  const selectedCategoryIds = useMemo(() => new Set(form.categories), [form.categories]);
-  const selectedFormCategories = useMemo(
-    () => categories.filter(c => selectedCategoryIds.has(c.id)),
-    [categories, selectedCategoryIds],
-  );
-  const categoryOptions = useMemo(() => {
-    const query = categorySearch.trim().toLowerCase();
-    return categories
-      .filter(c => !formBrandName || !c.brand_name || c.brand_name === formBrandName)
-      .filter(c => {
-        if (!query) return true;
-        return (
-          c.name.toLowerCase().includes(query) ||
-          c.slug.toLowerCase().includes(query) ||
-          c.sales_channel_name.toLowerCase().includes(query)
-        );
-      })
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }, [categories, categorySearch, formBrandName]);
-
-  const toggleFormCategory = useCallback((categoryId: number) => {
-    setForm(f => ({
-      ...f,
-      categories: f.categories.includes(categoryId)
-        ? f.categories.filter(id => id !== categoryId)
-        : [...f.categories, categoryId],
-    }));
-  }, []);
-
-  const handleFormBrandChange = useCallback((value: string) => {
-    const nextBrand = value === 'none' ? '' : value;
-    const nextBrandId = nextBrand ? Number(nextBrand) : null;
-    const nextBrandName = nextBrandId ? brandById.get(nextBrandId)?.name ?? null : null;
-    setForm(f => ({
-      ...f,
-      brand: nextBrand,
-      categories: f.categories.filter(id => {
-        if (!nextBrandName) return true;
-        const category = categories.find(c => c.id === id);
-        return !category || !category.brand_name || category.brand_name === nextBrandName;
-      }),
-    }));
-  }, [brandById, categories]);
-
-  // ── Auto-clear toasts ──
-  useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(null), 4000);
-    return () => clearTimeout(t);
-  }, [toast]);
-
-  useEffect(() => {
-    if (!scanFeedback) return;
-    const t = setTimeout(() => { setScanFeedback(null); setScanFeedbackType(null); }, 3000);
-    return () => clearTimeout(t);
-  }, [scanFeedback]);
-
-  useEffect(() => {
-    if (!bcUpdateFeedback) return;
-    const t = setTimeout(() => { setBcUpdateFeedback(null); setBcUpdateFeedbackType(null); }, 3000);
-    return () => clearTimeout(t);
-  }, [bcUpdateFeedback]);
-
-  useEffect(() => {
-    if (!packScanFeedback) return;
-    const t = setTimeout(() => { setPackScanFeedback(null); setPackScanFeedbackType(null); }, 3000);
-    return () => clearTimeout(t);
-  }, [packScanFeedback]);
-
-  // ── Barcode: search product ──
-
-  const handleSearchBarcode = useCallback(async (code: string) => {
-    const local = products.find(p => p.barcode?.toLowerCase() === code.toLowerCase());
-    if (local) {
-      setSelected(local);
-      setViewOpen(true);
-      setScanOpen(false);
-      setScanFeedback(t('scan.found', { name: local.name }));
-      setScanFeedbackType('success');
-      setSelectedLoading(true);
-      productService.getProductById(local.id)
-        .then(detail => setSelected(detail))
-        .catch(() => undefined)
-        .finally(() => setSelectedLoading(false));
-      return true;
-    }
+  const restore = useCallback(async (product: ProductListItem) => {
     try {
-      const api = await productService.searchByBarcode(code);
-      if (api) {
-        setSelected(api);
-        setViewOpen(true);
-        setScanOpen(false);
-        setScanFeedback(t('scan.found', { name: api.name }));
-        setScanFeedbackType('success');
-        return true;
-      }
-      setScanFeedback(t('scan.notFound', { code }));
-      setScanFeedbackType('error');
-      return false;
-    } catch (err) {
-      setScanFeedback(extractErr(err));
-      setScanFeedbackType('error');
-      return false;
+      await restoreProduct(product.id);
+      toast.success(t('toast.restored', { name: product.name }));
+    } catch (error) {
+      toastError(error);
     }
-  }, [products, t]);
+  }, [restoreProduct, t]);
 
-  // ── Barcode: assign to product ──
-
-  const handleBcUpdateDetected = useCallback(async (code: string) => {
-    if (!bcUpdateProduct) return;
-    try {
-      await updateMut.mutateAsync({ id: bcUpdateProduct.id, data: { barcode: code } });
-      setBcUpdateFeedback(t('scan.assigned', { code, name: bcUpdateProduct.name }));
-      setBcUpdateFeedbackType('success');
-      setTimeout(() => setBcUpdateOpen(false), 1200);
-    } catch (err) {
-      setBcUpdateFeedback(extractErr(err));
-      setBcUpdateFeedbackType('error');
-    }
-  }, [bcUpdateProduct, updateMut, t]);
-
-  // ── Barcode: add pack item by barcode ──
-
-  const handlePackScanBarcode = useCallback(async (code: string) => {
-    // Server-side lookup — relying on a pre-loaded ``allProducts`` array
-    // meant any product past the first page (default page_size=20) was
-    // invisible to the scan. Hit the backend with the barcode, then exact-
-    // match in the (small) candidate set so a partial-match SearchFilter
-    // can't smuggle in the wrong product.
-    const trimmed = code.trim();
-    if (!trimmed) return;
-    let found: ProductListItem | undefined;
-    try {
-      const page = await productService.getProductsPaginated({
-        search: trimmed,
-        page_size: 10,
-      });
-      found = page.results.find(
-        p => !p.is_deleted && (p.barcode || '').toLowerCase() === trimmed.toLowerCase(),
-      );
-    } catch {
-      setPackScanFeedback(t('scan.lookupFailed'));
-      setPackScanFeedbackType('error');
-      return;
-    }
-    if (!found) {
-      setPackScanFeedback(t('scan.notFound', { code: trimmed }));
-      setPackScanFeedbackType('error');
-      return;
-    }
-    if (found.id === form.id) {
-      setPackScanFeedback(t('scan.packSelf'));
-      setPackScanFeedbackType('error');
-      return;
-    }
-    const existing = form.pack_items.find(pi => pi.product_id === found!.id);
-    if (existing) {
-      setForm(f => ({
-        ...f,
-        pack_items: f.pack_items.map(pi =>
-          pi.product_id === found!.id ? { ...pi, quantity: pi.quantity + 1 } : pi
-        ),
-      }));
-      setPackScanFeedback(t('scan.packIncremented', { name: found.name, qty: existing.quantity + 1 }));
-      setPackScanFeedbackType('success');
-    } else {
-      setForm(f => ({
-        ...f,
-        pack_items: [...f.pack_items, { product_id: found!.id, quantity: 1 }],
-      }));
-      setPackScanFeedback(t('scan.packAdded', { name: found.name }));
-      setPackScanFeedbackType('success');
-    }
-  }, [form.id, form.pack_items, t]);
-
-  // ── Hardware barcode scanner (keyboard interception) ──
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement;
-      if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t.isContentEditable) return;
-      if (e.key === 'Enter' && barBuf.current.length >= 3) {
-        const code = barBuf.current;
-        barBuf.current = '';
-        e.preventDefault();
-        e.stopPropagation();
-        e.stopImmediatePropagation();
-        handleSearchBarcode(code);
-      } else if (e.key.length === 1) {
-        barBuf.current += e.key;
-        if (barTimer.current) clearTimeout(barTimer.current);
-        barTimer.current = setTimeout(() => { barBuf.current = ''; }, 150);
-      }
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => {
-      window.removeEventListener('keydown', onKey, true);
-      if (barTimer.current) clearTimeout(barTimer.current);
-    };
-  }, [handleSearchBarcode]);
-
-  // ── CRUD actions ──
-
-  const openView = useCallback((p: ProductListItem) => {
-    setSelected(p);
-    setViewOpen(true);
-    setSelectedLoading(true);
-    productService.getProductById(p.id)
-      .then(detail => setSelected(detail))
-      .catch(err => setToast({ type: 'error', msg: extractErr(err) }))
-      .finally(() => setSelectedLoading(false));
-  }, []);
-
-  const openEdit = useCallback((p: ProductListItem) => {
-    setForm({
+  const { show: showDetails } = details;
+  const { show: showEditor } = editor;
+  const { show: showRemoval } = removal;
+  const actions = useMemo<ProductActions>(() => ({
+    canEdit,
+    canDelete,
+    onView: showDetails,
+    onEdit: p => showEditor({
       id: p.id, name: p.name, barcode: p.barcode,
       brand: p.brand ? String(p.brand) : '', product_type: p.product_type,
       status: p.status, purchase_price: p.purchase_price, sales_price: p.sales_price,
       image_url: p.image_url, product_link: p.product_link,
       categories: p.categories ?? [],
       is_pack: p.is_pack, pack_items: p.pack_items ?? [],
-    });
-    setImageFile(null);
-    setCategorySearch('');
-    setEditOpen(true);
-  }, []);
+    }),
+    onScanBarcode: setScanTarget,
+    onRemove: showRemoval,
+    onRestore: restore,
+  }), [canEdit, canDelete, showDetails, showEditor, showRemoval, restore]);
 
-  const openDel = useCallback((p: ProductListItem) => {
-    setToDelete(p);
-    setDeleteOpen(true);
-  }, []);
-
-  const openHardDel = useCallback((p: ProductListItem) => {
-    setToHardDelete(p);
-    setHardDeleteOpen(true);
-  }, []);
-
-  const doRestore = useCallback(async (p: ProductListItem) => {
+  const remove = async (purge: boolean) => {
+    const product = removal.data;
+    if (!product) return;
     try {
-      await restoreMut.mutateAsync(p.id);
-      setToast({ type: 'success', msg: t('toast.restored', { name: p.name }) });
-    } catch (e) {
-      setToast({ type: 'error', msg: extractErr(e) });
+      await (purge ? hardDeleteMut : deleteMut).mutateAsync(product.id);
+      toast.success(t(purge ? 'toast.hardDeleted' : 'toast.deleted', { name: product.name }));
+    } catch (error) {
+      toastError(error);
     }
-  }, [restoreMut, t]);
-
-  const openBcScan = useCallback((p: ProductListItem) => {
-    setBcUpdateProduct(p);
-    setBcUpdateFeedback(null);
-    setBcUpdateFeedbackType(null);
-    setBcUpdateOpen(true);
-  }, []);
-
-  const handleAdd = () => {
-    setForm({ ...EMPTY_FORM, categories: [], pack_items: [] });
-    setImageFile(null);
-    setCategorySearch('');
-    setAddOpen(true);
+    removal.setOpen(false);
   };
-  const setF = (k: keyof FormData, v: string) => setForm(f => ({ ...f, [k]: v }));
 
-  const submitCreate = async () => {
-    if (!form.name.trim()) { setToast({ type: 'error', msg: t('toast.nameRequired') }); return; }
-    if (form.is_pack && form.pack_items.length === 0) { setToast({ type: 'error', msg: t('toast.packNeedsItem') }); return; }
+  // ── Barcodes ──
+  const openByBarcode = useCallback(async (code: string): Promise<ScanResult> => {
+    const found = products.find(p => p.barcode?.toLowerCase() === code.toLowerCase())
+      ?? await productService.searchByBarcode(code);
+    if (!found) return { ok: false, text: t('scan.notFound', { code }) };
+    showDetails(found);
+    setScanOpen(false);
+    return { ok: true, text: t('scan.found', { name: found.name }) };
+  }, [products, showDetails, t]);
+
+  const assignBarcode = async (code: string): Promise<ScanResult> => {
+    if (!scanTarget) return { ok: false, text: '' };
+    const { id, name } = scanTarget;
     try {
-      await createMut.mutateAsync({
-        name: form.name.trim(), barcode: form.barcode,
-        product_type: form.product_type as ProductType, status: form.status as ProductStatus,
-        brand: form.brand ? Number(form.brand) : undefined,
-        categories: form.categories,
-        purchase_price: form.purchase_price, sales_price: form.sales_price,
-        image_url: form.image_url, product_link: form.product_link,
-        is_pack: form.is_pack,
-        pack_items: form.is_pack ? form.pack_items : null,
-        imageFile,
-      });
-      setToast({ type: 'success', msg: t('toast.created') });
-      setImageFile(null);
-      setAddOpen(false);
-    } catch (e) {
-      setToast({ type: 'error', msg: extractErr(e) });
+      await updateMut.mutateAsync({ id, data: { barcode: code } });
+      // Leaves the time to read the confirmation.
+      setTimeout(() => setScanTarget(current => (current?.id === id ? null : current)), 1200);
+      return { ok: true, text: t('scan.assigned', { code, name }) };
+    } catch (error) {
+      return { ok: false, text: errorText(error) };
     }
   };
 
-  const submitEdit = async () => {
-    if (!form.id || !form.name.trim()) { setToast({ type: 'error', msg: t('toast.nameRequired') }); return; }
-    if (form.is_pack && form.pack_items.length === 0) { setToast({ type: 'error', msg: t('toast.packNeedsItem') }); return; }
-    try {
-      await updateMut.mutateAsync({
-        id: form.id,
-        data: {
-          name: form.name.trim(), barcode: form.barcode,
-          product_type: form.product_type as ProductType, status: form.status as ProductStatus,
-          brand: form.brand ? Number(form.brand) : null,
-          categories: form.categories,
-          purchase_price: form.purchase_price, sales_price: form.sales_price,
-          image_url: form.image_url, product_link: form.product_link,
-          is_pack: form.is_pack,
-          pack_items: form.is_pack ? form.pack_items : null,
-        },
-        imageFile,
-      });
-      setToast({ type: 'success', msg: t('toast.updated') });
-      setImageFile(null);
-      setEditOpen(false);
-    } catch (e) {
-      setToast({ type: 'error', msg: extractErr(e) });
-    }
-  };
-
-  const confirmDel = async () => {
-    if (!toDelete) return;
-    try {
-      await deleteMut.mutateAsync(toDelete.id);
-      setToast({ type: 'success', msg: t('toast.deleted', { name: toDelete.name }) });
-    } catch (e) {
-      setToast({ type: 'error', msg: extractErr(e) });
-    }
-    setDeleteOpen(false);
-  };
-
-  const confirmHardDel = async () => {
-    if (!toHardDelete) return;
-    try {
-      await hardDeleteMut.mutateAsync(toHardDelete.id);
-      setToast({ type: 'success', msg: t('toast.hardDeleted', { name: toHardDelete.name }) });
-      if (selected?.id === toHardDelete.id) {
-        setSelected(null);
-        setViewOpen(false);
-      }
-    } catch (e) {
-      setToast({ type: 'error', msg: extractErr(e) });
-    }
-    setHardDeleteOpen(false);
-  };
-
-  const toggle = useCallback((id: number) =>
-    setSelIds(s => s.includes(id) ? s.filter(x => x !== id) : [...s, id])
-  , []);
-  const selectAll = useCallback(() => setSelIds(products.map(p => p.id)), [products]);
-
+  // A barcode reader types like a very fast keyboard, then presses Enter.
+  const typedCode = useRef('');
+  const typedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
-    // Keep selection aligned with currently rendered rows after filters/page changes.
-    setSelIds(prev => prev.filter(id => products.some(p => p.id === id)));
-  }, [products]);
-
-  const openBulkActionConfirm = useCallback((action: 'soft-delete' | 'hard-delete' | 'restore') => {
-    setBulkActionType(action);
-    setBulkActionOpen(true);
-  }, []);
-
-  /**
-   * Apply ``status`` to every selected product (active rows only — the
-   * backend silently skips no-op rows so passing the full set is safe,
-   * but we filter here for clearer feedback in the toast).
-   */
-  const handleBulkChangeStatus = useCallback(
-    async (next: 'publish' | 'draft' | 'pending' | 'private') => {
-      const targets = selectedActiveIds;
-      if (targets.length === 0) return;
-      try {
-        const r = await bulkStatusMut.mutateAsync({ ids: targets, status: next });
-        setToast({
-          type: 'success',
-          msg: t('toast.statusChanged', { count: r.updated, status: t(`statuses.${next}`) }),
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target.isContentEditable) return;
+      if (e.key === 'Enter' && typedCode.current.length >= 3) {
+        const code = typedCode.current;
+        typedCode.current = '';
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        void openByBarcode(code).then(result => {
+          if (!result.ok) toast.error(result.text);
         });
-        setSelIds([]);
-      } catch {
-        setToast({ type: 'error', msg: t('toast.statusFailed') });
+      } else if (e.key.length === 1) {
+        typedCode.current += e.key;
+        if (typedTimer.current) clearTimeout(typedTimer.current);
+        typedTimer.current = setTimeout(() => { typedCode.current = ''; }, 150);
       }
-    },
-    [selectedActiveIds, bulkStatusMut, t],
-  );
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      if (typedTimer.current) clearTimeout(typedTimer.current);
+    };
+  }, [openByBarcode]);
 
-  /**
-   * Hit ``/products/export-csv/`` with the same filters the page is
-   * currently showing, then trigger the browser download. The backend
-   * streams via iterator() so the export is memory-bounded server-side.
-   */
-  const handleExportCSV = useCallback(async () => {
-    if (exportingCSV) return;
-    setExportingCSV(true);
+  // ── Group actions ──
+  const selection = useRowSelection(useMemo(() => products.map(p => p.id), [products]));
+  const selected = products.filter(p => selection.has(p.id));
+  const activeIds = selected.filter(p => !p.is_deleted).map(p => p.id);
+  const deletedIds = selected.filter(p => p.is_deleted).map(p => p.id);
+  const bulkStatusMut = useBulkChangeProductStatus();
+  const bulkMuts = {
+    trash: useBulkDeleteProducts(),
+    restore: useBulkRestoreProducts(),
+    purge: useBulkHardDeleteProducts(),
+  };
+  const bulkTexts = BULK_ACTIONS[bulk.data.action];
+
+  const changeStatus = async (status: ProductStatus) => {
     try {
-      // The filter selects store strings ('all', a brand id like '3',
-      // 'publish', etc.). The service signature wants typed values, so
-      // narrow each field here rather than at the call boundary.
-      const brandId = brandF && brandF !== 'all' ? Number(brandF) : undefined;
-      const statusValue =
-        statusF && statusF !== 'all'
-          ? (statusF as 'publish' | 'draft' | 'pending' | 'private')
-          : undefined;
-      const typeValue = typeF && typeF !== 'all' ? typeF : undefined;
-      const blob = await productService.exportCSV({
-        search: debSearch || undefined,
-        brand: brandId,
-        status: statusValue,
-        product_type: typeValue,
-        show_deleted: showDeleted || onlyDeleted || undefined,
-        only_deleted: onlyDeleted || undefined,
-      });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-      a.download = `products-${ts}.csv`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
+      const { updated } = await bulkStatusMut.mutateAsync({ ids: activeIds, status });
+      toast.success(t('toast.statusChanged', { count: updated, status: t(`statuses.${status}`) }));
+      selection.clear();
+    } catch (error) {
+      toastError(error, t('toast.statusFailed'));
+    }
+  };
+
+  const runBulk = async () => {
+    const { action, ids } = bulk.data;
+    try {
+      const { successCount, errorCount } = await bulkMuts[action].mutateAsync(ids);
+      if (errorCount > 0) toast.error(t(bulkTexts.partly, { count: successCount, failed: errorCount }));
+      else toast.success(t(bulkTexts.done, { count: successCount }));
+      selection.clear();
+    } catch (error) {
+      toastError(error);
+    }
+    bulk.setOpen(false);
+  };
+
+  // ── CSV export of the list as it is filtered ──
+  const [exporting, setExporting] = useState(false);
+  const exportCSV = async () => {
+    setExporting(true);
+    try {
+      const url = URL.createObjectURL(await productService.exportCSV(query));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `products-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
       URL.revokeObjectURL(url);
-      setToast({ type: 'success', msg: t('toast.csvDownloaded') });
+      toast.success(t('toast.csvDownloaded'));
     } catch {
-      setToast({ type: 'error', msg: t('toast.exportFailed') });
+      toast.error(t('toast.exportFailed'));
     } finally {
-      setExportingCSV(false);
-    }
-  }, [exportingCSV, debSearch, brandF, statusF, typeF, showDeleted, onlyDeleted, t]);
-
-  /**
-   * Upload the selected CSV and surface the per-row outcome. ``importMut``
-   * invalidates the products cache on success, so the list refreshes
-   * automatically once the user closes the dialog.
-   */
-  const handleImportCSV = useCallback(async () => {
-    if (!importFile || importMut.isPending) return;
-    try {
-      const r = await importMut.mutateAsync(importFile);
-      setImportResult(r);
-      if (r.errors.length === 0) {
-        setToast({
-          type: 'success',
-          msg: t('toast.imported', { created: r.created, updated: r.updated }),
-        });
-      } else {
-        setToast({
-          type: 'success',
-          msg: t('toast.importedWithIssues', { count: r.errors.length }),
-        });
-      }
-    } catch {
-      setImportResult({ created: 0, updated: 0, skipped: 0, errors: [{ row: 0, message: t('import.networkError') }] });
-      setToast({ type: 'error', msg: t('toast.importFailed') });
-    }
-  }, [importFile, importMut, t]);
-
-  /** Tiny visual for status items in the bulk dropdown. */
-  const statusIcon = useCallback((s: 'publish' | 'draft' | 'pending' | 'private') => {
-    const cls = 'size-4';
-    if (s === 'publish') return <Check className={`${cls} text-emerald-600`} />;
-    if (s === 'draft') return <FileText className={`${cls} text-muted-foreground`} />;
-    if (s === 'pending') return <AlertTriangle className={`${cls} text-amber-600`} />;
-    return <EyeOff className={`${cls} text-muted-foreground`} />;
-  }, []);
-
-  const confirmBulkAction = async () => {
-    if (!bulkActionType) {
-      setBulkActionOpen(false);
-      return;
-    }
-
-    const targetIds = bulkActionType === 'soft-delete'
-      ? selectedActiveIds
-      : selectedDeletedIds;
-
-    if (targetIds.length === 0) {
-      setBulkActionOpen(false);
-      return;
-    }
-
-    try {
-      if (bulkActionType === 'hard-delete') {
-        const r = await bulkHardDeleteMut.mutateAsync(targetIds);
-        setToast({
-          type: r.errorCount > 0 ? 'error' : 'success',
-          msg: r.errorCount
-            ? t('toast.bulkHardDeletedPartial', { count: r.successCount, failed: r.errorCount })
-            : t('toast.bulkHardDeleted', { count: r.successCount }),
-        });
-      } else if (bulkActionType === 'restore') {
-        const r = await bulkRestoreMut.mutateAsync(targetIds);
-        setToast({
-          type: r.errorCount > 0 ? 'error' : 'success',
-          msg: r.errorCount
-            ? t('toast.bulkRestoredPartial', { count: r.successCount, failed: r.errorCount })
-            : t('toast.bulkRestored', { count: r.successCount }),
-        });
-      } else {
-        const r = await bulkDeleteMut.mutateAsync(targetIds);
-        setToast({
-          type: 'success',
-          msg: r.errorCount
-            ? t('toast.bulkDeletedPartial', { count: r.successCount, failed: r.errorCount })
-            : t('toast.bulkDeleted', { count: r.successCount }),
-        });
-      }
-      setSelIds([]);
-      setBulkActionOpen(false);
-      setBulkActionType(null);
-    } catch (e) {
-      setToast({ type: 'error', msg: extractErr(e) });
-      setBulkActionOpen(false);
+      setExporting(false);
     }
   };
 
-  // ── Sync ──
-  const doSync = async () => {
-    if (!syncCh) return;
-    try {
-      await syncMut.mutateAsync(Number(syncCh));
-      setToast({ type: 'success', msg: t('toast.synced') });
-      setSyncOpen(false);
-      setSyncCh('');
-    } catch (e) {
-      setToast({ type: 'error', msg: extractErr(e) });
-      setSyncOpen(false);
-    }
-  };
-
-  const doPreview = async () => {
-    if (!syncCh) return;
-    try {
-      const d = await previewMut.mutateAsync(Number(syncCh));
-      setPrevData(d);
-      setSelWc([]);
-      setSyncOpen(false);
-      setPrevOpen(true);
-    } catch (e) {
-      setToast({ type: 'error', msg: extractErr(e) });
-    }
-  };
-
-  const doSyncSel = async () => {
-    if (!prevData || !selWc.length) return;
-    try {
-      const r = await syncSelMut.mutateAsync({ salesChannelId: prevData.sales_channel, wcProductIds: selWc });
-      setToast({ type: 'success', msg: t('toast.syncResult', { created: r.created ?? 0, updated: r.updated ?? 0 }) });
-      setPrevOpen(false);
-    } catch (e) {
-      setToast({ type: 'error', msg: extractErr(e) });
-    }
-  };
-
-  const doSyncAllPrev = async () => {
-    if (!prevData) return;
-    try {
-      await syncMut.mutateAsync(prevData.sales_channel);
-      setToast({ type: 'success', msg: t('toast.syncedAll') });
-      setPrevOpen(false);
-    } catch (e) {
-      setToast({ type: 'error', msg: extractErr(e) });
-    }
-  };
-
-  // Reset filters
-  const clearFilters = () => {
-    setBrandF('all');
-    setCategoryF('all');
-    setStatusF('all');
-    setTypeF('all');
-    setPackF('all');
-    setShowDeleted(false);
-    setOnlyDeleted(false);
-  };
-
-  // ── Product form (shared between Add/Edit) ──
-
-  const productForm = (
-    <div className="space-y-5 py-2">
-      <div className="space-y-1.5">
-        <Label htmlFor="pf-name">{t('form.name')} <span className="text-destructive">*</span></Label>
-        <Input id="pf-name" value={form.name} onChange={e => setF('name', e.target.value)} placeholder={t('form.namePlaceholder')} />
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <div className="space-y-1.5">
-          <Label>{t('form.barcode')}</Label>
-          <div className="flex gap-2">
-            <Input value={form.barcode} onChange={e => setF('barcode', e.target.value)} placeholder={t('form.barcodePlaceholder')} className="flex-1" />
-            {form.id && (
-              <Button
-                type="button" variant="outline" size="icon" className="shrink-0"
-                title={t('form.scanBarcodeTitle')}
-                onClick={() => {
-                  const p = products.find(pr => pr.id === form.id);
-                  if (p) { setEditOpen(false); openBcScan(p); }
-                }}
-              >
-                <ScanBarcode className="size-4" />
-              </Button>
-            )}
-          </div>
-        </div>
-        <div className="space-y-1.5">
-          <Label>{t('common:fields.brand')}</Label>
-          {/* Inside a brand workspace the brand is locked to the active brand:
-              shown disabled + prefilled so a product can't be created under
-              another brand (the backend enforces this too). */}
-          <Select
-            value={activeBrandId ? String(activeBrandId) : (form.brand || 'none')}
-            onValueChange={handleFormBrandChange}
-            disabled={!!activeBrandId}
-          >
-            <SelectTrigger><SelectValue placeholder={t('form.selectBrand')} /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="none">{t('form.noBrand')}</SelectItem>
-              {brands.map(b => <SelectItem key={b.id} value={String(b.id)}>{b.name}</SelectItem>)}
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="space-y-2 sm:col-span-2">
-          <div className="flex items-center justify-between gap-3">
-            <Label>{t('form.categories')}</Label>
-            {form.categories.length > 0 && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-7 px-2 text-xs"
-                onClick={() => setForm(f => ({ ...f, categories: [] }))}
-              >
-                {t('form.clear')}
-              </Button>
-            )}
-          </div>
-
-          {selectedFormCategories.length > 0 && (
-            <div className="flex flex-wrap gap-1.5">
-              {selectedFormCategories.map(category => (
-                <Badge key={category.id} variant="secondary" className="gap-1 rounded-full">
-                  <span className="max-w-[180px] truncate">{category.name}</span>
-                  <button
-                    type="button"
-                    className="rounded-full hover:bg-background/70"
-                    aria-label={t('form.removeCategory', { name: category.name })}
-                    onClick={() => toggleFormCategory(category.id)}
-                  >
-                    <X className="size-3" />
-                  </button>
-                </Badge>
-              ))}
-            </div>
-          )}
-
-          <div className="rounded-lg border bg-muted/20 p-2">
-            <div className="relative">
-              <Search className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                value={categorySearch}
-                onChange={e => setCategorySearch(e.target.value)}
-                placeholder={t('form.categorySearch')}
-                className="h-8 pl-8 text-sm"
-              />
-            </div>
-            <div className="mt-2 max-h-44 space-y-1 overflow-y-auto pr-1">
-              {categoryOptions.length === 0 ? (
-                <div className="rounded-md border border-dashed bg-background/60 p-3 text-center text-xs text-muted-foreground">
-                  {t('form.noCategories')}
-                </div>
-              ) : (
-                categoryOptions.map(category => {
-                  const checked = selectedCategoryIds.has(category.id);
-                  return (
-                    <button
-                      key={category.id}
-                      type="button"
-                      className={`flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm transition-colors ${
-                        checked ? 'bg-primary/10 text-primary' : 'hover:bg-background'
-                      }`}
-                      onClick={() => toggleFormCategory(category.id)}
-                    >
-                      <Checkbox checked={checked} className="pointer-events-none" />
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate font-medium">{category.name}</p>
-                        <p className="truncate text-[11px] text-muted-foreground">
-                          {category.sales_channel_name}
-                          {category.parent_name ? ` · ${category.parent_name}` : ''}
-                        </p>
-                      </div>
-                    </button>
-                  );
-                })
-              )}
-            </div>
-          </div>
-          <p className="text-[11px] text-muted-foreground">
-            {t('form.categoriesHint')}
-          </p>
-        </div>
-        <div className="space-y-1.5">
-          <Label>{t('common:fields.type')}</Label>
-          {/* The type drives pack-ness: choosing "Pack" flips ``is_pack`` on and
-              reveals the pack builder; any other type clears it. This mirrors the
-              backend, where ``product_type='pack'`` and ``is_pack`` are kept in sync. */}
-          <Select
-            value={form.product_type}
-            onValueChange={v => setForm(f => ({
-              ...f,
-              product_type: v,
-              is_pack: v === 'pack',
-              pack_items: v === 'pack' ? f.pack_items : [],
-            }))}
-          >
-            <SelectTrigger><SelectValue /></SelectTrigger>
-            <SelectContent>
-              {PRODUCT_TYPES.map(type => (
-                <SelectItem key={type} value={type}>{t(`types.${type}`)}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="space-y-1.5">
-          <Label>{t('common:fields.status')}</Label>
-          <Select value={form.status} onValueChange={v => setF('status', v)}>
-            <SelectTrigger><SelectValue /></SelectTrigger>
-            <SelectContent>
-              {PRODUCT_STATUSES.map(status => (
-                <SelectItem key={status} value={status}>{t(`statuses.${status}`)}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="space-y-1.5">
-          <Label>{t('form.purchasePrice')}</Label>
-          <Input type="number" step="0.01" min="0" value={form.purchase_price} onChange={e => setF('purchase_price', e.target.value)} />
-        </div>
-        <div className="space-y-1.5">
-          <Label>{t('form.salesPrice')}</Label>
-          <Input type="number" step="0.01" min="0" value={form.sales_price} onChange={e => setF('sales_price', e.target.value)} />
-        </div>
-      </div>
-
-      <Separator />
-
-      <div className="space-y-1.5">
-        <Label>{t('form.image')}</Label>
-        {/* Upload a picture from the device. It is stored on our server and its
-            served URL is mirrored into image_url, so the image shows everywhere
-            (catalogue cards, POS, order lines, BI) with no extra wiring. */}
-        <Input
-          type="file"
-          accept="image/*"
-          onChange={e => setImageFile(e.target.files?.[0] ?? null)}
-        />
-        {imageFile && imagePreviewUrl ? (
-          <div className="mt-2 flex items-center justify-between gap-3">
-            <img src={imagePreviewUrl} alt={t('form.imageSelectedAlt')} className="max-h-24 rounded-lg object-contain border" />
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-xs font-medium">{imageFile.name}</p>
-              <p className="text-[11px] text-muted-foreground">{t('form.fileSize', { size: (imageFile.size / 1024).toFixed(1) })}</p>
-            </div>
-            <Button type="button" variant="ghost" size="sm" onClick={() => setImageFile(null)}>
-              {t('common:actions.remove')}
-            </Button>
-          </div>
-        ) : form.image_url ? (
-          <div className="mt-2 flex justify-center">
-            <img src={getMediaUrl(form.image_url)} alt={t('form.imagePreviewAlt')} className="max-h-24 rounded-lg object-contain border" loading="lazy" />
-          </div>
-        ) : null}
-        <p className="text-[11px] text-muted-foreground pt-1">
-          {t('form.imageUrlHint')}
-        </p>
-        <Input value={form.image_url} onChange={e => setF('image_url', e.target.value)} placeholder="https://..." />
-      </div>
-      <div className="space-y-1.5">
-        <Label>{t('form.productLink')}</Label>
-        <Input value={form.product_link} onChange={e => setF('product_link', e.target.value)} placeholder="https://..." />
-      </div>
-
-      {/* Pack builder — shown only when the Type is "Pack" (drives ``is_pack``). */}
-      {form.is_pack && (
-        <>
-          <Separator />
-          <div>
-            <Label className="text-sm font-medium">{t('form.packItems')}</Label>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              {t('form.packHint')}
-            </p>
-          </div>
-          <PackBuilder
-            form={form}
-            setForm={setForm}
-            // Pre-resolved name / image / barcode for items already saved on
-            // this product. ``selected`` is populated when editing; for the
-            // "new product" form there's no initial detail to hydrate.
-            initialDetails={(selected as Product | null)?.pack_items_detail ?? null}
-            onScanRequest={() => setPackScanOpen(true)}
-          />
-        </>
-      )}
-    </div>
+  const filterFields = (className?: string) => (
+    <ProductFilters
+      className={className}
+      filters={filters}
+      onChange={changeFilters}
+      inTrash={inTrash}
+      brands={brands}
+      categories={categories}
+    />
   );
-
-  // ═════════════════════════════════════════════════════════════════════════════
-  // RENDER
-  // ═════════════════════════════════════════════════════════════════════════════
+  const itemProps = (product: ProductListItem): ProductItemProps => ({
+    product,
+    isSelected: selection.has(product.id),
+    selectionMode: selection.count > 0,
+    onSelect: selection.toggle,
+    actions,
+  });
 
   return (
-    <div className="space-y-4 sm:space-y-5 p-3 sm:p-6">
-      {/* Toast */}
-      {toast && <Toast toast={toast} onClose={() => setToast(null)} />}
-
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-bold flex items-center gap-2">
-            <Package className="size-5 sm:size-6" /> {t('header.title')}
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            {t('header.count', { count: total })}
-            {debSearch && <span className="ml-1">{t('header.matching', { search: debSearch })}</span>}
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-9 w-9 shrink-0"
-            onClick={() => setHelpOpen(true)}
-            aria-label={t('header.help')}
-            title={t('header.helpTitle')}
-          >
-            <HelpCircle className="size-4" />
-          </Button>
-          {canCreateProducts && (
-            <Button size="sm" onClick={handleAdd} className="gap-1.5">
-              <Plus className="size-4" /> {t('header.add')}
-            </Button>
-          )}
-          <Button variant="outline" size="sm" onClick={() => { setScanFeedback(null); setScanOpen(true); }} className="gap-1.5">
-            <ScanBarcode className="size-4" />{!isMobile && ` ${t('header.scan')}`}
-          </Button>
-          <Button
-            variant={onlyDeleted ? 'default' : 'outline'}
-            size="sm"
-            onClick={() => {
-              setOnlyDeleted(v => !v);
-              setShowDeleted(false);
-            }}
-            className="gap-1.5"
-          >
-            <Trash2 className="size-4" />{!isMobile && ` ${t('header.deleted')}`}
-          </Button>
-          {canSyncProducts && wcCh.length > 0 && (
-            <Button variant="outline" size="sm" onClick={() => setSyncOpen(true)} className="gap-1.5">
-              <Globe className="size-4" />{!isMobile && ` ${t('header.sync')}`}
-            </Button>
-          )}
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleExportCSV}
-            disabled={exportingCSV}
-            className="gap-1.5"
-            title={t('header.exportTitle')}
-          >
-            <Download className="size-4" />{!isMobile && ` ${exportingCSV ? t('header.exporting') : t('header.export')}`}
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => { setImportFile(null); setImportResult(null); setImportOpen(true); }}
-            className="gap-1.5"
-            title={t('header.importTitle')}
-          >
-            <Upload className="size-4" />{!isMobile && ` ${t('header.import')}`}
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isLoading} className="gap-1.5" aria-label={t('common:actions.refresh')}>
-            <RefreshCw className={`size-4 ${isLoading ? 'animate-spin' : ''}`} />
-          </Button>
-        </div>
-      </div>
-
-      {/* Search + Filter toggle */}
-      <div className="flex items-center gap-2">
-        <div className="relative flex-1">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground pointer-events-none" />
-          <Input
-            placeholder={t('search.placeholder')}
-            className="pl-9 h-9"
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-          />
-          {search && (
+    <Page>
+      <PageHeader
+        title={t('header.title')}
+        badge={inTrash && <Badge variant="destructive">{t('common:trash.title')}</Badge>}
+        subtitle={<>
+          {t('header.count', { count: total })}
+          {search && ` ${t('header.matching', { search })}`}
+        </>}
+      >
+        {canCreate && <Button icon={Plus} onClick={() => showEditor(EMPTY_FORM)}>{t('common:actions.add')}</Button>}
+        <Button variant="outline" icon={ScanBarcode} onClick={() => setScanOpen(true)}>{t('header.scan')}</Button>
+        <Button variant="outline" icon={inTrash ? ArrowLeft : Trash2} className="max-sm:hidden" onClick={toggleTrash}>
+          {inTrash ? t('common:trash.back') : t('common:trash.title')}
+        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
             <Button
-              variant="ghost" size="icon"
-              className="absolute right-1 top-1/2 -translate-y-1/2 size-7"
-              onClick={() => setSearch('')}
-              aria-label={t('search.clear')}
-            >
-              <X className="size-3.5" />
-            </Button>
-          )}
-        </div>
+              variant="outline"
+              size="icon"
+              icon={MoreVertical}
+              loading={exporting}
+              className="max-sm:size-10"
+              aria-label={t('header.more')}
+            />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className={MENU_CLASS}>
+            <DropdownMenuItem className="sm:hidden" onClick={toggleTrash}>
+              {inTrash ? <ArrowLeft /> : <Trash2 />} {inTrash ? t('common:trash.back') : t('common:trash.title')}
+            </DropdownMenuItem>
+            {canSync && wooChannels.length > 0 && (
+              <DropdownMenuItem onClick={() => syncer.show(null)}><Globe /> {t('sync.title')}</DropdownMenuItem>
+            )}
+            <DropdownMenuItem onClick={exportCSV}><Download /> {t('header.export')}</DropdownMenuItem>
+            {canCreate && (
+              <DropdownMenuItem onClick={() => importer.show(null)}><Upload /> {t('header.import')}</DropdownMenuItem>
+            )}
+            <DropdownMenuItem onClick={() => { void list.refetch(); }}>
+              <RefreshCw /> {t('common:actions.refresh')}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={() => setHelpOpen(true)}><HelpCircle /> {t('header.help')}</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </PageHeader>
+
+      <div className="flex items-center gap-2">
+        <SearchInput
+          value={searchText}
+          onChange={setSearchText}
+          placeholder={t('search.placeholder')}
+          inputClassName="max-sm:h-10"
+        />
         <Button
-          variant={activeFilterCount > 0 ? 'default' : 'outline'}
-          size="sm"
-          className="h-9 gap-1.5 shrink-0"
-          onClick={() => setFiltersOpen(!filtersOpen)}
+          variant={activeFilters > 0 ? 'secondary' : 'outline'}
+          icon={Filter}
+          className="max-sm:h-10"
+          aria-expanded={filtersOpen}
+          onClick={() => setFiltersOpen(open => !open)}
         >
-          <Filter className="size-4" />
           {t('common:actions.filters')}
-          {activeFilterCount > 0 && (
-            <Badge variant="secondary" className="size-5 p-0 flex items-center justify-center text-[10px] rounded-full">
-              {activeFilterCount}
-            </Badge>
-          )}
+          {activeFilters > 0 && <Badge className="tabular-nums">{activeFilters}</Badge>}
         </Button>
       </div>
 
-      {/* Filter panel (expandable) */}
-      {filtersOpen && (
-        <Card className="p-3 sm:p-4 animate-in slide-in-from-top-1 duration-200">
-          <div className="flex flex-wrap items-end gap-3">
-            <div className="space-y-1 min-w-[130px]">
-              <Label className="text-xs text-muted-foreground">{t('filters.brand')}</Label>
-              <Select value={brandF} onValueChange={setBrandF}>
-                <SelectTrigger className="h-8 text-sm"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">{t('filters.allBrands')}</SelectItem>
-                  {brands.map(b => <SelectItem key={b.id} value={String(b.id)}>{b.name}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1 min-w-[150px]">
-              <Label className="text-xs text-muted-foreground">{t('filters.category')}</Label>
-              <Select value={categoryF} onValueChange={setCategoryF}>
-                <SelectTrigger className="h-8 text-sm"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">{t('filters.allCategories')}</SelectItem>
-                  {categories.map(c => <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1 min-w-[120px]">
-              <Label className="text-xs text-muted-foreground">{t('filters.status')}</Label>
-              <Select value={statusF} onValueChange={setStatusF}>
-                <SelectTrigger className="h-8 text-sm"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">{t('filters.allStatuses')}</SelectItem>
-                  {PRODUCT_STATUSES.map(status => (
-                    <SelectItem key={status} value={status}>{t(`statuses.${status}`)}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1 min-w-[110px]">
-              <Label className="text-xs text-muted-foreground">{t('filters.type')}</Label>
-              <Select value={typeF} onValueChange={setTypeF}>
-                <SelectTrigger className="h-8 text-sm"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">{t('filters.allTypes')}</SelectItem>
-                  {PRODUCT_TYPES.map(type => (
-                    <SelectItem key={type} value={type}>{t(`types.${type}`)}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1 min-w-[110px]">
-              <Label className="text-xs text-muted-foreground">{t('filters.pack')}</Label>
-              <Select value={packF} onValueChange={setPackF}>
-                <SelectTrigger className="h-8 text-sm"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">{t('common:states.all')}</SelectItem>
-                  <SelectItem value="pack">{t('filters.packsOnly')}</SelectItem>
-                  <SelectItem value="single">{t('filters.singlesOnly')}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="flex items-center gap-2 pb-0.5">
-              <Switch
-                checked={showDeleted}
-                onCheckedChange={v => {
-                  setShowDeleted(v);
-                  if (v) setOnlyDeleted(false);
-                }}
-                id="show-del"
-                className="scale-90"
-              />
-              <Label htmlFor="show-del" className="text-xs cursor-pointer whitespace-nowrap">{t('filters.showDeleted')}</Label>
-            </div>
-            {activeFilterCount > 0 && (
-              <Button variant="ghost" size="sm" className="h-8 text-xs gap-1 text-muted-foreground" onClick={clearFilters}>
-                <X className="size-3" /> {t('filters.clearAll')}
-              </Button>
-            )}
-          </div>
+      {isMobile ? (
+        <AppDialog
+          open={filtersOpen}
+          onOpenChange={setFiltersOpen}
+          title={t('common:actions.filters')}
+          footer={<>
+            <Button variant="outline" disabled={activeFilters === 0} onClick={() => changeFilters(NO_FILTERS)}>
+              {t('common:actions.clearFilters')}
+            </Button>
+            <Button onClick={() => setFiltersOpen(false)}>{t('filters.showResults', { count: total })}</Button>
+          </>}
+        >
+          {filterFields()}
+        </AppDialog>
+      ) : filtersOpen && (
+        <Card className="gap-3 p-4">
+          {filterFields('lg:grid-cols-3 2xl:grid-cols-6')}
+          {activeFilters > 0 && (
+            <Button variant="ghost" size="sm" icon={X} className="self-start" onClick={() => changeFilters(NO_FILTERS)}>
+              {t('common:actions.clearFilters')}
+            </Button>
+          )}
         </Card>
       )}
 
-      {/* Bulk selection bar */}
-      {selMode && (
-        <div className="flex items-center gap-2 sm:gap-3 p-2.5 bg-muted/50 rounded-lg border text-sm">
-          <span className="font-medium">{t('selection.count', { count: selIds.length })}</span>
-          <Button size="sm" variant="outline" className="h-7 text-xs" onClick={selectAll}>{t('selection.all')}</Button>
-          <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setSelIds([])}>{t('selection.clear')}</Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button size="sm" variant="destructive" className="h-7 text-xs gap-1 ml-auto">
-                <Trash2 className="size-3" /> {t('selection.groupActions')}
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-56">
-              {hasSelectedActive && (
-                <>
-                  <DropdownMenuLabel className="text-[11px] font-medium uppercase text-muted-foreground">
-                    {t('selection.changeStatus')}
-                  </DropdownMenuLabel>
-                  {PRODUCT_STATUSES.map(s => (
-                    <DropdownMenuItem
-                      key={s}
-                      className="gap-2"
-                      onClick={() => handleBulkChangeStatus(s)}
-                      disabled={bulkStatusMut.isPending}
-                    >
-                      {statusIcon(s)}
-                      <span>{t(`statuses.${s}`)}</span>
-                    </DropdownMenuItem>
-                  ))}
-                  <DropdownMenuSeparator />
-                </>
-              )}
-              {hasSelectedActive && (
-                <DropdownMenuItem
-                  className="gap-2 text-destructive focus:text-destructive"
-                  onClick={() => openBulkActionConfirm('soft-delete')}
-                >
-                  <Trash2 className="size-4" /> {t('common:actions.delete')}
-                </DropdownMenuItem>
-              )}
-              {hasSelectedDeleted && (
-                <DropdownMenuItem
-                  className="gap-2 text-green-600 focus:text-green-600"
-                  onClick={() => openBulkActionConfirm('restore')}
-                >
-                  <RotateCcw className="size-4" /> {t('row.restore')}
-                </DropdownMenuItem>
-              )}
-              {hasSelectedDeleted && (
-                <DropdownMenuItem
-                  className="gap-2 text-destructive focus:text-destructive"
-                  onClick={() => openBulkActionConfirm('hard-delete')}
-                >
-                  <Trash2 className="size-4" /> {t('row.deletePermanently')}
-                </DropdownMenuItem>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      )}
-
-      {/* Table */}
-      <Card className="overflow-hidden">
-        <div className="overflow-x-auto">
-          <Table className="min-w-[1160px]">
+      <Card className={cn('gap-0 overflow-hidden py-0', list.isPlaceholderData && 'opacity-60')}>
+        {list.isLoading ? (
+          <ListLoading />
+        ) : list.isError && !list.data ? (
+          <ListError title={errorText(list.error, t('common:errors.loadFailed'))} onRetry={() => { void list.refetch(); }} />
+        ) : products.length === 0 ? (
+          <ListMessage
+            icon={Package}
+            title={inTrash ? t('common:trash.empty') : t('table.empty')}
+            hint={search || activeFilters > 0
+              ? t('table.emptyFiltered')
+              : inTrash ? t('common:trash.emptyBody') : t('table.emptyFirst')}
+          />
+        ) : isMobile ? (
+          <ul className="divide-y">
+            {products.map(product => <ProductCard key={product.id} {...itemProps(product)} />)}
+          </ul>
+        ) : (
+          <Table>
             <TableHeader>
               <TableRow>
-                <TableHead className="w-10 px-3">
-                  <Checkbox
-                    checked={products.length > 0 && selIds.length === products.length}
-                    onCheckedChange={c => c ? selectAll() : setSelIds([])}
-                  />
-                </TableHead>
-                <TableHead className="min-w-[180px]">{t('table.product')}</TableHead>
-                <TableHead className="min-w-[150px]">{t('table.barcode')}</TableHead>
-                <TableHead className="min-w-[110px]">{t('common:fields.type')}</TableHead>
-                <TableHead className="min-w-[150px]">{t('table.categories')}</TableHead>
-                <TableHead className="text-right min-w-[120px]">{t('table.purchase')}</TableHead>
-                <TableHead className="text-right min-w-[120px]">{t('table.sales')}</TableHead>
-                <TableHead className="text-right min-w-[100px]">{t('table.stock')}</TableHead>
-                <TableHead className="min-w-[110px]">{t('common:fields.status')}</TableHead>
-                <TableHead className="min-w-[100px] w-20" />
-                <TableHead className="min-w-[110px]">{t('table.created')}</TableHead>
-                <TableHead className="text-right w-14 sticky right-0 bg-card border-l z-10">
+                {(canEdit || canDelete) && (
+                  <TableHead className="w-10 px-3">
+                    <Checkbox
+                      checked={selection.headState}
+                      onCheckedChange={selection.toggleAll}
+                      aria-label={t('common:selection.all')}
+                    />
+                  </TableHead>
+                )}
+                <TableHead>{t('table.product')}</TableHead>
+                <TableHead>{t('table.barcode')}</TableHead>
+                <TableHead>{t('common:fields.type')}</TableHead>
+                <TableHead>{t('form.categories')}</TableHead>
+                <TableHead className="text-right">{t('table.purchase')}</TableHead>
+                <TableHead className="text-right">{t('table.sales')}</TableHead>
+                <TableHead className="text-right">{t('table.stock')}</TableHead>
+                <TableHead>{t('common:fields.status')}</TableHead>
+                <TableHead>{t('common:fields.createdAt')}</TableHead>
+                <TableHead className="sticky right-0 z-10 w-14 border-l bg-card">
                   <span className="sr-only">{t('common:fields.actions')}</span>
                 </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {isLoading && (
-                <TableRow>
-                  <TableCell colSpan={11} className="text-center py-16 text-muted-foreground">
-                    <Loader2 className="size-6 animate-spin inline-block mr-2" /> {t('table.loading')}
-                  </TableCell>
-                </TableRow>
-              )}
-              {!isLoading && products.length === 0 && (
-                <TableRow>
-                  <TableCell colSpan={11} className="text-center py-16">
-                    <Package className="size-10 text-muted-foreground/30 mx-auto mb-3" />
-                    <p className="text-muted-foreground font-medium">{t('table.empty')}</p>
-                    <p className="text-xs text-muted-foreground mt-1">
-                      {debSearch || activeFilterCount > 0
-                        ? t('table.emptyFiltered')
-                        : t('table.emptyFirst')}
-                    </p>
-                  </TableCell>
-                </TableRow>
-              )}
-              {!isLoading && products.map(p => (
-                <ProductRow
-                  key={p.id} product={p}
-                  isSelected={selSet.has(p.id)} selectionMode={selMode}
-                  onSelect={toggle} onView={openView} onEdit={openEdit}
-                  onDelete={openDel} onHardDelete={openHardDel} onRestore={doRestore} onScanBarcode={openBcScan}
-                  canEdit={canEditProducts} canDelete={canDeleteProducts}
-                />
-              ))}
+              {products.map(product => <ProductRow key={product.id} {...itemProps(product)} />)}
             </TableBody>
           </Table>
-        </div>
+        )}
+        <TablePagination {...paging} count={total} disabled={list.isPlaceholderData} />
       </Card>
 
-      {/* Pagination */}
-      {totalPages > 1 && (
-        <div className="flex items-center justify-between text-sm">
-          <p className="text-muted-foreground text-xs sm:text-sm">
-            {t('pagination.summary', { page, pages: totalPages, total })}
-          </p>
-          <div className="flex gap-1">
-            <Button aria-label={t('pagination.first')} variant="outline" size="icon" className="size-8" onClick={() => setPage(1)} disabled={page === 1}>
-              <ChevronsLeft className="size-4" />
-            </Button>
-            <Button aria-label={t('common:pagination.previousPage')} variant="outline" size="icon" className="size-8" onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page === 1}>
-              <ChevronLeft className="size-4" />
-            </Button>
-            <span className="flex items-center px-3 text-sm font-medium tabular-nums">{page}</span>
-            <Button aria-label={t('common:pagination.nextPage')} variant="outline" size="icon" className="size-8" onClick={() => setPage(p => Math.min(totalPages, p + 1))} disabled={page === totalPages}>
-              <ChevronRight className="size-4" />
-            </Button>
-            <Button aria-label={t('pagination.last')} variant="outline" size="icon" className="size-8" onClick={() => setPage(totalPages)} disabled={page === totalPages}>
-              <ChevronsRight className="size-4" />
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {/* ═══════════ DIALOGS ═══════════ */}
-
-      {/* View Detail */}
-      <ResponsiveSheet
-        open={viewOpen} onOpenChange={setViewOpen}
-        title={t('details.title')}
-        className="sm:max-w-3xl"
-        footer={selected && !selected.is_deleted ? (
-          <>
-            <Button variant="outline" size="sm" className="gap-1.5 flex-1 sm:flex-none" onClick={() => { if (selected) { setViewOpen(false); openBcScan(selected); } }}>
-              <ScanBarcode className="size-4" /> {t('row.scanBarcode')}
-            </Button>
-            <Button size="sm" className="gap-1.5 flex-1 sm:flex-none" onClick={() => { if (selected) { setViewOpen(false); openEdit(selected); } }}>
-              <Pencil className="size-4" /> {t('common:actions.update')}
-            </Button>
-          </>
-        ) : selected?.is_deleted ? (
-          <Button variant="outline" size="sm" className="gap-1.5 flex-1 sm:flex-none text-green-600" onClick={() => { if (selected) { setViewOpen(false); doRestore(selected); } }}>
-            <RotateCcw className="size-4" /> {t('row.restore')}
-          </Button>
-        ) : undefined}
-      >
-        {selected && (
-          <div className="space-y-5 py-2">
-            {selectedLoading && (
-              <div className="flex items-center gap-2 rounded-lg border bg-muted/30 px-3 py-2 text-sm text-muted-foreground">
-                <Loader2 className="size-4 animate-spin" />
-                {t('details.loadingStock')}
-              </div>
-            )}
-            {/* Hero image */}
-            {selected.image_url && (
-              <div className="relative flex justify-center rounded-xl overflow-hidden bg-muted/30 border">
-                <Thumbnail src={selected.image_url} width={192} alt={selected.name} className="max-h-48 object-contain p-2" fallback={<Package className="size-10 my-8 text-muted-foreground/40" />} />
-                {selected.is_pack && (
-                  <Badge variant="secondary" className="absolute top-2 left-2 text-xs">{t('row.pack')}</Badge>
-                )}
-                {selected.is_deleted && (
-                  <Badge variant="destructive" className="absolute top-2 right-2 text-xs">{t('row.deleted')}</Badge>
-                )}
-              </div>
-            )}
-            {!selected.image_url && (selected.is_pack || selected.is_deleted) && (
-              <div className="flex gap-2">
-                {selected.is_pack && <Badge variant="secondary">{t('row.pack')}</Badge>}
-                {selected.is_deleted && <Badge variant="destructive">{t('details.deletedOn', { date: fmtDateTime(selected.deleted_at) })}</Badge>}
-              </div>
-            )}
-
-            {/* Info grid */}
-            <div className="grid grid-cols-2 gap-x-6 gap-y-3.5 text-sm">
-              <div className="col-span-2">
-                <p className="text-xs text-muted-foreground mb-0.5">{t('details.name')}</p>
-                <p className="font-semibold text-base">{selected.name}</p>
-              </div>
-
-              <div>
-                <p className="text-xs text-muted-foreground mb-0.5">{t('details.barcode')}</p>
-                <p className="font-mono text-sm">{selected.barcode || '—'}</p>
-              </div>
-              <div>
-                <p className="text-xs text-muted-foreground mb-0.5">{t('common:fields.brand')}</p>
-                <p>{selected.brand_name ?? '—'}</p>
-              </div>
-
-              <div>
-                <p className="text-xs text-muted-foreground mb-0.5">{t('common:fields.type')}</p>
-                <Badge variant="outline">
-                  {isProductType(selected.product_type) ? t(`types.${selected.product_type}`) : selected.product_type}
-                </Badge>
-              </div>
-              <div>
-                <p className="text-xs text-muted-foreground mb-0.5">{t('common:fields.status')}</p>
-                <StatusBadge status={selected.status} />
-              </div>
-
-              <div>
-                <p className="text-xs text-muted-foreground mb-0.5">{t('details.purchasePrice')}</p>
-                <p className="tabular-nums">{fmtPrice(selected.purchase_price)}</p>
-              </div>
-              <div>
-                <p className="text-xs text-muted-foreground mb-0.5">{t('details.salesPrice')}</p>
-                <p className="font-semibold tabular-nums">{fmtPrice(selected.sales_price)}</p>
-              </div>
-
-              <div>
-                <p className="text-xs text-muted-foreground mb-0.5">{t('details.created')}</p>
-                <p className="text-xs">{fmtDateTime(selected.created_at)}</p>
-              </div>
-              <div>
-                <p className="text-xs text-muted-foreground mb-0.5">{t('details.updated')}</p>
-                <p className="text-xs">{fmtDateTime(selected.updated_at)}</p>
-              </div>
-
-              {selected.product_link && (
-                <div className="col-span-2">
-                  <p className="text-xs text-muted-foreground mb-0.5">{t('details.productLink')}</p>
-                  <a href={selected.product_link} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline inline-flex items-center gap-1 text-sm break-all">
-                    {selected.product_link} <ExternalLink className="size-3 shrink-0" />
-                  </a>
-                </div>
-              )}
-
-              {Boolean((selected as Product).category_names?.length) && (
-                <div className="col-span-2">
-                  <p className="text-xs text-muted-foreground mb-1">{t('details.categories')}</p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {(selected as Product).category_names?.map(name => (
-                      <Badge key={name} variant="secondary" className="rounded-full">
-                        {name}
-                      </Badge>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Stock by sales point */}
-            <Separator />
-            <div className="space-y-3">
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex items-center gap-2">
-                  <Warehouse className="size-4 text-muted-foreground" />
-                  <span className="text-sm font-medium">{t('details.stockBySalesPoint')}</span>
-                </div>
-                <Badge variant="outline" className="w-fit gap-1.5 rounded-full px-3 tabular-nums">
-                  <Boxes className="size-3.5" />
-                  {t('details.stockTotal', { value: Number((selected as Product).stock_total ?? selected.stock_total ?? 0) })}
-                </Badge>
-              </div>
-
-              {((selected as Product).stock_by_channel ?? []).length > 0 ? (
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {((selected as Product).stock_by_channel ?? []).map(row => {
-                    const isLow = row.available_quantity <= row.minimum_quantity;
-                    const isOut = row.available_quantity <= 0;
-                    return (
-                      <div key={row.sales_channel_id} className="rounded-lg border bg-card p-3">
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="min-w-0">
-                            <p className="truncate text-sm font-semibold">{row.sales_channel_name}</p>
-                            <p className="mt-0.5 text-[11px] uppercase tracking-wide text-muted-foreground">
-                              {row.sales_channel_type || t('details.salesPoint')}
-                            </p>
-                          </div>
-                          <Badge variant={isOut ? 'destructive' : isLow ? 'secondary' : 'outline'} className="shrink-0">
-                            {isOut ? t('details.stockOut') : isLow ? t('details.stockLow') : t('details.stockOk')}
-                          </Badge>
-                        </div>
-                        <div className="mt-3 grid grid-cols-3 gap-2 text-center">
-                          <div className="rounded-md bg-muted/40 p-2">
-                            <p className="text-[11px] text-muted-foreground">{t('details.qty')}</p>
-                            <p className="font-semibold tabular-nums">{row.quantity}</p>
-                          </div>
-                          <div className="rounded-md bg-muted/40 p-2">
-                            <p className="text-[11px] text-muted-foreground">{t('details.reserved')}</p>
-                            <p className="font-semibold tabular-nums">{row.reserved_quantity}</p>
-                          </div>
-                          <div className="rounded-md bg-muted/40 p-2">
-                            <p className="text-[11px] text-muted-foreground">{t('details.available')}</p>
-                            <p className="font-semibold tabular-nums">{row.available_quantity}</p>
-                          </div>
-                        </div>
-                        {row.bin_location && (
-                          <p className="mt-2 text-xs text-muted-foreground">
-                            <Trans
-                              t={t}
-                              i18nKey="details.location"
-                              values={{ location: row.bin_location }}
-                              components={{ b: <span className="font-medium text-foreground" /> }}
-                            />
-                          </p>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="rounded-lg border border-dashed bg-muted/20 p-4 text-center text-sm text-muted-foreground">
-                  {t('details.noStock')}
-                </div>
-              )}
-            </div>
-
-            {/* Pack Contents — read straight from the backend's enriched
-                ``pack_items_detail`` so names / images / barcodes are
-                always present, even for products the cached list doesn't
-                hold. Falls back to ``pack_items`` only when the server
-                hasn't provided the detail (e.g. older payloads). */}
-            {selected.is_pack && (((selected as Product).pack_items_detail?.length ?? selected.pack_items?.length ?? 0) > 0) && (
-              <>
-                <Separator />
-                <div className="space-y-2.5">
-                  <div className="flex items-center gap-2">
-                    <Package className="size-4 text-muted-foreground" />
-                    <span className="text-sm font-medium">{t('details.packContents')}</span>
-                    <Badge variant="secondary" className="text-xs">
-                      {(selected as Product).pack_items_detail?.length ?? selected.pack_items?.length ?? 0}
-                    </Badge>
-                  </div>
-                  <div className="rounded-lg border divide-y">
-                    {((selected as Product).pack_items_detail ?? []).map((item: PackItemDetail, idx: number) => {
-                      // Look up the sales_price from the cached list (best-effort
-                      // — it's optional in the row display, no fallback noise).
-                      const cached = allProducts.find(ap => ap.id === item.product_id);
-                      return (
-                        <div key={`${item.product_id}-${idx}`} className="flex items-center gap-3 p-2.5">
-                          <div className="size-9 rounded-md bg-muted flex items-center justify-center border flex-shrink-0 overflow-hidden">
-                            <Thumbnail src={item.product_image} width={36} className="size-full object-cover" fallback={<Package className="size-3.5 text-muted-foreground" />} />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <p className="text-sm font-medium truncate">{item.product_name || t('details.productNumber', { id: item.product_id })}</p>
-                            <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
-                              {item.product_barcode && <span className="font-mono">{item.product_barcode}</span>}
-                              {cached?.sales_price && <span className="tabular-nums">{fmtPrice(cached.sales_price)}</span>}
-                            </div>
-                          </div>
-                          <Badge variant="outline" className="shrink-0 tabular-nums font-medium">×{item.quantity}</Badge>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              </>
-            )}
-          </div>
+      <SelectionBar count={selection.count} busy={bulkStatusMut.isPending} onClear={selection.clear}>
+        {isMobile && selection.headState !== true && (
+          <Button size="sm" variant="outline" onClick={selection.toggleAll}>{t('common:actions.selectAll')}</Button>
         )}
-      </ResponsiveSheet>
-
-      {/* Add Product */}
-      <ResponsiveSheet open={addOpen} onOpenChange={setAddOpen} title={t('form.newTitle')} description={t('form.newDescription')} className="sm:max-w-lg"
-        footer={<>
-          <Button variant="outline" onClick={() => setAddOpen(false)} className="flex-1 sm:flex-none">{t('common:actions.cancel')}</Button>
-          <Button onClick={submitCreate} disabled={createMut.isPending} className="flex-1 sm:flex-none gap-1.5">
-            {createMut.isPending && <Loader2 className="size-4 animate-spin" />} {t('common:actions.create')}
+        {canEdit && activeIds.length > 0 && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button size="sm" variant="outline" icon={Tag} className="max-sm:grow" disabled={bulkStatusMut.isPending}>
+                {t('selection.changeStatus')}
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent className={MENU_CLASS}>
+              {PRODUCT_STATUSES.map(status => (
+                <DropdownMenuItem key={status} onClick={() => changeStatus(status)}>
+                  {t(`statuses.${status}`)}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+        {canEdit && deletedIds.length > 0 && (
+          <Button size="sm" variant="outline" icon={RotateCcw} onClick={() => bulk.show({ action: 'restore', ids: deletedIds })}>
+            {t('common:trash.restore')}
           </Button>
-        </>}>
-        {productForm}
-      </ResponsiveSheet>
-
-      {/* Edit Product */}
-      <ResponsiveSheet open={editOpen} onOpenChange={setEditOpen} title={t('form.editTitle')} description={form.name || t('form.editDescription')} className="sm:max-w-lg"
-        footer={<>
-          <Button variant="outline" onClick={() => setEditOpen(false)} className="flex-1 sm:flex-none">{t('common:actions.cancel')}</Button>
-          <Button onClick={submitEdit} disabled={updateMut.isPending} className="flex-1 sm:flex-none gap-1.5">
-            {updateMut.isPending && <Loader2 className="size-4 animate-spin" />} {t('common:actions.saveChanges')}
+        )}
+        {canDelete && activeIds.length > 0 && (
+          <Button size="sm" variant="outline" icon={Trash2} onClick={() => bulk.show({ action: 'trash', ids: activeIds })}>
+            {t('common:trash.move')}
           </Button>
-        </>}>
-        {productForm}
-      </ResponsiveSheet>
+        )}
+        {canDelete && deletedIds.length > 0 && (
+          <Button size="sm" variant="destructive" icon={Trash2} onClick={() => bulk.show({ action: 'purge', ids: deletedIds })}>
+            {t('common:trash.purge')}
+          </Button>
+        )}
+      </SelectionBar>
 
-      {/* Delete Confirm */}
-      <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
-        <AlertDialogContent className="max-w-[400px]">
-          <AlertDialogHeader>
-            <AlertDialogTitle className="flex items-center gap-2">
-              <Trash2 className="size-5 text-destructive" /> {t('confirm.softTitle')}
-            </AlertDialogTitle>
-            <AlertDialogDescription className="text-sm">
-              <Trans
-                t={t}
-                i18nKey="confirm.softBody"
-                values={{ name: toDelete?.name ?? '' }}
-                components={{ b: <span className="font-medium text-foreground" /> }}
-              />
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t('common:actions.cancel')}</AlertDialogCancel>
-            <AlertDialogAction onClick={confirmDel} className="bg-destructive text-destructive-foreground hover:bg-destructive/90 gap-1.5">
-              <Trash2 className="size-4" /> {t('common:actions.delete')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      {/* Hard Delete Confirm */}
-      <AlertDialog open={hardDeleteOpen} onOpenChange={setHardDeleteOpen}>
-        <AlertDialogContent className="max-w-[420px]">
-          <AlertDialogHeader>
-            <AlertDialogTitle className="flex items-center gap-2">
-              <Trash2 className="size-5 text-destructive" /> {t('confirm.hardTitle')}
-            </AlertDialogTitle>
-            <AlertDialogDescription className="text-sm">
-              <Trans
-                t={t}
-                i18nKey="confirm.hardBody"
-                values={{ name: toHardDelete?.name ?? '' }}
-                components={{ b: <span className="font-medium text-foreground" /> }}
-              />
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t('common:actions.cancel')}</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={confirmHardDel}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90 gap-1.5"
-            >
-              <Trash2 className="size-4" /> {t('confirm.deletePermanently')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      {/* Bulk Group Action */}
-      <AlertDialog open={bulkActionOpen} onOpenChange={setBulkActionOpen}>
-        <AlertDialogContent className="max-w-[400px]">
-          <AlertDialogHeader>
-            <AlertDialogTitle className="flex items-center gap-2">
-              {bulkActionType === 'restore' ? (
-                <RotateCcw className="size-5 text-green-600" />
-              ) : (
-                <Trash2 className="size-5 text-destructive" />
-              )}
-              {bulkActionType === 'hard-delete'
-                ? t('confirm.bulkHardTitle', { count: selectedDeletedIds.length })
-                : bulkActionType === 'restore'
-                  ? t('confirm.bulkRestoreTitle', { count: selectedDeletedIds.length })
-                  : t('confirm.bulkDeleteTitle', { count: selectedActiveIds.length })}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {bulkActionType === 'hard-delete'
-                ? t('confirm.bulkHardBody')
-                : bulkActionType === 'restore'
-                  ? t('confirm.bulkRestoreBody')
-                  : t('confirm.bulkDeleteBody')}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t('common:actions.cancel')}</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={confirmBulkAction}
-              disabled={bulkDeleteMut.isPending || bulkHardDeleteMut.isPending || bulkRestoreMut.isPending}
-              className={bulkActionType === 'restore'
-                ? 'bg-green-600 text-white hover:bg-green-700 gap-1.5'
-                : 'bg-destructive text-destructive-foreground hover:bg-destructive/90 gap-1.5'}
-            >
-              {bulkActionType === 'restore' ? <RotateCcw className="size-4" /> : <Trash2 className="size-4" />}
-              {bulkActionType === 'hard-delete'
-                ? t('confirm.deletePermanently')
-                : bulkActionType === 'restore'
-                  ? t('confirm.restore')
-                  : t('common:actions.delete')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      {/* Camera Barcode scanners */}
-      {(scanOpen || bcUpdateOpen || packScanOpen) && (
-        <Suspense fallback={null}>
-          {scanOpen && (
-            <POSCameraScanner
-              open={scanOpen}
-              onOpenChange={setScanOpen}
-              onBarcodeDetected={handleSearchBarcode}
-              feedbackMessage={scanFeedback}
-              feedbackType={scanFeedbackType}
-            />
-          )}
-          {bcUpdateOpen && (
-            <POSCameraScanner
-              open={bcUpdateOpen}
-              onOpenChange={setBcUpdateOpen}
-              onBarcodeDetected={handleBcUpdateDetected}
-              feedbackMessage={bcUpdateFeedback}
-              feedbackType={bcUpdateFeedbackType}
-            />
-          )}
-          {packScanOpen && (
-            <POSCameraScanner
-              open={packScanOpen}
-              onOpenChange={setPackScanOpen}
-              onBarcodeDetected={handlePackScanBarcode}
-              feedbackMessage={packScanFeedback}
-              feedbackType={packScanFeedbackType}
-            />
-          )}
-        </Suspense>
+      {details.data && (
+        <ProductDetailsDialog
+          key={`details-${details.key}`}
+          open={details.open}
+          onOpenChange={details.setOpen}
+          product={details.data}
+          canEdit={canEdit}
+          onEdit={actions.onEdit}
+          onScanBarcode={setScanTarget}
+          onRestore={restore}
+        />
       )}
-
-      {/* WC Sync */}
-      {/* In-page help */}
-      <ResponsiveSheet
-        open={helpOpen}
-        onOpenChange={setHelpOpen}
-        title={t('help.title')}
-        description={t('help.description')}
-        className="sm:max-w-2xl"
-        footer={
-          <Button onClick={() => setHelpOpen(false)} className="flex-1 sm:flex-none">
-            {t('help.gotIt')}
-          </Button>
-        }
-      >
-        <div className="space-y-5 py-2 text-sm leading-relaxed">
-          {/* Header buttons */}
-          <section>
-            <h3 className="mb-2 flex items-center gap-2 font-medium">
-              <Package className="size-4 text-muted-foreground" />
-              {t('help.toolbar.title')}
-            </h3>
-            <ul className="space-y-2 pl-1 text-muted-foreground">
-              {(['add', 'scan', 'deleted', 'sync', 'export', 'import', 'refresh'] as const).map(item => (
-                <li key={item}>
-                  <Trans t={t} i18nKey={`help.toolbar.${item}`} components={HELP_TAGS} />
-                </li>
-              ))}
-            </ul>
-          </section>
-
-          {/* Search & filters */}
-          <section>
-            <h3 className="mb-2 flex items-center gap-2 font-medium">
-              <Search className="size-4 text-muted-foreground" />
-              {t('help.search.title')}
-            </h3>
-            <ul className="space-y-2 pl-1 text-muted-foreground">
-              {(['box', 'panel', 'clear'] as const).map(item => (
-                <li key={item}>
-                  <Trans t={t} i18nKey={`help.search.${item}`} components={HELP_TAGS} />
-                </li>
-              ))}
-            </ul>
-          </section>
-
-          {/* Row actions */}
-          <section>
-            <h3 className="mb-2 flex items-center gap-2 font-medium">
-              <MoreVertical className="size-4 text-muted-foreground" />
-              {t('help.rows.title')}
-            </h3>
-            <ul className="space-y-2 pl-1 text-muted-foreground">
-              {(['view', 'edit', 'delete'] as const).map(item => (
-                <li key={item}>
-                  <Trans t={t} i18nKey={`help.rows.${item}`} components={HELP_TAGS} />
-                </li>
-              ))}
-            </ul>
-          </section>
-
-          {/* Bulk actions */}
-          <section>
-            <h3 className="mb-2 flex items-center gap-2 font-medium">
-              <Check className="size-4 text-muted-foreground" />
-              {t('help.bulk.title')}
-            </h3>
-            <ul className="space-y-2 pl-1 text-muted-foreground">
-              <li>{t('help.bulk.select')}</li>
-              <li>
-                <Trans t={t} i18nKey="help.bulk.toolbar" components={HELP_TAGS} />
-                <ul className="mt-1.5 list-disc space-y-1 pl-5">
-                  {(['status', 'delete', 'deleted'] as const).map(item => (
-                    <li key={item}>
-                      <Trans t={t} i18nKey={`help.bulk.${item}`} components={HELP_TAGS} />
-                    </li>
-                  ))}
-                </ul>
-              </li>
-            </ul>
-          </section>
-
-          {/* CSV recipe */}
-          <section>
-            <h3 className="mb-2 flex items-center gap-2 font-medium">
-              <FileText className="size-4 text-muted-foreground" />
-              {t('help.csv.title')}
-            </h3>
-            <ol className="list-decimal space-y-2 pl-5 text-muted-foreground">
-              {(['step1', 'step2', 'step3', 'step4', 'step5'] as const).map(step => (
-                <li key={step}>
-                  <Trans t={t} i18nKey={`help.csv.${step}`} components={HELP_TAGS} />
-                </li>
-              ))}
-            </ol>
-            <p className="mt-2 text-xs text-muted-foreground">
-              <Trans
-                t={t}
-                i18nKey="help.csv.columns"
-                values={{ columns: CSV_COLUMNS }}
-                components={HELP_TAGS}
-              />
-            </p>
-          </section>
-
-          <section className="rounded-md border border-amber-300/50 bg-amber-50/60 p-3 dark:border-amber-500/30 dark:bg-amber-500/10">
-            <p className="flex items-start gap-2 text-xs">
-              <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
-              <span className="text-amber-900 dark:text-amber-200">
-                <Trans t={t} i18nKey="help.csv.warning" components={HELP_TAGS} />
-              </span>
-            </p>
-          </section>
-        </div>
-      </ResponsiveSheet>
-
-      {/* CSV Import */}
-      <ResponsiveSheet
-        open={importOpen}
-        onOpenChange={open => {
-          setImportOpen(open);
-          if (!open) { setImportFile(null); setImportResult(null); }
-        }}
-        title={t('import.title')}
-        description={t('import.description')}
-        className="sm:max-w-lg"
-        footer={<>
-          <Button variant="outline" onClick={() => setImportOpen(false)} className="flex-1 sm:flex-none">
-            {importResult ? t('common:actions.close') : t('common:actions.cancel')}
-          </Button>
-          {!importResult && (
-            <Button
-              onClick={handleImportCSV}
-              disabled={!importFile || importMut.isPending}
-              className="flex-1 sm:flex-none gap-1.5"
-            >
-              {importMut.isPending && <Loader2 className="size-4 animate-spin" />}
-              {t('common:actions.upload')}
-            </Button>
-          )}
-        </>}
-      >
-        <div className="space-y-4 py-2 text-sm">
-          {/* Schema hint — the columns the backend recognises. */}
-          <div className="rounded-md border bg-muted/30 p-3 text-xs">
-            <p className="font-medium text-foreground">{t('import.format')}</p>
-            <p className="mt-1 text-muted-foreground">
-              <Trans t={t} i18nKey="import.formatBody" components={HELP_TAGS} />
-            </p>
-            <p className="mt-1.5 font-mono text-[11px] text-muted-foreground break-all">
-              {CSV_COLUMNS}
-            </p>
-            <p className="mt-1.5 text-muted-foreground">
-              <Trans t={t} i18nKey="import.tip" components={HELP_TAGS} />
-            </p>
-          </div>
-
-          {/* File picker — keep simple, native input gives drag/drop on macOS+Win. */}
-          {!importResult && (
-            <div className="space-y-2">
-              <Label className="text-sm">{t('import.file')}</Label>
-              <Input
-                type="file"
-                accept=".csv,text/csv"
-                onChange={e => setImportFile(e.target.files?.[0] ?? null)}
-                disabled={importMut.isPending}
-              />
-              {importFile && (
-                <p className="text-xs text-muted-foreground">
-                  {importFile.name} · {t('form.fileSize', { size: (importFile.size / 1024).toFixed(1) })}
-                </p>
-              )}
-            </div>
-          )}
-
-          {/* Result panel — shown after the upload completes. */}
-          {importResult && (
-            <div className="space-y-3">
-              <div className="grid grid-cols-3 gap-2">
-                <div className="rounded-md border bg-emerald-500/10 p-3 text-center">
-                  <FileCheck2 className="mx-auto size-4 text-emerald-600" />
-                  <p className="mt-1 text-xs font-medium text-emerald-700">{t('import.created')}</p>
-                  <p className="text-lg font-semibold text-emerald-700 tabular-nums">{importResult.created}</p>
-                </div>
-                <div className="rounded-md border bg-sky-500/10 p-3 text-center">
-                  <RefreshCw className="mx-auto size-4 text-sky-600" />
-                  <p className="mt-1 text-xs font-medium text-sky-700">{t('import.updated')}</p>
-                  <p className="text-lg font-semibold text-sky-700 tabular-nums">{importResult.updated}</p>
-                </div>
-                <div className="rounded-md border bg-amber-500/10 p-3 text-center">
-                  <FileWarning className="mx-auto size-4 text-amber-600" />
-                  <p className="mt-1 text-xs font-medium text-amber-700">{t('import.skipped')}</p>
-                  <p className="text-lg font-semibold text-amber-700 tabular-nums">{importResult.skipped}</p>
-                </div>
-              </div>
-
-              {importResult.errors.length > 0 && (
-                <div className="space-y-1.5">
-                  <p className="text-xs font-medium text-muted-foreground">
-                    {t('import.issues', { value: importResult.errors.length })}
-                  </p>
-                  <div className="max-h-48 overflow-y-auto rounded-md border divide-y text-xs">
-                    {importResult.errors.map((e, idx) => (
-                      <div key={idx} className="flex items-start gap-2 p-2">
-                        <Badge variant="secondary" className="shrink-0 tabular-nums">
-                          {t('import.row', { row: e.row })}
-                        </Badge>
-                        <span className="text-muted-foreground">{e.message}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      </ResponsiveSheet>
-
-      <ResponsiveSheet open={syncOpen} onOpenChange={setSyncOpen} title={t('sync.title')} description={t('sync.description')} className="sm:max-w-md"
-        footer={<>
-          <Button variant="outline" onClick={doPreview} disabled={!syncCh || previewMut.isPending} className="flex-1 sm:flex-none gap-1.5">
-            {previewMut.isPending && <Loader2 className="size-4 animate-spin" />} {t('sync.preview')}
-          </Button>
-          <Button onClick={doSync} disabled={!syncCh || syncMut.isPending} className="flex-1 sm:flex-none gap-1.5">
-            {syncMut.isPending && <Loader2 className="size-4 animate-spin" />} {t('sync.syncAll')}
-          </Button>
-        </>}>
-        <div className="py-4">
-          <Label className="text-sm mb-2 block">{t('sync.salesChannel')}</Label>
-          <Select value={syncCh} onValueChange={setSyncCh}>
-            <SelectTrigger><SelectValue placeholder={t('sync.selectChannel')} /></SelectTrigger>
-            <SelectContent>{wcCh.map(c => <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>)}</SelectContent>
-          </Select>
-        </div>
-      </ResponsiveSheet>
-
-      {/* WC Preview */}
-      <ResponsiveSheet open={prevOpen} onOpenChange={setPrevOpen} title={t('preview.title')}
-        description={t('preview.description', {
-          channel: prevData?.sales_channel_name ?? '',
-          count: prevData?.total_count ?? 0,
-          newCount: prevData?.new_count ?? 0,
-        })} className="sm:max-w-2xl"
-        footer={<>
-          <Button variant="outline" onClick={doSyncAllPrev} disabled={syncMut.isPending} className="flex-1 sm:flex-none">{t('sync.syncAll')}</Button>
-          <Button onClick={doSyncSel} disabled={!selWc.length || syncSelMut.isPending} className="flex-1 sm:flex-none">{t('preview.syncSelected', { count: selWc.length })}</Button>
-        </>}>
-        <div className="space-y-3 py-2">
-          <div className="flex gap-2 text-xs">
-            <Button size="sm" variant="outline" className="h-7" onClick={() => prevData && setSelWc(prevData.products.map(p => p.wc_id))}>{t('common:actions.selectAll')}</Button>
-            <Button size="sm" variant="outline" className="h-7" onClick={() => setSelWc([])}>{t('preview.clear')}</Button>
-            <span className="text-muted-foreground self-center ml-auto">{t('selection.count', { count: selWc.length })}</span>
-          </div>
-          <div className="border rounded-lg max-h-[45vh] overflow-y-auto divide-y">
-            {prevData?.products.map(p => (
-              <div key={p.wc_id} className="flex items-center gap-3 p-2.5 hover:bg-muted/50 transition-colors">
-                <Checkbox checked={selWc.includes(p.wc_id)} onCheckedChange={() => setSelWc(s => s.includes(p.wc_id) ? s.filter(x => x !== p.wc_id) : [...s, p.wc_id])} />
-                <Thumbnail src={p.image} width={36} className="size-9 rounded object-cover shrink-0" fallback={null} />
-                <div className="min-w-0 flex-1">
-                  <p className="font-medium text-sm truncate">{p.name}</p>
-                  <p className="text-xs text-muted-foreground">{p.sku || t('preview.noSku')} · {p.price} TND</p>
-                </div>
-                {p.exists_locally
-                  ? <Badge variant="secondary" className="text-xs shrink-0"><Check className="size-3 mr-1" />{t('preview.exists')}</Badge>
-                  : <Badge className="text-xs bg-green-600 shrink-0">{t('preview.new')}</Badge>}
-              </div>
-            ))}
-          </div>
-        </div>
-      </ResponsiveSheet>
-    </div>
+      <ProductFormDialog
+        key={`form-${editor.key}`}
+        open={editor.open}
+        onOpenChange={editor.setOpen}
+        initial={editor.data}
+        activeBrandId={activeBrandId}
+        brands={brands}
+        categories={categories}
+        onScanBarcode={setScanTarget}
+      />
+      <DeleteDialog
+        open={removal.open}
+        onOpenChange={removal.setOpen}
+        title={t('confirm.deleteTitle', { name: removal.data?.name ?? '' })}
+        inTrash={removal.data?.is_deleted}
+        canTrash
+        canPurge={false}
+        busy={deleteMut.isPending || hardDeleteMut.isPending}
+        onTrash={() => remove(false)}
+        onPurge={() => remove(true)}
+      />
+      <ConfirmDialog
+        open={bulk.open}
+        onOpenChange={bulk.setOpen}
+        title={t(bulkTexts.title, { count: bulk.data.ids.length })}
+        description={t(bulkTexts.body)}
+        confirmLabel={t(bulkTexts.label)}
+        icon={bulkTexts.icon}
+        destructive={bulk.data.action === 'purge'}
+        busy={bulkMuts[bulk.data.action].isPending}
+        onConfirm={runBulk}
+      />
+      {scanOpen && <BarcodeScanner onClose={() => setScanOpen(false)} onScan={openByBarcode} />}
+      {scanTarget && <BarcodeScanner onClose={() => setScanTarget(null)} onScan={assignBarcode} />}
+      <ImportDialog key={`import-${importer.key}`} open={importer.open} onOpenChange={importer.setOpen} />
+      <ProductSyncDialog
+        key={`sync-${syncer.key}`}
+        open={syncer.open}
+        onOpenChange={syncer.setOpen}
+        channels={wooChannels}
+      />
+      <HelpDialog open={helpOpen} onOpenChange={setHelpOpen} />
+    </Page>
   );
 }

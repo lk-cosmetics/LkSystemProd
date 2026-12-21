@@ -1,5 +1,6 @@
 import i18n from '@/i18n';
-import { formatDt, type PartnerDocType } from '@/services/partner.service';
+import type { DocumentBulkAction, PartnerBulkAction, PartnerDocType } from '@/services/partner.service';
+import { formatMoney } from '@/utils/money';
 
 /** The `partners:copy.<kind>` branch that holds the wording of a document type. */
 export type CopyKind = 'purchase' | 'sale';
@@ -10,10 +11,14 @@ export const copyKind = (docType: PartnerDocType): CopyKind => (docType === 'PUR
  * Wording of one document type. The texts are getters: they are read in the
  * current interface language each time a screen renders them.
  */
-function wording<K extends 'supplier' | 'customer'>(kind: CopyKind, partnerKind: K, managePermission: string) {
+function wording<K extends 'supplier' | 'customer'>(kind: CopyKind, partnerKind: K, permissions: {
+  managePermission: string;
+  trashPermission: string;
+  deletePermission: string;
+}) {
   return {
     partnerKind,
-    managePermission,
+    ...permissions,
     get title() { return i18n.t(`partners:copy.${kind}.title`); },
     get description() { return i18n.t(`partners:copy.${kind}.description`); },
     get single() { return i18n.t(`partners:copy.${kind}.single`); },
@@ -33,11 +38,17 @@ function wording<K extends 'supplier' | 'customer'>(kind: CopyKind, partnerKind:
 
 /** Wording that differs between purchases and wholesale sales. */
 export const DOCUMENT_COPY = {
-  PURCHASE: wording('purchase', 'supplier', 'manage_purchases'),
-  SALE: wording('sale', 'customer', 'manage_wholesale_sales'),
+  PURCHASE: wording('purchase', 'supplier', {
+    managePermission: 'manage_purchases',
+    trashPermission: 'soft_delete_purchases',
+    deletePermission: 'delete_purchases',
+  }),
+  SALE: wording('sale', 'customer', {
+    managePermission: 'manage_wholesale_sales',
+    trashPermission: 'soft_delete_wholesale_sales',
+    deletePermission: 'delete_wholesale_sales',
+  }),
 } satisfies Record<PartnerDocType, Record<string, string>>;
-
-export type DocumentCopy = (typeof DOCUMENT_COPY)[PartnerDocType];
 
 /** What validating does, said before it is done: stock, debt, and no way back but cancelling. */
 export function validationNotice(docType: PartnerDocType, { warehouse, net, partner }: {
@@ -46,8 +57,19 @@ export function validationNotice(docType: PartnerDocType, { warehouse, net, part
   partner: string;
 }) {
   const kind = copyKind(docType);
-  const amount = formatDt(net);
+  const amount = formatMoney(net);
   return warehouse
     ? i18n.t(`partners:copy.${kind}.notice`, { warehouse, amount, partner })
     : i18n.t(`partners:copy.${kind}.noticeNoStock`, { amount, partner });
 }
+
+/** What a group action did, in `partners:bulk`. */
+export const BULK_DONE = {
+  trash: 'trashed',
+  restore: 'restored',
+  delete: 'purged',
+  activate: 'activated',
+  deactivate: 'deactivated',
+  validate: 'validated',
+  cancel: 'cancelled',
+} as const satisfies Record<PartnerBulkAction | DocumentBulkAction, string>;

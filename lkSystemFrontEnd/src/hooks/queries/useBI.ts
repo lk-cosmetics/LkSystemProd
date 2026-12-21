@@ -15,8 +15,6 @@ import { useQuery, type QueryKey } from '@tanstack/react-query';
 
 import {
   biService,
-  type BIBrand,
-  type BICompany,
   type BIFilters,
   type BIPeriod,
   type BISalesChannelChart,
@@ -80,24 +78,6 @@ const POLLING_DEFAULTS = {
   // the new key is loading so the table doesn't collapse to a skeleton.
   placeholderData: <T,>(prev: T | undefined) => prev,
 };
-
-export function useCompaniesQuery(enabled = true) {
-  return useQuery<BICompany[]>({
-    queryKey: biKeys.companies(),
-    queryFn: () => biService.getCompanies(),
-    enabled,
-    staleTime: 5 * 60_000,
-  });
-}
-
-export function useBrandsQuery(companyId?: number | null, enabled = true) {
-  return useQuery<BIBrand[]>({
-    queryKey: biKeys.brands(companyId ?? null),
-    queryFn: () => biService.getBrands(companyId ?? undefined),
-    enabled,
-    staleTime: 5 * 60_000,
-  });
-}
 
 export function useDashboardSummaryQuery(filters: BIFilters, enabled = true) {
   return useQuery<BISummary>({

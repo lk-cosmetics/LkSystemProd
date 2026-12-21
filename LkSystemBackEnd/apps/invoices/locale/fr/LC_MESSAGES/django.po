@@ -1,0 +1,49 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: LkSystem\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-21 16:34+0000\n"
+"PO-Revision-Date: 2026-12-21 17:40+0100\n"
+"Last-Translator: LK System\n"
+"Language-Team: French\n"
+"Language: fr\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+#: serializers.py
+msgid "Invoice year must be valid and the serial must be at least 1."
+msgstr "L'année de la facture doit être valide et le numéro d'ordre au moins égal à 1."
+
+#: serializers.py
+msgid "This brand is not one of yours."
+msgstr "Cette marque ne fait pas partie des vôtres."
+
+#: serializers.py
+msgid "Choose a brand."
+msgstr "Choisissez une marque."
+
+#: services.py
+msgid "The invoice number year must match the invoice date year."
+msgstr "L'année du numéro de facture doit être celle de la date de facture."
+
+#: services.py
+msgid "This invoice number is already used by another invoice."
+msgstr "Ce numéro est déjà utilisé par une autre facture."
+
+#: services.py
+msgid "Add at least one line."
+msgstr "Ajoutez au moins une ligne."
+
+#: services.py
+msgid "The discount cannot be more than the total of the lines."
+msgstr "La remise ne peut pas dépasser le total des lignes."
+
+#: views.py
+msgid "Select a company workspace first."
+msgstr "Sélectionnez d'abord une société."
+
+#: views.py
+msgid "Not found."
+msgstr "Introuvable."

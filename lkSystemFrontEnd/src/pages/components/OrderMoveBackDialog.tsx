@@ -7,16 +7,15 @@
  */
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ArrowRight, Loader2, ShieldAlert } from 'lucide-react';
+import { ArrowRight, ShieldAlert } from 'lucide-react';
 import i18n from '@/i18n';
 
+import { AppDialog } from '@/components/common/AppDialog';
 import { Button } from '@/components/ui/button';
-import {
-  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
-} from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import type { OrderStatus } from '@/types';
+import { FormField } from '@/components/common/FormField';
 import { OrderStatusBadge, orderStatusLabel } from './orderStatusBadges';
 
 // Mirrors the backend ALLOWED_MANUAL_TRANSITIONS (the server re-validates;
@@ -103,78 +102,70 @@ export function OrderMoveBackDialog({
   };
 
   return (
-    <Dialog open={!!order} onOpenChange={open => { if (!submitting) onOpenChange(open); }}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <ShieldAlert className="size-5 text-amber-600" /> {t('moveBack.title', { action: title, number: order?.order_number ?? '' })}
-          </DialogTitle>
-          <DialogDescription>
-            {t('moveBack.description')}
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="space-y-4">
-          {targets.length > 1 && (
-            <div className="space-y-1.5">
-              <Label className="text-xs font-medium">{t('moveBack.moveToLabel')}</Label>
-              <div className="flex flex-wrap gap-2">
-                {targets.map(t => (
-                  <Button
-                    key={t}
-                    type="button"
-                    size="sm"
-                    variant={t === target ? 'default' : 'outline'}
-                    aria-pressed={t === target}
-                    onClick={() => setTarget(t)}
-                    disabled={submitting}
-                  >
-                    {orderStatusLabel(t)}
-                  </Button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {order && target && (
-            <div className="space-y-2 rounded-lg border bg-muted/30 p-3">
-              <div className="flex flex-wrap items-center gap-2 text-sm">
-                <OrderStatusBadge status={order.status} label={order.status_display} />
-                <ArrowRight className="size-4 text-muted-foreground" aria-hidden />
-                <OrderStatusBadge status={target} />
-              </div>
-              {consequence && <p className="text-xs leading-relaxed text-muted-foreground">{consequence}</p>}
-            </div>
-          )}
-
+    <AppDialog
+      open={!!order}
+      onOpenChange={onOpenChange}
+      size="sm"
+      busy={submitting}
+      title={t('moveBack.title', { action: title, number: order?.order_number ?? '' })}
+      description={t('moveBack.description')}
+      footer={
+        <>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={submitting}>
+            {t('moveBack.keep')}
+          </Button>
+          <Button icon={ShieldAlert} loading={submitting} onClick={submit} disabled={submitting || !target || !reasonOk}>
+            {target ? t('moveBack.moveTo', { status: orderStatusLabel(target) }) : t('common:actions.confirm')}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        {targets.length > 1 && (
           <div className="space-y-1.5">
-            <Label htmlFor="move-back-reason" className="text-xs font-medium">
-              {t('moveBack.reason')} <span className="text-red-500">*</span>
-            </Label>
+            <Label>{t('moveBack.moveToLabel')}</Label>
+            <div className="flex flex-wrap gap-2">
+              {targets.map(status => (
+                <Button
+                  key={status}
+                  size="sm"
+                  className="max-sm:h-10"
+                  variant={status === target ? 'default' : 'outline'}
+                  aria-pressed={status === target}
+                  onClick={() => setTarget(status)}
+                  disabled={submitting}
+                >
+                  {orderStatusLabel(status)}
+                </Button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {order && target && (
+          <div className="space-y-2 rounded-lg border bg-muted/30 p-3">
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <OrderStatusBadge status={order.status} label={order.status_display} />
+              <ArrowRight className="size-4 text-muted-foreground" aria-hidden />
+              <OrderStatusBadge status={target} />
+            </div>
+            {consequence && <p className="text-sm text-muted-foreground">{consequence}</p>}
+          </div>
+        )}
+
+        <FormField required label={t('moveBack.reason')} hint={!reasonOk && reason.length > 0 && t('moveBack.reasonTooShort')}>
+          {id => (
             <Textarea
-              id="move-back-reason"
+              id={id}
               rows={3}
               value={reason}
               onChange={e => setReason(e.target.value)}
               placeholder={t('moveBack.reasonPlaceholder')}
               disabled={submitting}
             />
-            {!reasonOk && reason.length > 0 && (
-              <p className="text-xs text-muted-foreground">{t('moveBack.reasonTooShort')}</p>
-            )}
-          </div>
-        </div>
-
-        <DialogFooter className="gap-2 sm:gap-2">
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={submitting}>
-            {t('moveBack.keep')}
-          </Button>
-          <Button onClick={submit} disabled={submitting || !target || !reasonOk} className="gap-1.5">
-            {submitting ? <Loader2 className="size-4 animate-spin" /> : <ShieldAlert className="size-4" />}
-            {target ? t('moveBack.moveTo', { status: orderStatusLabel(target) }) : t('common:actions.confirm')}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+          )}
+        </FormField>
+      </div>
+    </AppDialog>
   );
 }

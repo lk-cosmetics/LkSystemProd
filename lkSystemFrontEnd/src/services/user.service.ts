@@ -23,6 +23,7 @@ export interface UserFilters {
   current_company?: number;
   ordering?: string;
   page?: number;
+  page_size?: number;
 }
 
 class UserService {
@@ -41,6 +42,7 @@ class UserService {
       params.append('current_company', filters.current_company.toString());
     if (filters?.ordering) params.append('ordering', filters.ordering);
     if (filters?.page) params.append('page', filters.page.toString());
+    if (filters?.page_size) params.append('page_size', filters.page_size.toString());
 
     const response = await apiClient.get<PaginatedResponse<UserListItem>>(
       `${AUTH_CONFIG.USER_ENDPOINT}?${params.toString()}`

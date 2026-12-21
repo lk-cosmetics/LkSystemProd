@@ -165,8 +165,6 @@ const partners = {
   /** Words shared by several partner screens. */
   ui: {
     settled: 'Settled',
-    loadErrorTitle: 'Could not load this list',
-    pages: 'Pages',
     opening: 'Opening…',
     openingBalance: 'Opening balance',
     noStockMovement: 'No stock movement',
@@ -184,13 +182,37 @@ const partners = {
     nothingPastDue: 'Nothing past its due date',
     overdueAmount: '{{amount}} overdue',
   },
-  pager: {
-    supplier_one: '{{count}} supplier',
-    supplier_other: '{{count}} suppliers',
-    customer_one: '{{count}} customer',
-    customer_other: '{{count}} customers',
-    document_one: '{{count}} document',
-    document_other: '{{count}} documents',
+  /** One action on one or several rows. */
+  bulk: {
+    activate: 'Activate',
+    deactivate: 'Deactivate',
+    trashed_one: '{{count}} moved to the trash.',
+    trashed_other: '{{count}} moved to the trash.',
+    restored_one: '{{count}} restored.',
+    restored_other: '{{count}} restored.',
+    purged_one: '{{count}} deleted permanently.',
+    purged_other: '{{count}} deleted permanently.',
+    activated_one: '{{count}} activated.',
+    activated_other: '{{count}} activated.',
+    deactivated_one: '{{count}} deactivated.',
+    deactivated_other: '{{count}} deactivated.',
+    validated_one: '{{count}} validated.',
+    validated_other: '{{count}} validated.',
+    cancelled_one: '{{count}} cancelled.',
+    cancelled_other: '{{count}} cancelled.',
+    deleteOne: 'Delete {{name}}?',
+    deletePartners_one: 'Delete {{count}} partner?',
+    deletePartners_other: 'Delete {{count}} partners?',
+    deletePartnersHint: 'A partner with drafts or unpaid documents stays. Permanently: only a partner without any document.',
+    deleteDocuments_one: 'Delete {{count}} document?',
+    deleteDocuments_other: 'Delete {{count}} documents?',
+    deleteDocumentsHint: 'Only drafts and cancelled documents can be deleted. Cancel a validated document first. The number of a deleted document is not given again.',
+    validateTitle_one: 'Validate {{count}} draft?',
+    validateTitle_other: 'Validate {{count}} drafts?',
+    validateBody: 'Each one gets its number and moves its stock. After this it can no longer be edited, only cancelled.',
+    cancelTitle_one: 'Cancel {{count}} document?',
+    cancelTitle_other: 'Cancel {{count}} documents?',
+    cancelBody: 'Their stock movements are undone. A document with payments stays until its payments are cancelled.',
   },
   /** Why the lines of a document cannot be saved. */
   lineProblem: {
@@ -287,7 +309,7 @@ const partners = {
     inStock_one: '{{count}} in stock',
     inStock_other: '{{count}} in stock',
   },
-  /** A document in its side sheet. */
+  /** A document in its popup. */
   sheet: {
     loading: 'The document is loading.',
     actionFailed: 'This action failed.',
@@ -304,10 +326,6 @@ const partners = {
     paymentCancelledReason: 'cancelled: {{reason}}',
     justificatifsHint: 'Photos and PDFs kept with this document.',
     facture: 'Facture',
-    deleteDraft: 'Delete draft',
-    deleteDraftTitle: 'Delete this draft?',
-    deleteDraftBody: 'The draft for {{partner}} and its justificatifs are removed. Nothing had moved in the stock.',
-    draftDeleted: 'Draft deleted.',
     cancelTitle: 'Cancel {{number}}?',
     noStockMoved: 'No stock had moved.',
     paymentsFirst: 'Payments must be cancelled first if there are any.',
@@ -334,7 +352,7 @@ const partners = {
     number: 'Number',
     bank: 'Bank',
   },
-  /** A partner's account in its side sheet. */
+  /** A partner's account in its popup. */
   account: {
     statementFailed: 'Could not load the statement.',
     loading: 'The account is loading.',
@@ -445,10 +463,7 @@ const partners = {
     toCash_other: '{{count}} to cash',
     noneDue: 'None due',
     searchPlaceholder: 'Name, phone, city, M/F',
-    searchLabel: 'Search partners',
     showDeactivated: 'Show deactivated',
-    noMatch: 'No match',
-    noMatchBody: 'Nobody matches “{{search}}”. Try a phone number or part of the name.',
     noSupplier: 'No supplier yet',
     noCustomer: 'No wholesale customer yet',
     noSupplierBody: 'Add the companies you buy from. Their purchases, payments and what we owe them are tracked here.',
@@ -468,10 +483,6 @@ const partners = {
     ofWhichOverdue: 'Of which overdue',
     seeThem: 'See them',
     show: 'Show',
-    searchLabel: 'Search documents',
-    nothingHere: 'Nothing here',
-    noMatch: 'No document matches this filter.',
-    showAll: 'Show all',
   },
 };
 

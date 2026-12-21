@@ -1,16 +1,22 @@
 /**
  * Purchases (from suppliers) and wholesale sales (to customers): one screen,
- * two document types. The list leads; a row opens the document in a side
- * sheet (`?doc=12`); creating or editing a draft takes the whole page
- * (`?edit=new`, `?edit=12`).
+ * two document types. The list leads; a row opens the document in a popup
+ * (`?doc=12`); creating or editing a draft takes the whole page (`?edit=new`,
+ * `?edit=12`).
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router-dom';
-import { FileText, Loader2, Plus, RefreshCw, Search, Truck } from 'lucide-react';
+import { Ban, CheckCircle2, FileText, Loader2, Plus, RotateCcw, Trash2, Truck } from 'lucide-react';
 import { toast } from 'sonner';
+import { Page } from '@/components/common/Page';
+import { ConfirmDialog } from '@/components/common/ConfirmDialog';
+import { DeleteDialog } from '@/components/common/DeleteDialog';
+import { ListMessage } from '@/components/common/ListMessage';
+import { PageHeader } from '@/components/common/PageHeader';
+import { SelectionBar } from '@/components/common/SelectionBar';
+import { ServerList } from '@/components/common/ServerList';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import {
   DocumentEditor,
   editorStateFrom,
@@ -19,20 +25,21 @@ import {
   type EditorState,
 } from '@/components/partners/DocumentEditor';
 import { DocumentList } from '@/components/partners/DocumentList';
-import { DocumentSheet } from '@/components/partners/DocumentSheet';
-import { DOCUMENT_COPY, copyKind } from '@/components/partners/documentCopy';
-import { TaxSettingsSheet } from '@/components/partners/TaxSettingsSheet';
-import { EmptyState, Figure, ListSkeleton, LoadError, Pager, Segmented } from '@/components/partners/partner-ui';
+import { DocumentDialog } from '@/components/partners/DocumentDialog';
+import { BULK_DONE, DOCUMENT_COPY, copyKind } from '@/components/partners/documentCopy';
+import { TaxSettingsDialog } from '@/components/partners/TaxSettingsDialog';
+import { Figure, ReasonField, Segmented } from '@/components/partners/partner-ui';
 import { num } from '@/components/partners/format';
 import { usePartnerSettings } from '@/components/partners/usePartnerSettings';
 import { panelId, useUrlPanel } from '@/components/partners/useUrlPanel';
 import { hasPermission } from '@/hooks/useAuth';
+import { useBulkAction } from '@/hooks/useBulkAction';
+import { useDialog } from '@/hooks/useDialog';
+import { useServerList, type ListQuery } from '@/hooks/useServerList';
 import i18n from '@/i18n';
-import { cn } from '@/lib/utils';
 import {
-  formatDt,
-  partnerApiError,
   partnerService,
+  type DocumentBulkAction,
   type DocumentListParams,
   type Partner,
   type PartnerAttachment,
@@ -42,8 +49,8 @@ import {
   type PartnerSummary,
 } from '@/services/partner.service';
 import { useAuthStore } from '@/store/authStore';
-
-const PAGE_SIZE = 25;
+import { apiErrorMessage } from '@/utils/apiError';
+import { formatMoney } from '@/utils/money';
 
 type View = 'all' | 'open' | 'overdue' | 'paid' | 'draft' | 'cancelled';
 
@@ -61,6 +68,9 @@ function viewParams(view: View): Partial<DocumentListParams> {
   }
 }
 
+/** The documents a confirmation is about; the name when there is only one. */
+const NO_ROWS = { ids: [] as number[], name: '' };
+
 interface EditorSession {
   key: string;
   state: EditorState;
@@ -76,7 +86,9 @@ export function PartnerDocumentsPage({ docType }: { docType: PartnerDocType }) {
   const isPurchase = docType === 'PURCHASE';
   const user = useAuthStore(state => state.user);
   const canManage = hasPermission(user, copy.managePermission);
-  const canPay = hasPermission(user, 'manage_partner_payments');
+  const canTrash = hasPermission(user, copy.trashPermission);
+  const canPurge = hasPermission(user, copy.deletePermission);
+  const canDelete = canTrash || canPurge;
   const canSeeBalances = hasPermission(user, 'view_partners');
   const canManageSettings = hasPermission(user, 'manage_partners');
 
@@ -85,61 +97,40 @@ export function PartnerDocumentsPage({ docType }: { docType: PartnerDocType }) {
   const editing = canManage && panel?.name === 'edit' ? panel.value : null;
   const docId = panel?.name === 'doc' ? panelId(panel.value) : null;
 
-  const [rows, setRows] = useState<PartnerDocument[]>([]);
-  const [count, setCount] = useState(0);
-  const [loaded, setLoaded] = useState(false);
-  const [fetching, setFetching] = useState(false);
-  const [loadError, setLoadError] = useState('');
-  const [page, setPage] = useState(1);
   const [view, setView] = useState<View>('all');
-  const [search, setSearch] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const fetchPage = useCallback((query: ListQuery) => partnerService.listDocuments({
+    ...query,
+    doc_type: docType,
+    // The trash is one list: the filter of the live documents does not apply.
+    ...(query.deleted ? {} : viewParams(view)),
+  }), [docType, view]);
+  const list = useServerList(`documents:${kind}`, fetchPage);
+  const { rows, selection, inTrash, paging, reload } = list;
+
   const [summary, setSummary] = useState<PartnerSummary | null>(null);
+  const loadSummary = useCallback(async () => {
+    // The list is useful without the balances, and says itself when the server cannot be reached.
+    if (canSeeBalances) setSummary(await partnerService.summary().catch(() => null));
+  }, [canSeeBalances]);
+  useEffect(() => {
+    void loadSummary();
+  }, [loadSummary]);
+  const refresh = () => {
+    void reload();
+    void loadSummary();
+  };
+
+  const { busy, run } = useBulkAction();
+  const deletion = useDialog(NO_ROWS);
+  const validation = useDialog(NO_ROWS);
+  const cancellation = useDialog(NO_ROWS);
+  const [cancelReason, setCancelReason] = useState('');
 
   const { settings, setSettings, loaded: settingsLoaded } = usePartnerSettings();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [editor, setEditor] = useState<EditorSession | null>(null);
   const [detail, setDetail] = useState<PartnerDocumentDetail | null>(null);
   const [detailError, setDetailError] = useState('');
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setDebouncedSearch(search.trim());
-      setPage(1);
-    }, 300);
-    return () => window.clearTimeout(timer);
-  }, [search]);
-
-  // Only the latest request may fill the list: a slow answer for the previous
-  // filter must not overwrite the one on screen.
-  const requestRef = useRef(0);
-  const load = useCallback(async () => {
-    const request = ++requestRef.current;
-    setFetching(true);
-    const params: DocumentListParams = { doc_type: docType, page, page_size: PAGE_SIZE, ...viewParams(view) };
-    if (debouncedSearch) params.search = debouncedSearch;
-    try {
-      const [list, totals] = await Promise.all([
-        partnerService.listDocuments(params),
-        canSeeBalances ? partnerService.summary().catch(() => null) : Promise.resolve(null),
-      ]);
-      if (request !== requestRef.current) return;
-      setRows(list.results);
-      setCount(list.count);
-      setSummary(totals);
-      setLoadError('');
-      setLoaded(true);
-    } catch (error) {
-      if (request !== requestRef.current) return;
-      setLoadError(partnerApiError(error, i18n.t('common:errors.network')));
-    } finally {
-      if (request === requestRef.current) setFetching(false);
-    }
-  }, [canSeeBalances, debouncedSearch, docType, page, view]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
 
   // `?doc=12`: open that document. What is already loaded shows at once and is refreshed.
   const loadDetail = useCallback(async (id: number, isStale: () => boolean = () => false) => {
@@ -148,7 +139,7 @@ export function PartnerDocumentsPage({ docType }: { docType: PartnerDocType }) {
       const doc = await partnerService.getDocument(id);
       if (!isStale()) setDetail(doc);
     } catch (error) {
-      if (!isStale()) setDetailError(partnerApiError(error, i18n.t('partners:documentsPage.openFailed')));
+      if (!isStale()) setDetailError(apiErrorMessage(error, { fallback: i18n.t('partners:documentsPage.openFailed'), label: false }));
     }
   }, []);
 
@@ -192,7 +183,7 @@ export function PartnerDocumentsPage({ docType }: { docType: PartnerDocType }) {
         });
       } catch (error) {
         if (stale) return;
-        toast.error(partnerApiError(error, i18n.t('partners:documentsPage.formFailed')));
+        toast.error(apiErrorMessage(error, { fallback: i18n.t('partners:documentsPage.formFailed'), label: false }));
         close();
       }
     })();
@@ -202,8 +193,29 @@ export function PartnerDocumentsPage({ docType }: { docType: PartnerDocType }) {
 
   const changeView = (next: View) => {
     setView(next);
-    setPage(1);
+    paging.setPage(1);
   };
+
+  const act = async (action: DocumentBulkAction, ids: number[], reason = '') => {
+    const done = await run(
+      () => partnerService.bulkDocuments(action, ids, reason),
+      count => t(`bulk.${BULK_DONE[action]}`, { count }),
+    );
+    [deletion, validation, cancellation].forEach(dialog => dialog.setOpen(false));
+    if (!done) return;
+    if ((action === 'trash' || action === 'delete') && docId !== null && ids.includes(docId)) close();
+    refresh();
+  };
+
+  // Each group action applies to the ticked documents whose status allows it.
+  const ticked = rows.filter(doc => selection.has(doc.id));
+  const drafts = ticked.filter(doc => doc.status === 'DRAFT');
+  const validated = ticked.filter(doc => doc.status === 'VALIDATED');
+  const deletable = ticked.filter(doc => doc.status !== 'VALIDATED');
+  const target = (docs: PartnerDocument[]) => ({
+    ids: docs.map(doc => doc.id),
+    name: docs.length === 1 ? docs[0].number || `${t(`copy.${kind}.draftTitle`)} · ${docs[0].partner_name}` : '',
+  });
 
   const owed = summary ? (isPurchase ? summary.payable : summary.receivable) : null;
   const overdue = summary ? (isPurchase ? summary.overdue_payable : summary.overdue_receivable) : null;
@@ -233,128 +245,180 @@ export function PartnerDocumentsPage({ docType }: { docType: PartnerDocType }) {
           onSaved={doc => {
             setDetail(doc);
             open('doc', doc.id);
-            void load();
+            refresh();
           }}
         />
-        <TaxSettingsSheet open={settingsOpen} onOpenChange={setSettingsOpen} settings={settings}
+        <TaxSettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} settings={settings}
           onSaved={setSettings} canEdit={canManageSettings} />
       </>
     );
   }
 
   return (
-    <div className="flex w-full flex-1 flex-col gap-4 px-4 pb-4 sm:gap-6 sm:p-6 lg:px-8">
-      <header className="flex items-center justify-between gap-4 sm:items-end">
-        <div className="min-w-0">
-          <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">{copy.title}</h1>
-          <p className="mt-1 hidden max-w-2xl text-sm text-muted-foreground sm:block">{copy.description}</p>
-        </div>
-        {canManage && (
-          <Button className="shrink-0 gap-2" onClick={() => open('edit', 'new')}>
-            <Plus className="size-4" />
-            {copy.newLabel}
-          </Button>
-        )}
-      </header>
+    <Page>
+      <PageHeader title={copy.title} subtitle={copy.description}>
+        {canManage && <Button icon={Plus} onClick={() => open('edit', 'new')}>{copy.newLabel}</Button>}
+      </PageHeader>
 
       {summary && (
         <div className="grid grid-cols-2 divide-x overflow-hidden rounded-xl border bg-card">
-          <Figure label={t(`copy.${kind}.owedFigure`)} value={formatDt(owed)} />
+          <Figure label={t(`copy.${kind}.owedFigure`)} value={formatMoney(owed)} />
           <Figure
             label={t('documentsPage.ofWhichOverdue')}
-            value={formatDt(overdue)}
+            value={formatMoney(overdue)}
             tone={hasOverdue ? 'rose' : undefined}
             detail={hasOverdue ? t('documentsPage.seeThem') : t('ui.nothingPastDue')}
-            onClick={hasOverdue ? () => changeView('overdue') : undefined}
+            onClick={hasOverdue ? () => { if (inTrash) list.showTrash(false); changeView('overdue'); } : undefined}
           />
         </div>
       )}
 
-      <section className="overflow-hidden rounded-xl border bg-card">
-        <div className="flex flex-col gap-3 border-b px-4 py-3 lg:flex-row lg:items-center lg:justify-between">
+      <ServerList
+        list={list}
+        searchPlaceholder={t(`copy.${kind}.searchPlaceholder`)}
+        filters={(
           <Segmented
             label={t('documentsPage.show')}
             value={view}
             options={VIEWS.map(value => ({ value, label: t(`views.${kind}.${value}`) }))}
             onChange={changeView}
           />
-          <div className="flex items-center gap-2">
-            <div className="relative w-full lg:w-72">
-              <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                type="search"
-                enterKeyHint="search"
-                value={search}
-                onChange={event => setSearch(event.target.value)}
-                placeholder={t(`copy.${kind}.searchPlaceholder`)}
-                className="h-10 pl-9 sm:h-9"
-                aria-label={t('documentsPage.searchLabel')}
-              />
-            </div>
-            <Button size="icon" variant="ghost" className="size-10 shrink-0 sm:size-9" onClick={() => void load()}
-              disabled={fetching} aria-label={t('common:actions.refresh')}>
-              <RefreshCw className={cn('size-4', fetching && 'animate-spin')} />
-            </Button>
-          </div>
-        </div>
+        )}
+        filtered={view !== 'all'}
+        onClearFilters={() => changeView('all')}
+        empty={(
+          <ListMessage
+            icon={isPurchase ? Truck : FileText}
+            title={t(`copy.${kind}.emptyTitle`)}
+            hint={t(`copy.${kind}.emptyBody`)}
+          >
+            {canManage && <Button icon={Plus} onClick={() => open('edit', 'new')}>{copy.newLabel}</Button>}
+          </ListMessage>
+        )}
+        trash={canDelete ? {
+          canRestore: canTrash,
+          canPurge,
+          busy,
+          describe: doc => ({
+            title: doc.number || t(`copy.${kind}.draftTitle`),
+            detail: doc.partner_name,
+            aside: formatMoney(doc.net_to_pay),
+            deletedAt: doc.deleted_at,
+            deletedBy: doc.deleted_by_name,
+          }),
+          onRestore: id => void act('restore', [id]),
+          onPurge: id => deletion.show(target(rows.filter(doc => doc.id === id))),
+        } : undefined}
+      >
+        <DocumentList
+          rows={rows}
+          partnerLabel={copy.partner}
+          selection={canManage || canDelete ? selection : undefined}
+          onOpen={id => open('doc', id)}
+        />
+      </ServerList>
 
-        {loadError ? (
-          <LoadError message={loadError} onRetry={() => void load()} />
-        ) : !loaded ? (
-          <ListSkeleton />
-        ) : rows.length === 0 ? (
-          debouncedSearch || view !== 'all' ? (
-            <EmptyState
-              icon={Search}
-              title={t('documentsPage.nothingHere')}
-              body={t('documentsPage.noMatch')}
-              action={<Button variant="outline" onClick={() => { setSearch(''); changeView('all'); }}>{t('documentsPage.showAll')}</Button>}
-            />
-          ) : (
-            <EmptyState
-              icon={isPurchase ? Truck : FileText}
-              title={t(`copy.${kind}.emptyTitle`)}
-              body={t(`copy.${kind}.emptyBody`)}
-              action={canManage && (
-                <Button className="gap-2" onClick={() => open('edit', 'new')}>
-                  <Plus className="size-4" />
-                  {copy.newLabel}
-                </Button>
-              )}
-            />
-          )
+      <SelectionBar count={selection.count} busy={busy} onClear={selection.clear}>
+        {inTrash ? (
+          <>
+            {canTrash && (
+              <Button size="sm" variant="outline" icon={RotateCcw} disabled={busy} onClick={() => void act('restore', selection.ids)}>
+                {t('common:trash.restore')}
+              </Button>
+            )}
+            {canPurge && (
+              <Button size="sm" variant="destructive" icon={Trash2} disabled={busy} onClick={() => deletion.show(target(ticked))}>
+                {t('common:trash.purge')}
+              </Button>
+            )}
+          </>
         ) : (
-          <div className={cn('transition-opacity', fetching && 'opacity-60')} aria-busy={fetching}>
-            <DocumentList rows={rows} partnerLabel={copy.partner} onOpen={id => open('doc', id)} />
-          </div>
+          <>
+            {canManage && drafts.length > 0 && (
+              <Button size="sm" icon={CheckCircle2} disabled={busy} onClick={() => validation.show(target(drafts))}>
+                {t('ui.validate')} ({drafts.length})
+              </Button>
+            )}
+            {canManage && validated.length > 0 && (
+              <Button
+                size="sm"
+                variant="outline"
+                icon={Ban}
+                disabled={busy}
+                onClick={() => {
+                  setCancelReason('');
+                  cancellation.show(target(validated));
+                }}
+              >
+                {t(`copy.${kind}.cancelAction`)} ({validated.length})
+              </Button>
+            )}
+            {canDelete && deletable.length > 0 && (
+              <Button size="sm" variant="destructive" icon={Trash2} disabled={busy} onClick={() => deletion.show(target(deletable))}>
+                {t('common:actions.delete')} ({deletable.length})
+              </Button>
+            )}
+          </>
         )}
+      </SelectionBar>
 
-        {loaded && !loadError && count > 0 && (
-          <Pager count={count} noun="document" page={page} pageSize={PAGE_SIZE} onPage={setPage} />
-        )}
-      </section>
-
-      <DocumentSheet
+      <DocumentDialog
         open={docId !== null}
-        // While the sheet slides out, it keeps showing the document it had.
+        // While the popup closes, it keeps showing the document it had.
         doc={docId === null || detail?.id === docId ? detail : null}
         error={detailError}
         onRetry={() => docId !== null && void loadDetail(docId)}
         docType={docType}
-        canManage={canManage}
-        canPay={canPay}
         onClose={close}
         onEdit={doc => open('edit', doc.id)}
         onUpdated={doc => {
           setDetail(doc);
-          void load();
+          refresh();
         }}
-        onDeleted={() => {
-          close();
-          if (rows.length === 1 && page > 1) setPage(page - 1);
-          else void load();
-        }}
+        onDelete={doc => deletion.show(target([doc]))}
       />
-    </div>
+
+      <ConfirmDialog
+        open={validation.open}
+        onOpenChange={validation.setOpen}
+        title={t('bulk.validateTitle', { count: validation.data.ids.length })}
+        description={t('bulk.validateBody')}
+        cancelLabel={t('ui.notYet')}
+        confirmLabel={t('ui.validate')}
+        busy={busy}
+        onConfirm={() => void act('validate', validation.data.ids)}
+      />
+
+      <ConfirmDialog
+        open={cancellation.open}
+        onOpenChange={cancellation.setOpen}
+        title={t('bulk.cancelTitle', { count: cancellation.data.ids.length })}
+        description={t('bulk.cancelBody')}
+        cancelLabel={t('ui.keepIt')}
+        confirmLabel={t(`copy.${kind}.cancelAction`)}
+        destructive
+        busy={busy}
+        confirmDisabled={!cancelReason.trim()}
+        onConfirm={() => void act('cancel', cancellation.data.ids, cancelReason.trim())}
+      >
+        <ReasonField value={cancelReason} onChange={setCancelReason} placeholder={t('sheet.cancelReasonPlaceholder')} />
+      </ConfirmDialog>
+
+      <DeleteDialog
+        open={deletion.open}
+        onOpenChange={deletion.setOpen}
+        title={deletion.data.name
+          ? t('bulk.deleteOne', { name: deletion.data.name })
+          : t('bulk.deleteDocuments', { count: deletion.data.ids.length })}
+        inTrash={inTrash}
+        canTrash={canTrash}
+        canPurge={canPurge}
+        busy={busy}
+        onTrash={() => void act('trash', deletion.data.ids)}
+        onPurge={() => void act('delete', deletion.data.ids)}
+      >
+        <p className="text-sm text-muted-foreground">{t('bulk.deleteDocumentsHint')}</p>
+      </DeleteDialog>
+    </Page>
   );
 }

@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, type ComponentProps } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Area,
@@ -31,13 +31,10 @@ import {
 } from '@/components/ui/chart';
 import { Skeleton } from '@/components/ui/skeleton';
 
-import type {
-  BISalesChannelChart,
-  BISalesChannelRevenue,
-  BISalesChart,
-} from '@/services/bi.service';
+import type { BISalesChannelChart, BISalesChart } from '@/services/bi.service';
+import { formatMoney } from '@/utils/money';
 
-import { fmtMoney, fmtMoneyCompact, fmtNumber, fmtShortDate } from './utils';
+import { fmtMoneyCompact, fmtNumber, fmtShortDate } from './utils';
 
 /**
  * shadcn/ui charts — driven by ChartConfig.
@@ -71,12 +68,12 @@ interface ChartSectionProps {
 
 function ChartSection({ title, description, children }: ChartSectionProps) {
   return (
-    <Card className="@container/card">
-      <CardHeader className="pb-2">
+    <Card className="gap-4">
+      <CardHeader className="px-4 sm:px-6">
         <CardTitle className="text-base">{title}</CardTitle>
         {description ? <CardDescription>{description}</CardDescription> : null}
       </CardHeader>
-      <CardContent className="px-2 pt-2 sm:px-4">{children}</CardContent>
+      <CardContent className="px-2 sm:px-4">{children}</CardContent>
     </Card>
   );
 }
@@ -101,11 +98,35 @@ function EmptyChart() {
 interface Props {
   chart: BISalesChart | undefined;
   channelChart: BISalesChannelChart | undefined;
-  channelRevenue: BISalesChannelRevenue | undefined;
   isLoading: boolean;
 }
 
-export function BICharts({ chart, channelChart, channelRevenue, isLoading }: Props) {
+/* Recharts looks for its own components among the children of a chart, so what
+   the charts share is spread as props instead of wrapped in a component. */
+const CHART_MARGIN = { left: 4, right: 8, top: 8, bottom: 0 };
+
+const DATE_AXIS = {
+  dataKey: 'date',
+  tickLine: false,
+  axisLine: false,
+  tickMargin: 8,
+  minTickGap: 32,
+  tickFormatter: (value: unknown) => fmtShortDate(String(value)),
+};
+
+const MONEY_AXIS = {
+  tickLine: false,
+  axisLine: false,
+  width: 64,
+  tickFormatter: (value: number) => fmtMoneyCompact(value),
+};
+
+const tooltipDate: ComponentProps<typeof ChartTooltipContent>['labelFormatter'] = (_, payload) => {
+  const row = payload?.[0]?.payload as { date?: string } | undefined;
+  return row?.date ? fmtShortDate(row.date) : '';
+};
+
+export function BICharts({ chart, channelChart, isLoading }: Props) {
   const { t } = useTranslation('dashboard');
 
   // Series labels follow the language (``t`` changes on a switch).
@@ -141,24 +162,19 @@ export function BICharts({ chart, channelChart, channelRevenue, isLoading }: Pro
 
   const channelSeries = useMemo(() => channelChart?.series ?? [], [channelChart]);
 
-  // Donut data: derived from the per-channel revenue endpoint (already
-  // sorted by revenue desc on the backend).
-  const donutData = useMemo(() => {
-    return (channelRevenue?.results ?? []).map((row, i) => ({
-      key: `ch_${row.sales_channel_id}`,
-      name: row.name,
-      value: Number(row.revenue),
-      fill: paletteColor(i),
-    }));
-  }, [channelRevenue]);
-
-  const donutConfig = useMemo<ChartConfig>(() => {
-    const cfg: ChartConfig = {};
-    donutData.forEach(slice => {
-      cfg[slice.key] = { label: slice.name, color: slice.fill };
-    });
-    return cfg;
-  }, [donutData]);
+  // Share of each channel: its daily revenue summed over the period, in the
+  // color it already has in the chart above.
+  const donutData = useMemo(
+    () => (channelChart?.channels ?? [])
+      .map((ch, i) => ({
+        key: ch.key,
+        name: ch.name,
+        value: channelSeries.reduce((sum, day) => sum + Number(day[ch.key] ?? 0), 0),
+        fill: paletteColor(i),
+      }))
+      .sort((left, right) => right.value - left.value),
+    [channelChart, channelSeries],
+  );
 
   const totalRevenueNumber = useMemo(
     () => donutData.reduce((acc, s) => acc + s.value, 0),
@@ -167,15 +183,13 @@ export function BICharts({ chart, channelChart, channelRevenue, isLoading }: Pro
 
   const noDailyData =
     !isLoading && series.length > 0 && series.every(p => p.revenue === 0 && p.orders === 0);
-  const noChannelChannelData =
-    !isLoading &&
-    (channelChart?.channels?.length ?? 0) === 0;
+  const noChannelData = !isLoading && (channelChart?.channels?.length ?? 0) === 0;
   const noChannelDonutData =
     !isLoading && donutData.every(s => s.value === 0);
 
   if (!chart && isLoading) {
     return (
-      <div className="grid grid-cols-1 gap-4 px-4 lg:px-6">
+      <div className="grid grid-cols-1 gap-4">
         <ChartSkeleton title={t('charts.revenueTrend')} />
         <ChartSkeleton title={t('charts.ordersTrend')} />
         <ChartSkeleton title={t('charts.revenueByChannel')} />
@@ -185,36 +199,25 @@ export function BICharts({ chart, channelChart, channelRevenue, isLoading }: Pro
   }
 
   return (
-    <div className="grid grid-cols-1 gap-4 px-4 lg:px-6">
+    <div className="grid grid-cols-1 gap-4">
       {/* ── Revenue trend ── */}
       <ChartSection title={t('charts.revenueTrend')} description={t('charts.revenueTrendHint')}>
         {noDailyData ? (
           <EmptyChart />
         ) : (
           <ChartContainer config={revenueConfig} className="aspect-auto h-[280px] w-full">
-            <AreaChart data={series} margin={{ left: 4, right: 8, top: 8, bottom: 0 }}>
-              <defs>
-                <linearGradient id="biRevenueGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="var(--color-revenue)" stopOpacity={0.55} />
-                  <stop offset="95%" stopColor="var(--color-revenue)" stopOpacity={0.05} />
-                </linearGradient>
-              </defs>
+            <AreaChart data={series} margin={CHART_MARGIN}>
               <CartesianGrid vertical={false} strokeDasharray="3 3" />
-              <XAxis dataKey="date" tickLine={false} axisLine={false}
-                     tickMargin={8} minTickGap={32} tickFormatter={v => fmtShortDate(String(v))} />
-              <YAxis tickLine={false} axisLine={false} width={56}
-                     tickFormatter={v => fmtMoneyCompact(v as number)} />
+              <XAxis {...DATE_AXIS} />
+              <YAxis {...MONEY_AXIS} />
               <ChartTooltip
                 cursor={{ stroke: 'var(--border)', strokeWidth: 1 }}
                 content={
                   <ChartTooltipContent
                     indicator="line"
-                    labelFormatter={(_, payload) => {
-                      const iso = (payload?.[0]?.payload as { date?: string } | undefined)?.date;
-                      return iso ? fmtShortDate(iso) : '';
-                    }}
+                    labelFormatter={tooltipDate}
                     formatter={value => (
-                      <span className="tabular-nums">{fmtMoney(value as number)}</span>
+                      <span className="tabular-nums">{formatMoney(value as number)}</span>
                     )}
                   />
                 }
@@ -223,7 +226,8 @@ export function BICharts({ chart, channelChart, channelRevenue, isLoading }: Pro
                 type="natural"
                 dataKey="revenue"
                 stroke="var(--color-revenue)"
-                fill="url(#biRevenueGrad)"
+                fill="var(--color-revenue)"
+                fillOpacity={0.15}
                 strokeWidth={2}
               />
             </AreaChart>
@@ -237,20 +241,16 @@ export function BICharts({ chart, channelChart, channelRevenue, isLoading }: Pro
           <EmptyChart />
         ) : (
           <ChartContainer config={ordersConfig} className="aspect-auto h-[280px] w-full">
-            <BarChart data={series} margin={{ left: 4, right: 8, top: 8, bottom: 0 }}>
+            <BarChart data={series} margin={CHART_MARGIN}>
               <CartesianGrid vertical={false} strokeDasharray="3 3" />
-              <XAxis dataKey="date" tickLine={false} axisLine={false}
-                     tickMargin={8} minTickGap={32} tickFormatter={v => fmtShortDate(String(v))} />
+              <XAxis {...DATE_AXIS} />
               <YAxis tickLine={false} axisLine={false} width={40} allowDecimals={false} />
               <ChartTooltip
                 cursor={{ fill: 'var(--muted)', opacity: 0.4 }}
                 content={
                   <ChartTooltipContent
                     indicator="dot"
-                    labelFormatter={(_, payload) => {
-                      const iso = (payload?.[0]?.payload as { date?: string } | undefined)?.date;
-                      return iso ? fmtShortDate(iso) : '';
-                    }}
+                    labelFormatter={tooltipDate}
                     formatter={value => (
                       <span className="tabular-nums">
                         {t('charts.ordersValue', {
@@ -273,34 +273,21 @@ export function BICharts({ chart, channelChart, channelRevenue, isLoading }: Pro
         title={t('charts.revenueByChannel')}
         description={t('charts.revenueByChannelHint')}
       >
-        {noChannelChannelData ? (
+        {noChannelData ? (
           <EmptyChart />
         ) : (
           <ChartContainer config={channelConfig} className="aspect-auto h-[300px] w-full">
-            <AreaChart data={channelSeries} margin={{ left: 4, right: 8, top: 8, bottom: 0 }}>
-              <defs>
-                {(channelChart?.channels ?? []).map(ch => (
-                  <linearGradient key={ch.key} id={`grad-${ch.key}`} x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor={`var(--color-${ch.key})`} stopOpacity={0.55} />
-                    <stop offset="95%" stopColor={`var(--color-${ch.key})`} stopOpacity={0.05} />
-                  </linearGradient>
-                ))}
-              </defs>
+            <AreaChart data={channelSeries} margin={CHART_MARGIN}>
               <CartesianGrid vertical={false} strokeDasharray="3 3" />
-              <XAxis dataKey="date" tickLine={false} axisLine={false}
-                     tickMargin={8} minTickGap={32} tickFormatter={v => fmtShortDate(String(v))} />
-              <YAxis tickLine={false} axisLine={false} width={56}
-                     tickFormatter={v => fmtMoneyCompact(v as number)} />
+              <XAxis {...DATE_AXIS} />
+              <YAxis {...MONEY_AXIS} />
               <ChartTooltip
                 content={
                   <ChartTooltipContent
                     indicator="line"
-                    labelFormatter={(_, payload) => {
-                      const iso = (payload?.[0]?.payload as { date?: string } | undefined)?.date;
-                      return iso ? fmtShortDate(iso) : '';
-                    }}
+                    labelFormatter={tooltipDate}
                     formatter={value => (
-                      <span className="tabular-nums">{fmtMoney(value as number)}</span>
+                      <span className="tabular-nums">{formatMoney(value as number)}</span>
                     )}
                   />
                 }
@@ -313,7 +300,8 @@ export function BICharts({ chart, channelChart, channelRevenue, isLoading }: Pro
                   stackId="rev"
                   dataKey={ch.key}
                   stroke={`var(--color-${ch.key})`}
-                  fill={`url(#grad-${ch.key})`}
+                  fill={`var(--color-${ch.key})`}
+                  fillOpacity={0.15}
                   strokeWidth={2}
                 />
               ))}
@@ -331,7 +319,7 @@ export function BICharts({ chart, channelChart, channelRevenue, isLoading }: Pro
           <EmptyChart />
         ) : (
           <ChartContainer
-            config={donutConfig}
+            config={channelConfig}
             className="mx-auto aspect-square h-[300px] w-full max-w-[360px]"
           >
             <PieChart>
@@ -341,7 +329,7 @@ export function BICharts({ chart, channelChart, channelRevenue, isLoading }: Pro
                     hideLabel
                     formatter={(value, _name, item) => (
                       <span className="tabular-nums">
-                        {item?.payload?.name}: {fmtMoney(value as number)}
+                        {item?.payload?.name}: {formatMoney(value as number)}
                       </span>
                     )}
                   />

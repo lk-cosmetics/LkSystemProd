@@ -11,8 +11,10 @@ import tempfile
 from io import BytesIO
 
 from PIL import Image
+from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
+from rest_framework.test import APIClient
 
 from apps.products.models import Product
 from apps.products.serializers import (
@@ -65,6 +67,18 @@ class ProductTypeTaxonomyTests(TestCase):
         self.assertEqual(
             Product.objects.filter(product_type__in=Product.SELLABLE_TYPES).count(), 1
         )
+
+    def test_products_page_filters_packs(self):
+        Product.objects.create(name='Perfume', product_type=Product.ProductType.RESELL_PRODUCT)
+        Product.objects.create(name='Gift', product_type=Product.ProductType.PACK, is_pack=True)
+        admin = get_user_model().objects.create_superuser(
+            matricule='PACK-0001', email='pack@example.com', password='pw-for-tests-1',
+        )
+        client = APIClient()
+        client.force_authenticate(admin)
+
+        rows = client.get('/api/v1/products/', {'is_pack': 'true'}).json()['results']
+        self.assertEqual([row['name'] for row in rows], ['Gift'])
 
     # ── pack / type synchronisation ─────────────────────────────────────────
 

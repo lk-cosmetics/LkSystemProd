@@ -10,7 +10,7 @@ import type {
   PaginatedResponse,
   SalesChannel,
 } from '@/types';
-import { AUTH_CONFIG } from '@/utils/constants';
+import { ALL_ROWS, AUTH_CONFIG } from '@/utils/constants';
 
 interface BrandQueryParams {
   company?: number;
@@ -25,7 +25,7 @@ class BrandService {
   async getAllBrands(params?: BrandQueryParams): Promise<Brand[]> {
     const response = await apiClient.get<PaginatedResponse<Brand>>(
       AUTH_CONFIG.BRAND_ENDPOINT,
-      { params }
+      { params: { page_size: ALL_ROWS, ...params } }
     );
     // Handle paginated response - extract results array
     if (response.data && 'results' in response.data) {

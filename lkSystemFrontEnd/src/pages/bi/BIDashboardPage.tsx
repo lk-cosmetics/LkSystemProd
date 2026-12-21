@@ -1,18 +1,15 @@
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
-import { IconAlertTriangle, IconChartLine, IconRefresh } from '@tabler/icons-react';
+import { memo, useCallback, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+import { IconBuilding, IconCalendar, IconRefresh } from '@tabler/icons-react';
 import { useIsFetching, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 
+import { ChoiceSelect } from '@/components/common/ChoiceSelect';
+import { ListError, ListMessage } from '@/components/common/ListMessage';
+import { Page } from '@/components/common/Page';
+import { PageHeader } from '@/components/common/PageHeader';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-
+import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 
 import {
@@ -26,22 +23,39 @@ import {
   useTrendingProductsQuery,
 } from '@/hooks/queries/useBI';
 import { isPlatformAdmin as isPlatformAdminUser } from '@/hooks/useAuth';
+import { usePagination } from '@/hooks/usePagination';
 import { useAuthStore } from '@/store/authStore';
 import type { BIPeriod } from '@/services/bi.service';
 
-import { BIBadProductsTable } from './BIBadProductsTable';
 import { BICharts as RawBICharts } from './BICharts';
 import { BIInsightsPanel } from './BIInsightsPanel';
 import { BIKpiCards } from './BIKpiCards';
 import { BIProductsTable } from './BIProductsTable';
 import { BISalesChannelTable } from './BISalesChannelTable';
-import { BITrendingProducts } from './BITrendingProducts';
 import { PERIOD_OPTIONS, daysAgoInput, fmtLongDate, todayInput } from './utils';
 
 // React.memo: charts have heavy series transforms; re-rendering them only
 // when their *data* props change (not every keystroke / pagination tick on
 // other sections) saves real CPU.
 const BICharts = memo(RawBICharts);
+
+/** The dashboard API sends at most 100 rows a page, whatever is asked. */
+const MAX_PAGE_SIZE = 100;
+
+function useBIPaging(table: string) {
+  const paging = usePagination(table, 10);
+  return { ...paging, pageSize: Math.min(paging.pageSize, MAX_PAGE_SIZE) };
+}
+
+function FilterField({ label, children }: { label: string; children: (id: string) => ReactNode }) {
+  const id = useId();
+  return (
+    <div className="min-w-0 flex-1 space-y-1 sm:flex-none">
+      <label htmlFor={id} className="text-xs font-medium text-muted-foreground">{label}</label>
+      {children(id)}
+    </div>
+  );
+}
 
 export function BIDashboardPage() {
   const { t } = useTranslation(['dashboard', 'common']);
@@ -93,25 +107,28 @@ export function BIDashboardPage() {
     [effectiveCompanyId, effectiveBrandId, period, startDate, endDate],
   );
 
-  // ── Pagination state — per table ────────────────────────────────────
-  const [channelsPage, setChannelsPage] = useState(1);
-  const [channelsSize, setChannelsSize] = useState(10);
-  const [productsPage, setProductsPage] = useState(1);
-  const [productsSize, setProductsSize] = useState(10);
-  const [trendingPage, setTrendingPage] = useState(1);
-  const [trendingSize, setTrendingSize] = useState(9);
-  const [badPage, setBadPage] = useState(1);
-  const [badSize, setBadSize] = useState(10);
+  const channelsPaging = useBIPaging('biSalesPoints');
+  const productsPaging = useBIPaging('biTopProducts');
+  const underperformingPaging = useBIPaging('biUnderperformingProducts');
+  const trendingPaging = useBIPaging('biTrendingProducts');
 
-  // Reset every table back to page 1 when filters change — otherwise we'd
-  // ask for, say, page 7 of a brand that only has 2 pages of data. Includes
-  // the custom date range so flipping start/end resets too.
+  // Back to page 1 when the filters change, the custom dates included.
+  const { setPage: setChannelsPage } = channelsPaging;
+  const { setPage: setProductsPage } = productsPaging;
+  const { setPage: setUnderperformingPage } = underperformingPaging;
+  const { setPage: setTrendingPage } = trendingPaging;
   useEffect(() => {
     setChannelsPage(1);
     setProductsPage(1);
+    setUnderperformingPage(1);
     setTrendingPage(1);
-    setBadPage(1);
-  }, [effectiveCompanyId, effectiveBrandId, period, startDate, endDate]);
+  }, [
+    filters,
+    setChannelsPage,
+    setProductsPage,
+    setUnderperformingPage,
+    setTrendingPage,
+  ]);
 
   // ── Data ─────────────────────────────────────────────────────────────
   // BI follows the active workspace. Platform admins may intentionally have no
@@ -122,10 +139,10 @@ export function BIDashboardPage() {
   const summaryQ      = useDashboardSummaryQuery(filters, enableQueries);
   const chartQ        = useSalesChartQuery(filters, enableQueries);
   const channelChartQ = useSalesChannelChartQuery(filters, enableQueries);
-  const channelsQ     = useSalesChannelRevenueQuery(filters, channelsPage, channelsSize, enableQueries);
-  const topProductsQ  = useTopProductsQuery(filters, productsPage, productsSize, enableQueries);
-  const trendingQ     = useTrendingProductsQuery(filters, trendingPage, trendingSize, enableQueries);
-  const badProductsQ  = useBadProductsQuery(filters, badPage, badSize, enableQueries);
+  const channelsQ     = useSalesChannelRevenueQuery(filters, channelsPaging.page, channelsPaging.pageSize, enableQueries);
+  const topProductsQ  = useTopProductsQuery(filters, productsPaging.page, productsPaging.pageSize, enableQueries);
+  const trendingQ     = useTrendingProductsQuery(filters, trendingPaging.page, trendingPaging.pageSize, enableQueries);
+  const badProductsQ  = useBadProductsQuery(filters, underperformingPaging.page, underperformingPaging.pageSize, enableQueries);
 
   // First-paint "no data yet" state. After that the placeholderData keeps
   // the previous payload visible, so we don't flash skeletons on refetch.
@@ -137,7 +154,7 @@ export function BIDashboardPage() {
   const isFetchingBI = useIsFetching({ queryKey: biKeys.all }) > 0;
   const queryClient = useQueryClient();
   const refetchAll = useCallback(() => {
-    queryClient.invalidateQueries({ queryKey: biKeys.all });
+    void queryClient.invalidateQueries({ queryKey: biKeys.all });
   }, [queryClient]);
 
   const allErrored =
@@ -150,86 +167,74 @@ export function BIDashboardPage() {
     badProductsQ.isError;
 
   return (
-    <div className="flex flex-1 flex-col gap-4 py-4 @container/main">
-      {/* Header */}
-      <div className="flex flex-col gap-3 px-4 pb-2 lg:px-6 lg:flex-row lg:items-end lg:justify-between">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <IconChartLine className="size-5 text-primary" />
-            <h1 className="text-xl font-semibold tracking-tight">{t('header.title')}</h1>
-            <Badge variant="secondary" className="text-[10px]">{t('header.live')}</Badge>
-          </div>
-          {summaryQ.data ? (
-            <p className="mt-1 text-xs text-muted-foreground">
-              {fmtLongDate(summaryQ.data.period_start)} – {fmtLongDate(summaryQ.data.period_end)}
-            </p>
-          ) : (
-            <p className="mt-1 text-xs text-muted-foreground">
-              {t('header.liveHint')}
-            </p>
+    <Page>
+      <PageHeader
+        title={t('header.title')}
+        badge={<Badge variant="secondary">{t('header.live')}</Badge>}
+        subtitle={(
+          <>
+            {summaryQ.data
+              ? `${fmtLongDate(summaryQ.data.period_start)} – ${fmtLongDate(summaryQ.data.period_end)}`
+              : t('header.liveHint')}
+            {` · ${workspaceLabel}`}
+          </>
+        )}
+      />
+
+      <div className="flex flex-wrap items-end gap-3">
+        <FilterField label={t('header.period')}>
+          {id => (
+            <ChoiceSelect
+              id={id}
+              value={period}
+              onChange={setPeriod}
+              options={PERIOD_OPTIONS.map(o => ({ value: o.value, label: t(o.labelKey) }))}
+              className="sm:w-48"
+            />
           )}
-          <div className="mt-2 flex flex-wrap gap-2">
-            <Badge variant="outline" className="h-6 rounded-md px-2 text-[11px] font-normal">
-              {workspaceLabel}
-            </Badge>
-          </div>
-        </div>
+        </FilterField>
 
-        <div className="flex flex-wrap items-end gap-2">
-          <div className="flex flex-col gap-1">
-            <label className="text-[11px] font-medium text-muted-foreground">{t('header.period')}</label>
-            <Select value={period} onValueChange={v => setPeriod(v as BIPeriod)}>
-              <SelectTrigger className="h-9 w-[160px]">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {PERIOD_OPTIONS.map(o => (
-                  <SelectItem key={o.value} value={o.value}>{t(o.labelKey)}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          {period === 'custom' && (
-            <>
-              <div className="flex flex-col gap-1">
-                <label className="text-[11px] font-medium text-muted-foreground">{t('header.from')}</label>
+        {period === 'custom' && (
+          <div className="flex w-full gap-3 max-sm:order-last sm:w-auto">
+            <FilterField label={t('header.from')}>
+              {id => (
                 <Input
+                  id={id}
                   type="date"
                   value={startDate}
                   max={endDate || undefined}
                   onChange={e => setStartDate(e.target.value)}
-                  className="h-9 w-[160px]"
+                  className="sm:w-40"
                   aria-label={t('header.startDateLabel')}
                 />
-              </div>
-              <div className="flex flex-col gap-1">
-                <label className="text-[11px] font-medium text-muted-foreground">{t('header.to')}</label>
+              )}
+            </FilterField>
+            <FilterField label={t('header.to')}>
+              {id => (
                 <Input
+                  id={id}
                   type="date"
                   value={endDate}
                   min={startDate || undefined}
                   max={todayInput()}
                   onChange={e => setEndDate(e.target.value)}
-                  className="h-9 w-[160px]"
+                  className="sm:w-40"
                   aria-label={t('header.endDateLabel')}
                 />
-              </div>
-            </>
-          )}
+              )}
+            </FilterField>
+          </div>
+        )}
 
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-9 gap-1.5 self-end"
-            onClick={refetchAll}
-            disabled={isFetchingBI}
-            aria-label={t('header.refreshLabel')}
-          >
-            <IconRefresh className={`size-4 ${isFetchingBI ? 'animate-spin' : ''}`} />
-            {t('common:actions.refresh')}
-          </Button>
-        </div>
+        <Button
+          variant="outline"
+          icon={IconRefresh}
+          loading={isFetchingBI}
+          onClick={refetchAll}
+          aria-label={t('header.refreshLabel')}
+        >
+          {t('common:actions.refresh')}
+        </Button>
       </div>
 
       {/*
@@ -242,103 +247,31 @@ export function BIDashboardPage() {
           why nothing's rendering rather than firing useless requests.
       */}
       {!isPlatformAdmin && !effectiveCompanyId ? (
-        <div className="px-4 lg:px-6">
-          <div className="rounded-md border bg-muted/30 px-4 py-8 text-center text-sm text-muted-foreground">
-            {t('states.noCompany')}
-          </div>
-        </div>
+        <Card className="py-0"><ListMessage icon={IconBuilding} title={t('states.noCompany')} /></Card>
       ) : period === 'custom' && !customValid ? (
-        <div className="px-4 lg:px-6">
-          <div className="rounded-md border bg-muted/30 px-4 py-8 text-center text-sm text-muted-foreground">
-            {t('states.invalidRange')}
-          </div>
-        </div>
+        <Card className="py-0"><ListMessage icon={IconCalendar} title={t('states.invalidRange')} /></Card>
       ) : allErrored && !initialLoading ? (
-        <div className="px-4 lg:px-6">
-          <div className="flex flex-col items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-4 py-8 text-center text-destructive">
-            <IconAlertTriangle className="size-6" />
-            <p className="text-sm font-medium">{t('states.unreachable')}</p>
-            <Button variant="outline" size="sm" onClick={refetchAll}>
-              {t('common:actions.retry')}
-            </Button>
-          </div>
-        </div>
+        <Card className="py-0"><ListError title={t('states.unreachable')} onRetry={refetchAll} /></Card>
       ) : (
         <>
           <BIKpiCards summary={summaryQ.data} isLoading={initialLoading} />
-
           <BICharts
             chart={chartQ.data}
             channelChart={channelChartQ.data}
-            channelRevenue={channelsQ.data}
             isLoading={initialLoading}
           />
-
-          <BISalesChannelTable
-            data={channelsQ.data}
-            isLoading={channelsQ.isLoading}
-            isFetching={channelsQ.isFetching}
-            isError={channelsQ.isError && !channelsQ.data}
-            onRetry={() => channelsQ.refetch()}
-            page={channelsPage}
-            pageSize={channelsSize}
-            onPageChange={setChannelsPage}
-            onPageSizeChange={size => {
-              setChannelsSize(size);
-              setChannelsPage(1);
-            }}
-          />
-
+          <BISalesChannelTable query={channelsQ} paging={channelsPaging} />
+          <BIProductsTable kind="top" query={topProductsQ} paging={productsPaging} />
           <BIProductsTable
-            data={topProductsQ.data}
-            isLoading={topProductsQ.isLoading}
-            isFetching={topProductsQ.isFetching}
-            isError={topProductsQ.isError && !topProductsQ.data}
-            onRetry={() => topProductsQ.refetch()}
-            page={productsPage}
-            pageSize={productsSize}
-            onPageChange={setProductsPage}
-            onPageSizeChange={size => {
-              setProductsSize(size);
-              setProductsPage(1);
-            }}
+            kind="underperforming"
+            query={badProductsQ}
+            paging={underperformingPaging}
           />
-
-          <BIBadProductsTable
-            data={badProductsQ.data}
-            isLoading={badProductsQ.isLoading}
-            isFetching={badProductsQ.isFetching}
-            isError={badProductsQ.isError && !badProductsQ.data}
-            onRetry={() => badProductsQ.refetch()}
-            page={badPage}
-            pageSize={badSize}
-            onPageChange={setBadPage}
-            onPageSizeChange={size => {
-              setBadSize(size);
-              setBadPage(1);
-            }}
-          />
-
-          <BITrendingProducts
-            data={trendingQ.data}
-            isLoading={trendingQ.isLoading}
-            isFetching={trendingQ.isFetching}
-            isError={trendingQ.isError && !trendingQ.data}
-            onRetry={() => trendingQ.refetch()}
-            page={trendingPage}
-            pageSize={trendingSize}
-            onPageChange={setTrendingPage}
-            onPageSizeChange={size => {
-              setTrendingSize(size);
-              setTrendingPage(1);
-            }}
-          />
-
-          {/* Decision support always at the bottom of the page. */}
+          <BIProductsTable kind="trending" query={trendingQ} paging={trendingPaging} />
           <BIInsightsPanel summary={summaryQ.data} isLoading={initialLoading} />
         </>
       )}
-    </div>
+    </Page>
   );
 }
 

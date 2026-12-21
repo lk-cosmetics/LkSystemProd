@@ -13,7 +13,6 @@ const users = {
     birthDate: 'Date de naissance',
     gender: 'Sexe',
     nationality: 'Nationalité',
-    fullAddress: 'Adresse complète',
     cinNumber: 'Numéro CIN',
     passportNumber: 'Numéro de passeport',
     educationLevel: "Niveau d'études",
@@ -47,18 +46,18 @@ const users = {
   socialSources: {
     other: 'Autre',
   },
+  documents: {
+    onFile: 'Document enregistré',
+    none: 'Aucun document',
+    replace: 'Remplacer',
+    undo: 'Annuler ce choix',
+  },
   placeholders: {
     email: 'ahmed.bensalah@exemple.com',
     firstName: 'Ahmed',
     lastName: 'Ben Salah',
-    firstNameShort: 'Prénom',
-    lastNameShort: 'Nom',
-    emailAddress: 'Adresse e-mail',
     inviteEmail: 'employe@exemple.com',
     nationality: 'ex. : Tunisienne',
-    nationalityShort: 'Tunisienne',
-    fullAddress: "Saisissez l'adresse complète",
-    streetAddress: 'Rue et numéro',
     diplomaTitle: 'ex. : Licence en informatique',
     selectGender: 'Choisir le sexe',
     selectCity: 'Choisir la ville',
@@ -73,9 +72,6 @@ const users = {
   shared: {
     noRole: 'Aucun rôle',
     noCompany: 'Aucune société',
-    notSpecified: 'Non renseigné',
-    notProvided: 'Non fourni',
-    notAssigned: 'Non affecté',
     noRolesForCompany: 'Aucun rôle pour cette société',
     activate: 'Activer',
     deactivate: 'Désactiver',
@@ -104,6 +100,8 @@ const users = {
     languageHint: "L'application s'ouvre dans cette langue pour cet utilisateur.",
     brandScopeHint:
       'Ce rôle est limité à certaines marques. Choisissez les marques auxquelles cet utilisateur a accès.',
+    salesPointLater:
+      "Ce rôle travaille sur un seul point de vente : choisissez-le dans « Modifier l'utilisateur » une fois le compte créé.",
     salesPointRequired:
       'Ce rôle travaille sur un seul point de vente — choisissez un point de vente.',
     salesPointNeedsBrands:
@@ -115,28 +113,18 @@ const users = {
     inviteUser: 'Inviter un utilisateur',
     addUser: 'Ajouter un utilisateur',
     searchPlaceholder: 'Rechercher par nom, e-mail ou matricule...',
-    filterByRole: 'Filtrer par rôle',
-    allRoles: 'Tous les rôles',
     filterByStatus: 'Filtrer par statut',
     allStatuses: 'Tous les statuts',
     filterByCompany: 'Filtrer par société',
     allCompanies: 'Toutes les sociétés',
-    showing_one: 'Affichage de {{shown}} sur {{count}} utilisateur',
-    showing_other: 'Affichage de {{shown}} sur {{count}} utilisateurs',
-    loading: 'Chargement des utilisateurs...',
     empty: 'Aucun utilisateur trouvé',
     quickView: 'Aperçu rapide',
     deleteUser: "Supprimer l'utilisateur",
-    loadFailed: 'Impossible de charger les utilisateurs',
     deleted: "L'utilisateur {{name}} a été supprimé",
     deleteFailed: "Impossible de supprimer l'utilisateur",
     activated: "L'utilisateur {{name}} a été activé",
     deactivated: "L'utilisateur {{name}} a été désactivé",
     quick: {
-      title: "Détails de l'utilisateur",
-      description: "Aperçu rapide des informations de l'utilisateur",
-      brandsAccess: 'Accès aux marques',
-      noBrands: 'Aucune marque affectée',
       viewFullDetails: 'Voir tous les détails',
     },
     deleteDialog: {
@@ -151,7 +139,6 @@ const users = {
         "Voulez-vous vraiment activer <b>{{name}}</b> ? L'accès à son compte sera rétabli.",
       deactivateDescription:
         'Voulez-vous vraiment désactiver <b>{{name}}</b> ? Cette personne ne pourra plus accéder à son compte.',
-      updating: 'Mise à jour...',
     },
   },
   invite: {
@@ -163,7 +150,6 @@ const users = {
       'Ce rôle travaille sur un seul point de vente — choisissez un canal de vente.',
     sent: 'Invitation envoyée à {{email}}',
     failed: "Impossible d'envoyer l'invitation",
-    sending: 'Envoi...',
     send: "Envoyer l'invitation",
   },
   add: {
@@ -174,16 +160,11 @@ const users = {
       'Créez des comptes un par un ou importez plusieurs utilisateurs depuis un fichier CSV',
     singleTab: 'Un utilisateur',
     bulkTab: 'Import en masse',
-    avatarAlt: "Photo de l'utilisateur",
-    uploadAvatar: 'Ajouter une photo',
-    locationContact: 'Adresse et contact',
-    education: 'Études',
-    submitting: 'Ajout en cours...',
     submit: "Ajouter l'utilisateur",
     resetForm: 'Réinitialiser',
     createFailed: "Impossible de créer l'utilisateur",
     success: {
-      title: '✓ Utilisateur créé avec succès !',
+      title: 'Utilisateur créé',
       description: '{{name}} a bien été ajouté.',
       viewUsers: 'Voir les utilisateurs',
       addAnother: 'Ajouter un autre',
@@ -194,11 +175,8 @@ const users = {
     subtitle:
       'Importez un fichier CSV avec les informations des utilisateurs pour en ajouter plusieurs à la fois',
     downloadTemplate: 'Télécharger le modèle',
-    uploadTitle: 'Importer un fichier CSV',
-    uploadHint: 'Cliquez pour choisir votre fichier CSV ou glissez-le ici',
     selectFile: 'Choisir un fichier',
     imported: 'Utilisateurs importés ({{total}})',
-    processing: 'Traitement...',
     addAll: 'Ajouter tous les utilisateurs',
     parseError: 'Erreur de lecture du fichier CSV',
     missingFields: 'Champs obligatoires manquants',
@@ -216,15 +194,12 @@ const users = {
   edit: {
     loading: "Chargement de l'utilisateur...",
     loadFailed: "Impossible de charger les données de l'utilisateur",
-    title: "Modifier l'utilisateur",
     tabs: {
       basic: 'Infos de base',
       profile: 'Profil',
       access: 'Accès',
     },
     picture: {
-      title: 'Photo de profil',
-      description: 'Ajoutez une photo de profil pour cet utilisateur',
       change: 'Changer la photo',
       upload: 'Ajouter une photo',
     },
@@ -244,11 +219,6 @@ const users = {
       description: "CIN et documents d'identification",
       cinFront: 'CIN recto',
       cinBack: 'CIN verso',
-      cinFrontDocument: 'Document CIN recto',
-      cinBackDocument: 'Document CIN verso',
-      existing: 'Document existant',
-      uploadCinFront: 'Importer la CIN recto',
-      uploadCinBack: 'Importer la CIN verso',
     },
     access: {
       title: 'Rôle et accès',
@@ -275,8 +245,6 @@ const users = {
     loadFailed: "Impossible de charger les détails de l'utilisateur",
     activated: 'Utilisateur activé',
     deactivated: 'Utilisateur désactivé',
-    title: "Détails de l'utilisateur",
-    subtitle: "Toutes les informations de l'utilisateur",
     profileCompletion: 'Profil complété',
     joinedOn: 'Inscrit le {{date}}',
     account: {
@@ -290,14 +258,12 @@ const users = {
     documents: {
       title: 'Documents',
       description: "Pièces d'identité et fichiers",
-      viewCinFront: 'Voir la CIN recto',
-      viewCinBack: 'Voir la CIN verso',
-      viewPassport: 'Voir le passeport',
+      passport: 'Passeport',
     },
     education: {
       title: 'Études',
       description: 'Parcours scolaire',
-      viewDiploma: 'Voir le diplôme',
+      diploma: 'Diplôme',
     },
   },
   userActions: {

@@ -38,6 +38,7 @@ from requests import exceptions as requests_exceptions
 from apps.rbac.services import PermissionService
 from apps.sales_channels.models import SalesChannel
 from apps.clients.models import Client
+from core.bulk import BulkInputSerializer, run_bulk
 from .models import Order, OrderLog, OrderSyncEvent, OrderAutoAssignmentSetting
 from .serializers import (
     OrderListSerializer,
@@ -238,7 +239,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
 
     @action(detail=False, methods=['get'], url_path='invoices')
     def invoices(self, request):
-        """Invoice registry backed by orders that have an invoice number."""
+        """Every invoice: orders that have an invoice number + manual ones."""
         self._require_permission(request.user, 'view_invoices')
         qs = InvoiceService.registry_queryset(
             request.user,
@@ -252,6 +253,28 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
         if page is not None:
             return self.get_paginated_response(serializer.data)
         return Response(serializer.data)
+
+    @action(detail=False, methods=['post'], url_path='invoices/bulk')
+    def bulk_invoices(self, request):
+        """Delete the invoice of several orders (``ids`` = order ids). The
+        manual invoices have the same endpoint in ``apps.invoices``."""
+        payload = BulkInputSerializer(data=request.data, context={'actions': ('delete',)})
+        payload.is_valid(raise_exception=True)
+        self._require_permission(request.user, 'edit_invoice_numbers')
+        ids = payload.validated_data['ids']
+        orders = {
+            order.pk: order
+            for order in InvoiceService.invoiced_orders(request.user)
+            .filter(pk__in=ids).select_related('company', 'sales_channel__brand')
+        }
+
+        def delete(pk):
+            if pk not in orders:
+                raise InvoiceError({'detail': _('Not found.')})
+            self._require_permission(request.user, 'edit_invoice_numbers', orders[pk])
+            InvoiceService.delete(orders[pk], actor=request.user)
+
+        return Response(run_bulk(ids, delete, errors=(InvoiceError, PermissionDenied)))
 
     @action(detail=False, methods=['get'], url_path='invoice-settings')
     def invoice_settings(self, request):

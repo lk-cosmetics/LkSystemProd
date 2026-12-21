@@ -11,8 +11,7 @@ import { API_CONFIG } from './constants';
  */
 export async function fetchCsrfToken(): Promise<void> {
   try {
-    // Django view that sets csrftoken cookie
-    // You need to create this endpoint in Django or use any safe GET endpoint
+    // Django view that sets the csrftoken cookie
     const response = await fetch(`${API_CONFIG.BASE_URL}/api/v1/csrf/`, {
       method: 'GET',
       credentials: 'include', // Important: allows cookies
@@ -20,21 +19,9 @@ export async function fetchCsrfToken(): Promise<void> {
 
     if (!response.ok) {
       console.warn('⚠️ Failed to fetch CSRF token:', response.status);
-    } else {
     }
   } catch (error) {
     console.error('❌ Error fetching CSRF token:', error);
   }
 }
 
-/**
- * Get CSRF token from cookie
- */
-export function getCsrfToken(): string | null {
-  const name = 'csrftoken';
-  const cookieValue = document.cookie
-    .split('; ')
-    .find(row => row.startsWith(`${name}=`))
-    ?.split('=')[1];
-  return cookieValue || null;
-}

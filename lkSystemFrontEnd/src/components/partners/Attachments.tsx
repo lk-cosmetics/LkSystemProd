@@ -10,26 +10,17 @@ import { useTranslation } from 'react-i18next';
 import { Trans } from '@/i18n/Trans';
 import { Camera, Download, FileImage, FileText, Loader2, Paperclip, Trash2, Upload, X } from 'lucide-react';
 import { toast } from 'sonner';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import i18n from '@/i18n';
 import { cn } from '@/lib/utils';
 import {
-  partnerApiError,
   partnerService,
   type AttachmentTarget,
   type PartnerAttachment,
 } from '@/services/partner.service';
+import { apiErrorMessage } from '@/utils/apiError';
 import { dateLabel, formatBytes } from './format';
 
 export const ATTACHMENT_ACCEPT = 'image/jpeg,image/png,image/webp,application/pdf,.pdf,.jpg,.jpeg,.png,.webp';
@@ -87,7 +78,7 @@ export async function uploadFiles(
       const ready = await shrinkPhoto(file);
       saved.push(await partnerService.uploadAttachment(target, ready, percent => onProgress?.(index, percent)));
     } catch (error) {
-      failed.push(partnerApiError(error, i18n.t('partners:attachments.uploadFailed', { name: file.name })));
+      failed.push(apiErrorMessage(error, { fallback: i18n.t('partners:attachments.uploadFailed', { name: file.name }), label: false }));
     }
   }
   return { saved, failed };
@@ -221,7 +212,7 @@ export function Attachments({ target, attachments, canEdit, onChange, compact = 
       toast.success(t('attachments.deleted'));
       setDeleting(null);
     } catch (error) {
-      toast.error(partnerApiError(error, t('attachments.deleteFailed')));
+      toast.error(apiErrorMessage(error, { fallback: t('attachments.deleteFailed'), label: false }));
     } finally {
       setBusyDelete(false);
     }
@@ -245,29 +236,18 @@ export function Attachments({ target, attachments, canEdit, onChange, compact = 
   const dialogs = (
     <>
       <AttachmentViewer attachment={viewing} onClose={() => setViewing(null)} />
-      <AlertDialog open={deleting !== null} onOpenChange={open => !open && !busyDelete && setDeleting(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('attachments.deleteTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('attachments.deleteBody', { name: deleting?.original_name ?? '' })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={busyDelete}>{t('ui.keepIt')}</AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-destructive text-white hover:bg-destructive/90"
-              disabled={busyDelete}
-              onClick={event => {
-                event.preventDefault();
-                void confirmDelete();
-              }}
-            >
-              {t('common:actions.delete')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={deleting !== null}
+        onOpenChange={open => !open && setDeleting(null)}
+        title={t('attachments.deleteTitle')}
+        description={t('attachments.deleteBody', { name: deleting?.original_name ?? '' })}
+        cancelLabel={t('ui.keepIt')}
+        confirmLabel={t('common:actions.delete')}
+        icon={Trash2}
+        destructive
+        busy={busyDelete}
+        onConfirm={() => void confirmDelete()}
+      />
     </>
   );
 

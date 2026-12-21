@@ -6,7 +6,7 @@
  * read, so they always follow the current interface language.
  */
 import i18n from '@/i18n';
-import type { BulkOrderAction, BulkOrderResponse } from '@/services/order.service';
+import { formatDate } from '@/i18n/format';
 
 /** The priority queue — the server default. Most urgent next action first. */
 export const PRIORITY_QUEUE_ORDERING = 'lifecycle_priority,business_priority_rank,created_at,id';
@@ -165,62 +165,11 @@ export function nextActionFor(order: NextActionInput): NextAction | null {
   };
 }
 
-/* ── Bulk action result ───────────────────────────────────────────────────── */
-
-const BULK_RESULT_KEYS: Record<BulkOrderAction, 'sentToDelivery' | 'sentToPos' | 'cancelled' | 'deleted' | 'assigned' | 'autoAssigned' | 'unassigned'> = {
-  submit_delivery: 'sentToDelivery',
-  send_to_pos: 'sentToPos',
-  cancel: 'cancelled',
-  delete: 'deleted',
-  assign: 'assigned',
-  auto_assign: 'autoAssigned',
-  unassign: 'unassigned',
-};
-
-/**
- * Toast text for a finished bulk action: `ok` when every order went through,
- * otherwise how many did, how many were skipped and the first server error.
- */
-export function bulkResultMessage(action: BulkOrderAction, res: BulkOrderResponse): { ok: boolean; message: string } {
-  const { succeeded, failed, total } = res.summary;
-  const key = BULK_RESULT_KEYS[action];
-  if (failed === 0) {
-    return { ok: true, message: i18n.t(`orders:bulk.done.${key}` as const, { count: succeeded }) };
-  }
-  const firstError = res.results.find(r => !r.ok && r.error)?.error;
-  const done = i18n.t(`orders:bulk.partial.${key}` as const, { count: total, succeeded });
-  const skipped = firstError
-    ? i18n.t('orders:bulk.skippedExample', { count: failed, error: firstError })
-    : i18n.t('orders:bulk.skipped', { count: failed });
-  return { ok: false, message: `${done} ${skipped}` };
-}
-
-/* ── Pagination ───────────────────────────────────────────────────────────── */
-
-export type PaginationItem = number | 'ellipsis-left' | 'ellipsis-right';
-
-export function buildPaginationItems(currentPage: number, totalPages: number): PaginationItem[] {
-  const total = Math.max(1, totalPages);
-  const current = Math.min(total, Math.max(1, currentPage));
-
-  if (total <= 7) {
-    return Array.from({ length: total }, (_, index) => index + 1);
-  }
-  if (current <= 4) {
-    return [1, 2, 3, 4, 5, 'ellipsis-right', total];
-  }
-  if (current >= total - 3) {
-    return [1, 'ellipsis-left', total - 4, total - 3, total - 2, total - 1, total];
-  }
-  return [
-    1,
-    'ellipsis-left',
-    current - 1,
-    current,
-    current + 1,
-    'ellipsis-right',
-    total,
-  ];
+/** "Call back 12 Dec" for an order waiting for its call-back date, otherwise null. */
+export function callBackLabel(order: { status: string; delay_date?: string | null }) {
+  return order.status === 'delayed' && order.delay_date
+    ? i18n.t('orders:callBack', { date: formatDate(order.delay_date, { day: 'numeric', month: 'short' }) })
+    : null;
 }
 
 /* ── Request helpers ──────────────────────────────────────────────────────── */
@@ -236,3 +185,19 @@ export function isAbortError(error: unknown) {
   const e = error as { name?: string; code?: string } | null;
   return e?.name === 'CanceledError' || e?.name === 'AbortError' || e?.code === 'ERR_CANCELED';
 }
+
+/**
+ * From which width of the list (not of the screen: the menu takes a part of it)
+ * each column of the orders tables shows. The most useful ones come first; the
+ * wrapper must be a `@container`.
+ */
+export const ORDER_COLUMN = {
+  status: 'hidden @4xl:table-cell',
+  date: 'hidden @[60rem]:table-cell',
+  assignee: 'hidden @[66rem]:table-cell',
+  phone: 'hidden @[66rem]:table-cell',
+  payment: 'hidden @6xl:table-cell',
+  points: 'hidden @7xl:table-cell',
+  source: 'hidden @[86rem]:table-cell',
+  channel: 'hidden @[92rem]:table-cell',
+} as const;

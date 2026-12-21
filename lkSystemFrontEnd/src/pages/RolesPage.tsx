@@ -1,53 +1,84 @@
 /**
- * RBAC Roles Management Page
+ * Roles: what each one may do, which pages it opens, and who holds it.
  *
- * Fully responsive role, permission, and assignment management UI.
- * Decomposed into focused sub-components for clarity and reusability.
+ * Permissions, categories and pages come from the server. This file only holds
+ * icons and translated names for the areas it knows: a new permission or
+ * category shows up with the server's own texts.
  */
-
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import {
-  Shield,
-  ShieldCheck,
-  ShieldPlus,
-  Plus,
-  Pencil,
-  Trash2,
-  Search,
-  Users,
-  Loader2,
-  Lock,
-  UserPlus,
-  X,
+  IconAddressBook,
+  IconBoxSeam,
+  IconBuilding,
+  IconBuildingFactory,
+  IconBuildingStore,
+  IconCash,
+  IconCategory,
+  IconChartBar,
+  IconDashboard,
+  IconDiscount,
+  IconFileInvoice,
+  IconKey,
+  IconPackage,
+  IconReceipt,
+  IconSettings,
+  IconShield,
+  IconShoppingCart,
+  IconTag,
+  IconTruck,
+  IconTruckDelivery,
+  IconUsers,
+  IconUsersGroup,
+  IconWorld,
+} from '@tabler/icons-react';
+import { useQuery } from '@tanstack/react-query';
+import type { TFunction } from 'i18next';
+import {
+  Ban,
   ChevronDown,
-  ChevronRight,
+  Copy,
   Eye,
   KeyRound,
-  MoreHorizontal,
-  CheckCircle2,
-  Info,
-  Copy,
-  Layers,
-  LayoutGrid,
-  Ban,
+  Lock,
+  MoreVertical,
+  Pencil,
+  Plus,
+  Shield,
+  ShieldPlus,
+  Trash2,
+  UserPlus,
+  X,
 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+import { useTranslation } from 'react-i18next';
+import { toast } from 'sonner';
+import {
+  AppDialog,
+  AppDialogBody,
+  AppDialogFooter,
+  AppDialogHeader,
+} from '@/components/common/AppDialog';
+import { ChoiceSelect } from '@/components/common/ChoiceSelect';
+import { Page } from '@/components/common/Page';
+import { ConfirmDialog } from '@/components/common/ConfirmDialog';
+import { ListError, ListMessage, ListSkeleton } from '@/components/common/ListMessage';
+import { PageHeader } from '@/components/common/PageHeader';
+import { SearchInput } from '@/components/common/SearchInput';
+import { StatCard } from '@/components/common/StatCard';
+import { TablePagination } from '@/components/common/TablePagination';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Switch } from '@/components/ui/switch';
-import { Textarea } from '@/components/ui/textarea';
-import { Separator } from '@/components/ui/separator';
-import { Skeleton } from '@/components/ui/skeleton';
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { Input } from '@/components/ui/input';
+import { SearchSelect } from '@/components/ui/search-select';
+import { Switch } from '@/components/ui/switch';
 import {
   Table,
   TableBody,
@@ -56,156 +87,65 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from '@/components/ui/tooltip';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { toast } from 'sonner';
-import { useTranslation } from 'react-i18next';
+import { Textarea } from '@/components/ui/textarea';
+import { useCurrentUser } from '@/hooks';
+import { useBrands, useCompanies, useSalesChannels } from '@/hooks/queries';
+import { useDialog, type DialogProps } from '@/hooks/useDialog';
+import { usePagedRows } from '@/hooks/usePagination';
 import { Trans } from '@/i18n/Trans';
-import type { TFunction } from 'i18next';
-import { useDebounce, useCurrentUser } from '@/hooks';
-import { useCompanies } from '@/hooks/queries';
+import { cn } from '@/lib/utils';
+import { FormField } from '@/components/common/FormField';
 import {
   rbacService,
-  type RBACRole,
-  type PermissionGroup,
   type PageDefinition,
-  type UserRoleAssignment,
+  type PermissionGroup,
+  type RBACRole,
   type RoleCreateRequest,
+  type UserRoleAssignment,
 } from '@/services/rbac.service';
 import { userService } from '@/services/user.service';
-import { salesChannelService } from '@/services/salesChannel.service';
-import { brandService } from '@/services/brand.service';
+import { apiErrorMessage } from '@/utils/apiError';
+import { ALL_ROWS } from '@/utils/constants';
 
-/* ═══════════════════════════════════════════════════════════════════════
-   CONSTANTS
-   ═══════════════════════════════════════════════════════════════════════ */
+type ScopeType = RBACRole['scope_type'];
+type RolesT = TFunction<['roles', 'common']>;
 
-interface UserOption {
-  id: number;
-  matricule: string;
-  full_name: string;
-}
-interface BrandOption {
-  id: number;
-  name: string;
-}
-interface ChannelOption {
-  id: number;
-  name: string;
-}
-
-// Label keys are translated at render (see ScopeBadge / the scope select).
-const SCOPE_CONFIG = {
-  platform: {
-    labelKey: 'scopes.platform',
-    color: 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950 dark:text-purple-300 dark:border-purple-800',
-    icon: '🌐',
-  },
-  company: {
-    labelKey: 'scopes.company',
-    color: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950 dark:text-blue-300 dark:border-blue-800',
-    icon: '🏢',
-  },
-  brand: {
-    labelKey: 'scopes.brand',
-    color: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950 dark:text-emerald-300 dark:border-emerald-800',
-    icon: '🏷️',
-  },
-  channel: {
-    labelKey: 'scopes.channel',
-    color: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950 dark:text-amber-300 dark:border-amber-800',
-    icon: '📡',
-  },
+const SCOPES = {
+  platform: { label: 'scopes.platform', icon: IconWorld },
+  company: { label: 'scopes.company', icon: IconBuilding },
+  brand: { label: 'scopes.brand', icon: IconTag },
+  channel: { label: 'scopes.channel', icon: IconBuildingStore },
 } as const;
+const SCOPE_TYPES = Object.keys(SCOPES) as ScopeType[];
 
-const CATEGORY_ICONS: Record<string, string> = {
-  dashboard: '📊',
-  company: '🏢',
-  brands: '🏷️',
-  sales_channels: '📡',
-  products: '📦',
-  categories: '📂',
-  inventory: '📋',
-  orders: '🛒',
-  pos: '💳',
-  clients: '👥',
-  partners: '🤝',
-  purchases: '🚚',
-  wholesale: '📦',
-  promotions: '🎯',
-  users: '👤',
-  roles: '🔐',
-  reports: '📈',
-  settings: '⚙️',
+/** Permission categories and page icons, with the pictures of the main menu. */
+const AREA_ICONS = {
+  dashboard: IconDashboard,
+  company: IconBuilding,
+  brands: IconTag,
+  sales_channels: IconShoppingCart,
+  products: IconPackage,
+  categories: IconCategory,
+  inventory: IconBoxSeam,
+  manufacturing: IconBuildingFactory,
+  promotions: IconDiscount,
+  orders: IconReceipt,
+  pos: IconCash,
+  clients: IconUsersGroup,
+  invoices: IconFileInvoice,
+  partners: IconAddressBook,
+  purchases: IconTruck,
+  wholesale: IconTruckDelivery,
+  users: IconUsers,
+  roles: IconShield,
+  reports: IconChartBar,
+  settings: IconSettings,
 };
 
-// Emoji per page (keyed by the page's ``icon`` field from the backend catalogue).
-const PAGE_ICONS: Record<string, string> = {
-  dashboard: '📊',
-  orders: '🛒',
-  pos: '💳',
-  clients: '👥',
-  invoices: '🧾',
-  partners: '🤝',
-  purchases: '🚚',
-  wholesale: '📦',
-  products: '📦',
-  categories: '📂',
-  inventory: '📋',
-  manufacturing: '🏭',
-  promotions: '🎯',
-  sales_channels: '📡',
-  brands: '🏷️',
-  company: '🏢',
-  users: '👤',
-  roles: '🔐',
-  settings: '⚙️',
-};
-
-// Stable display order for the page-access groups. These are the group
-// identifiers sent by the backend catalogue (GET /rbac/pages/), not labels.
+/** Order of the page groups sent by the server; a new group comes last. */
 const PAGE_GROUP_ORDER = ['Overview', 'Operations', 'Catalogue', 'Administration'];
 
-/* Translated names, keyed by the codes the backend sends. Codes this file does
-   not know fall back to the server text, so a new page or category still shows. */
 const PAGE_GROUP_LABELS = {
   Overview: 'pageAccess.groups.overview',
   Operations: 'pageAccess.groups.operations',
@@ -258,8 +198,6 @@ const CATEGORY_LABELS = {
   manufacturing: 'categories.manufacturing',
 } as const;
 
-type RolesT = TFunction<['roles', 'common']>;
-
 /** Own-property lookup by a server-provided code (never a prototype key). */
 function lookup<T extends object>(map: T, key: string): T[keyof T] | undefined {
   return Object.prototype.hasOwnProperty.call(map, key) ? map[key as keyof T] : undefined;
@@ -275,1909 +213,1165 @@ function pageDescription(t: RolesT, page: PageDefinition): string {
   return key ? t(`pageAccess.pages.${key}.description`) : page.description;
 }
 
-function pageGroupLabel(t: RolesT, group: string): string {
-  const key = lookup(PAGE_GROUP_LABELS, group);
-  return key ? t(key) : group;
-}
-
-/** Translated permission-category name, or null for a category this file does not know. */
-function categoryLabel(t: RolesT, category: string): string | null {
+/** `stock_audits`, a category this file does not know, reads "Stock audits". */
+function categoryLabel(t: RolesT, category: string): string {
   const key = lookup(CATEGORY_LABELS, category);
-  return key ? t(key) : null;
+  if (key) return t(key);
+  const words = category.replace(/_/g, ' ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-/* ═══════════════════════════════════════════════════════════════════════
-   STAT CARD
-   ═══════════════════════════════════════════════════════════════════════ */
-
-function StatCard({
-  icon,
-  label,
-  value,
-  color,
-}: {
-  icon: ReactNode;
-  label: string;
-  value: number;
-  color: string;
-}) {
-  return (
-    <Card className="relative overflow-hidden p-4 sm:p-5">
-      <div className="flex items-center gap-3">
-        <div className={`flex size-10 shrink-0 items-center justify-center rounded-xl ${color}`}>
-          {icon}
-        </div>
-        <div className="min-w-0">
-          <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-            {label}
-          </p>
-          <p className="text-2xl font-bold tabular-nums">{value}</p>
-        </div>
-      </div>
-    </Card>
-  );
+/** `codes` with some of them added or removed. */
+function withCodes(codes: ReadonlySet<string>, changed: readonly string[], on: boolean) {
+  const next = new Set(codes);
+  changed.forEach(code => (on ? next.add(code) : next.delete(code)));
+  return next;
 }
 
-/* ═══════════════════════════════════════════════════════════════════════
-   SCOPE BADGE
-   ═══════════════════════════════════════════════════════════════════════ */
+/** A page opens when the role holds its permission and the page is not hidden for it. */
+const opensPage = (
+  page: PageDefinition,
+  permissions: ReadonlySet<string>,
+  hidden: ReadonlySet<string>,
+) => permissions.has(page.view_codename) && !hidden.has(page.key);
 
-function ScopeBadge({ scopeType }: { scopeType: string }) {
-  const { t } = useTranslation(['roles', 'common']);
-  const config = lookup(SCOPE_CONFIG, scopeType);
-  if (!config) return <Badge variant="outline">{scopeType}</Badge>;
+function AreaIcon({ area }: { area: string }) {
+  const Icon = lookup(AREA_ICONS, area) ?? IconKey;
+  return <Icon className="size-4 shrink-0 text-muted-foreground" />;
+}
 
+function ScopeBadge({ scope }: { scope: string }) {
+  const { t } = useTranslation('roles');
+  const known = lookup(SCOPES, scope);
+  if (!known) return <Badge variant="outline">{scope}</Badge>;
+  const Icon = known.icon;
   return (
-    <Badge
-      variant="outline"
-      className={`text-xs font-medium border ${config.color} gap-1`}
-    >
-      <span className="text-xs">{config.icon}</span>
-      {t(config.labelKey)}
+    <Badge variant="outline">
+      <Icon />
+      {t(known.label)}
     </Badge>
   );
 }
 
-/* ═══════════════════════════════════════════════════════════════════════
-   EMPTY STATE
-   ═══════════════════════════════════════════════════════════════════════ */
+function RoleTypeBadge({ role }: { role: RBACRole }) {
+  const { t } = useTranslation('roles');
+  return role.is_system
+    ? <Badge variant="secondary"><Lock />{t('types.system')}</Badge>
+    : <Badge variant="outline">{t('types.custom')}</Badge>;
+}
 
-function EmptyState({
-  title,
-  description,
-  action,
-}: {
-  title: string;
+interface RoleFormValues {
+  name: string;
   description: string;
-  action?: ReactNode;
-}) {
+  scopeType: ScopeType;
+  permissions: ReadonlySet<string>;
+  /** Pages kept out of the menu of this role: navigation only, never a permission. */
+  hiddenPages: ReadonlySet<string>;
+  /** Platform admins only: a role of every company, or of `companyId`. */
+  isGlobal: boolean;
+  companyId: string;
+}
+
+const EMPTY_ROLE: RoleFormValues = {
+  name: '',
+  description: '',
+  scopeType: 'company',
+  permissions: new Set(),
+  hiddenPages: new Set(),
+  isGlobal: true,
+  companyId: '',
+};
+
+const valuesOf = (role: RBACRole): RoleFormValues => ({
+  name: role.name,
+  description: role.description,
+  scopeType: role.scope_type,
+  permissions: new Set(role.permissions),
+  hiddenPages: new Set(role.hidden_pages ?? []),
+  isGlobal: role.company === null,
+  companyId: role.company === null ? '' : String(role.company),
+});
+
+interface RoleDraft {
+  /** The role to change; `null` to create one. */
+  editing: RBACRole | null;
+  values: RoleFormValues;
+}
+
+type RoleAction = 'view' | 'edit' | 'clone' | 'assign' | 'delete';
+
+export default function RolesPage() {
+  const { t, i18n } = useTranslation(['roles', 'common']);
+
+  // The API translates descriptions and permission names: load them again when
+  // the language changes.
+  const { language } = i18n;
+  const { data: roles = [], isLoading, isLoadingError, refetch } = useQuery({
+    queryKey: ['roles', 'list', language],
+    queryFn: () => rbacService.getRoles({ page_size: ALL_ROWS }),
+    staleTime: 0,
+  });
+  const { data: permissionGroups = [] } = useQuery({
+    queryKey: ['roles', 'permissions', language],
+    queryFn: () => rbacService.getPermissions(),
+  });
+  const { data: pages = [] } = useQuery({
+    queryKey: ['roles', 'pages', language],
+    queryFn: () => rbacService.getPages(),
+  });
+
+  const [search, setSearch] = useState('');
+  const filtered = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    return roles.filter(role =>
+      role.name.toLowerCase().includes(query) || role.description.toLowerCase().includes(query));
+  }, [roles, search]);
+  const { pageRows, paging } = usePagedRows(filtered, 'roles');
+
+  const form = useDialog<RoleDraft>({ editing: null, values: EMPTY_ROLE });
+  const assignment = useDialog<RBACRole | null>(null);
+  const deletion = useDialog<RBACRole | null>(null);
+  const details = useDialog<{ role: RBACRole | null; assignments: UserRoleAssignment[] }>({
+    role: null,
+    assignments: [],
+  });
+  const [isDeleting, setIsDeleting] = useState(false);
+
+  const createRole = () => form.show({ editing: null, values: EMPTY_ROLE });
+
+  // The list only counts the permissions of a role: its details hold them.
+  const editRole = async (role: RBACRole) => {
+    try {
+      const detail = await rbacService.getRole(role.id);
+      form.show({ editing: detail, values: valuesOf(detail) });
+    } catch (error) {
+      toast.error(apiErrorMessage(error, { fallback: t('toasts.loadDetailsFailed') }));
+    }
+  };
+
+  const cloneRole = async (role: RBACRole) => {
+    try {
+      const values = valuesOf(await rbacService.getRole(role.id));
+      form.show({
+        editing: null,
+        values: { ...values, name: t('dialog.copyOf', { name: values.name }) },
+      });
+    } catch (error) {
+      toast.error(apiErrorMessage(error, { fallback: t('toasts.loadCloneFailed') }));
+    }
+  };
+
+  const viewRole = async (role: RBACRole) => {
+    try {
+      const [detail, assignments] = await Promise.all([
+        rbacService.getRole(role.id),
+        rbacService.getAssignments(),
+      ]);
+      details.show({ role: detail, assignments: assignments.filter(one => one.role === role.id) });
+    } catch (error) {
+      toast.error(apiErrorMessage(error, { fallback: t('toasts.loadDetailsFailed') }));
+    }
+  };
+
+  const revoke = async (role: RBACRole, assignmentId: number) => {
+    try {
+      await rbacService.revokeRole(assignmentId);
+      toast.success(t('toasts.revoked'));
+      void refetch();
+      await viewRole(role);
+    } catch (error) {
+      toast.error(apiErrorMessage(error, { fallback: t('toasts.revokeFailed') }));
+    }
+  };
+
+  const deleteRole = async (role: RBACRole) => {
+    setIsDeleting(true);
+    try {
+      await rbacService.deleteRole(role.id);
+      toast.success(t('toasts.deleted'));
+      deletion.setOpen(false);
+      void refetch();
+    } catch (error) {
+      toast.error(apiErrorMessage(error, { fallback: t('toasts.deleteFailed') }));
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
+  const onAction = (action: RoleAction, role: RBACRole) => {
+    switch (action) {
+      case 'view': void viewRole(role); break;
+      case 'edit': void editRole(role); break;
+      case 'clone': void cloneRole(role); break;
+      case 'assign': assignment.show(role); break;
+      case 'delete': deletion.show(role); break;
+    }
+  };
+
+  const systemRoles = roles.filter(role => role.is_system).length;
+  const holders = deletion.data?.assignments_count ?? 0;
+
   return (
-    <div className="flex flex-col items-center justify-center py-16 px-4 text-center">
-      <div className="flex size-16 items-center justify-center rounded-2xl bg-muted mb-4">
-        <Shield className="size-8 text-muted-foreground" />
+    <Page>
+      <PageHeader title={t('header.title')} subtitle={t('header.subtitle')}>
+        <Button icon={Plus} onClick={createRole}>{t('header.newRole')}</Button>
+      </PageHeader>
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatCard icon={Shield} label={t('stats.total')} value={roles.length} />
+        <StatCard icon={Lock} label={t('stats.system')} value={systemRoles} />
+        <StatCard icon={ShieldPlus} label={t('stats.custom')} value={roles.length - systemRoles} />
+        <StatCard
+          icon={KeyRound}
+          label={t('stats.permissions')}
+          value={permissionGroups.reduce((sum, group) => sum + group.permissions.length, 0)}
+        />
       </div>
-      <h3 className="text-lg font-semibold">{title}</h3>
-      <p className="text-sm text-muted-foreground mt-1 max-w-sm">{description}</p>
-      {action && <div className="mt-4">{action}</div>}
-    </div>
+
+      <SearchInput
+        value={search}
+        onChange={value => {
+          setSearch(value);
+          paging.setPage(1);
+        }}
+        placeholder={t('searchPlaceholder')}
+        className="sm:max-w-sm"
+        inputClassName="max-sm:h-10"
+      />
+
+      <Card className="gap-0 overflow-hidden py-0">
+        {isLoading ? (
+          <ListSkeleton />
+        ) : isLoadingError ? (
+          <ListError title={t('toasts.loadFailed')} onRetry={() => void refetch()} />
+        ) : filtered.length === 0 ? (
+          <ListMessage
+            icon={Shield}
+            title={t('empty.title')}
+            hint={search ? t('empty.searchHint') : t('empty.createHint')}
+          >
+            {!search && <Button icon={Plus} onClick={createRole}>{t('empty.create')}</Button>}
+          </ListMessage>
+        ) : (
+          <RoleRows rows={pageRows} onAction={onAction} />
+        )}
+        <TablePagination {...paging} />
+      </Card>
+
+      <RoleFormDialog
+        key={`form-${form.key}`}
+        open={form.open}
+        onOpenChange={form.setOpen}
+        draft={form.data}
+        permissionGroups={permissionGroups}
+        pages={pages}
+        onSaved={() => void refetch()}
+      />
+
+      {assignment.data && (
+        <AssignRoleDialog
+          key={`assign-${assignment.key}`}
+          open={assignment.open}
+          onOpenChange={assignment.setOpen}
+          role={assignment.data}
+          onAssigned={() => void refetch()}
+        />
+      )}
+
+      <RoleDetailsDialog
+        open={details.open}
+        onOpenChange={details.setOpen}
+        {...details.data}
+        permissionGroups={permissionGroups}
+        pages={pages}
+        onRevoke={revoke}
+      />
+
+      <ConfirmDialog
+        open={deletion.open}
+        onOpenChange={deletion.setOpen}
+        destructive
+        icon={Trash2}
+        title={t('deleteDialog.title')}
+        description={(
+          <Trans
+            t={t}
+            i18nKey="deleteDialog.description"
+            values={{ name: deletion.data?.name ?? '' }}
+            components={{ b: <strong /> }}
+          />
+        )}
+        confirmLabel={t('deleteDialog.confirm')}
+        busy={isDeleting}
+        onConfirm={() => deletion.data && void deleteRole(deletion.data)}
+      >
+        {holders > 0 && (
+          <p className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
+            <Trans
+              t={t}
+              i18nKey="deleteDialog.assignments"
+              count={holders}
+              components={{ b: <strong /> }}
+            />
+          </p>
+        )}
+      </ConfirmDialog>
+    </Page>
   );
 }
 
-/* ═══════════════════════════════════════════════════════════════════════
-   TABLE SKELETON
-   ═══════════════════════════════════════════════════════════════════════ */
+/** The roles: rows on a phone, a table from tablet up. */
+function RoleRows({ rows, onAction }: {
+  rows: RBACRole[];
+  onAction: (action: RoleAction, role: RBACRole) => void;
+}) {
+  const { t } = useTranslation(['roles', 'common']);
 
-function TableSkeleton() {
+  const menuOf = (role: RBACRole) => (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          icon={MoreVertical}
+          className="shrink-0 max-md:size-10"
+          aria-label={`${t('common:fields.actions')} – ${role.name}`}
+        />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem onClick={() => onAction('view', role)}>
+          <Eye />
+          {t('menu.viewDetails')}
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => onAction('edit', role)}>
+          <Pencil />
+          {t('common:actions.edit')}
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => onAction('clone', role)}>
+          <Copy />
+          {t('menu.clone')}
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => onAction('assign', role)}>
+          <UserPlus />
+          {t('menu.assignUser')}
+        </DropdownMenuItem>
+        {!role.is_system && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem variant="destructive" onClick={() => onAction('delete', role)}>
+              <Trash2 />
+              {t('common:actions.delete')}
+            </DropdownMenuItem>
+          </>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+
   return (
     <>
-      {Array.from({ length: 5 }).map((_, i) => (
-        <TableRow key={i}>
-          <TableCell>
-            <div className="flex items-center gap-3">
-              <Skeleton className="size-8 rounded-lg" />
-              <div className="space-y-1.5">
-                <Skeleton className="h-4 w-28" />
-                <Skeleton className="h-3 w-40" />
-              </div>
-            </div>
-          </TableCell>
-          <TableCell><Skeleton className="h-5 w-20 rounded-full" /></TableCell>
-          <TableCell className="text-center"><Skeleton className="h-5 w-8 mx-auto" /></TableCell>
-          <TableCell className="text-center"><Skeleton className="h-5 w-8 mx-auto" /></TableCell>
-          <TableCell><Skeleton className="h-5 w-16 rounded-full" /></TableCell>
-          <TableCell className="text-right"><Skeleton className="h-8 w-8 ml-auto rounded-md" /></TableCell>
-        </TableRow>
-      ))}
+      <Table className="max-md:hidden">
+        <TableHeader>
+          <TableRow>
+            <TableHead className="pl-4">{t('columns.role')}</TableHead>
+            <TableHead>{t('columns.scope')}</TableHead>
+            <TableHead className="text-right">{t('columns.permissions')}</TableHead>
+            <TableHead className="text-right">{t('columns.users')}</TableHead>
+            <TableHead>{t('columns.type')}</TableHead>
+            <TableHead className="w-px pr-4">
+              <span className="sr-only">{t('common:fields.actions')}</span>
+            </TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {rows.map(role => (
+            <TableRow key={role.id} className="cursor-pointer" onClick={() => onAction('view', role)}>
+              <TableCell className="max-w-72 pl-4 lg:max-w-md">
+                <p className="truncate font-medium">{role.name}</p>
+                <p className="truncate text-sm text-muted-foreground">{role.description}</p>
+              </TableCell>
+              <TableCell><ScopeBadge scope={role.scope_type} /></TableCell>
+              <TableCell className="text-right tabular-nums">{role.permissions_count ?? 0}</TableCell>
+              <TableCell className="text-right tabular-nums">{role.assignments_count ?? 0}</TableCell>
+              <TableCell><RoleTypeBadge role={role} /></TableCell>
+              <TableCell className="pr-4" onClick={event => event.stopPropagation()}>
+                {menuOf(role)}
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+
+      <ul className="divide-y md:hidden">
+        {rows.map(role => (
+          <li key={role.id} className="flex items-center gap-1 py-2 pr-2 pl-4">
+            <button
+              type="button"
+              onClick={() => onAction('view', role)}
+              className="min-w-0 flex-1 py-1 text-left"
+            >
+              <span className="flex items-center gap-2">
+                <span className="truncate font-medium">{role.name}</span>
+                {role.is_system && <RoleTypeBadge role={role} />}
+              </span>
+              <span className="line-clamp-2 text-sm text-muted-foreground">{role.description}</span>
+              <span className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted-foreground tabular-nums">
+                <ScopeBadge scope={role.scope_type} />
+                {t('counts.permissions', { count: role.permissions_count ?? 0 })}
+                {' · '}
+                {t('counts.users', { count: role.assignments_count ?? 0 })}
+              </span>
+            </button>
+            {menuOf(role)}
+          </li>
+        ))}
+      </ul>
     </>
   );
 }
 
-/* ═══════════════════════════════════════════════════════════════════════
-   MOBILE ROLE CARD (responsive alternative to table row)
-   ═══════════════════════════════════════════════════════════════════════ */
+// --- Create, edit, clone -----------------------------------------------------
 
-function MobileRoleCard({
-  role,
-  onView,
-  onEdit,
-  onClone,
-  onAssign,
-  onDelete,
-}: {
-  role: RBACRole;
-  onView: () => void;
-  onEdit: () => void;
-  onClone: () => void;
-  onAssign: () => void;
-  onDelete: () => void;
+type FormTab = 'general' | 'pages' | 'permissions';
+
+/** Give it a new `key` each time it opens: the form starts from `draft`. */
+function RoleFormDialog({ open, onOpenChange, draft, permissionGroups, pages, onSaved }: DialogProps & {
+  draft: RoleDraft;
+  permissionGroups: PermissionGroup[];
+  pages: PageDefinition[];
+  onSaved: () => void;
 }) {
   const { t } = useTranslation(['roles', 'common']);
+  const { editing } = draft;
+  const [values, setValues] = useState(draft.values);
+  const change = (changes: Partial<RoleFormValues>) =>
+    setValues(current => ({ ...current, ...changes }));
+  const [tab, setTab] = useState<FormTab>('general');
+  const [saving, setSaving] = useState(false);
+
+  // Nobody gives a permission they do not hold themselves, except the platform
+  // owner. The API refuses it, so it is not offered here either.
+  const currentUser = useCurrentUser();
+  const isPlatformAdmin = !!currentUser?.is_superuser;
+  const canGrant = (code: string) =>
+    isPlatformAdmin || !!currentUser?.permissions?.includes(code);
+  // What the role already has stays visible, even out of reach.
+  const visibleGroups = permissionGroups
+    .map(group => ({
+      ...group,
+      permissions: group.permissions.filter(permission =>
+        canGrant(permission.codename) || values.permissions.has(permission.codename)),
+    }))
+    .filter(group => group.permissions.length > 0);
+
+  const openPages = pages.filter(page => opensPage(page, values.permissions, values.hiddenPages));
+
+  const save = async () => {
+    if (!values.name.trim()) {
+      setTab('general');
+      toast.error(t('toasts.nameRequired'));
+      return;
+    }
+    if (values.permissions.size === 0) {
+      setTab('permissions');
+      toast.error(t('toasts.permissionRequired'));
+      return;
+    }
+
+    const payload: RoleCreateRequest = {
+      name: values.name.trim(),
+      description: values.description.trim(),
+      scope_type: values.scopeType,
+      permissions: Array.from(values.permissions),
+      hidden_pages: Array.from(values.hiddenPages),
+    };
+    // The API puts the roles of anyone else in their own company.
+    if (isPlatformAdmin) {
+      payload.is_global = values.isGlobal;
+      if (!values.isGlobal && values.companyId) payload.company = Number(values.companyId);
+    }
+
+    setSaving(true);
+    try {
+      if (editing) await rbacService.updateRole(editing.id, payload);
+      else await rbacService.createRole(payload);
+      toast.success(editing ? t('toasts.updated') : t('toasts.created'));
+      onOpenChange(false);
+      onSaved();
+    } catch (error) {
+      toast.error(apiErrorMessage(error, { fallback: t('toasts.saveFailed'), label: false }));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const tabs = [
+    { value: 'general', label: t('dialog.tabs.general'), count: 0 },
+    { value: 'pages', label: t('dialog.tabs.pages'), count: openPages.length },
+    { value: 'permissions', label: t('dialog.tabs.permissions'), count: values.permissions.size },
+  ];
+
   return (
-    <Card className="p-4">
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex items-start gap-3 min-w-0">
-          <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10">
-            <Shield className="size-4 text-primary" />
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h3 className="font-semibold text-sm">{role.name}</h3>
-              {role.is_system && (
-                <Badge variant="secondary" className="text-[10px] gap-0.5 px-1.5 py-0">
-                  <Lock className="size-2.5" /> {t('types.system')}
-                </Badge>
-              )}
-            </div>
-            {role.description && (
-              <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2">
-                {role.description}
-              </p>
-            )}
-          </div>
-        </div>
+    <AppDialog open={open} onOpenChange={onOpenChange} size="lg" busy={saving}>
+      <Tabs
+        value={tab}
+        onValueChange={value => setTab(value as FormTab)}
+        className="min-h-0 flex-1 gap-0"
+      >
+        <AppDialogHeader
+          title={editing ? t('dialog.editTitle') : t('dialog.createTitle')}
+          description={editing?.name ?? t('dialog.createDescription')}
+        >
+          <TabsList className="mt-3 h-10 w-full sm:h-9 sm:w-fit">
+            {tabs.map(({ value, label, count }) => (
+              <TabsTrigger key={value} value={value}>
+                {label}
+                {count > 0 && (
+                  <span className="text-xs text-muted-foreground tabular-nums">{count}</span>
+                )}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </AppDialogHeader>
 
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon" className="size-8 shrink-0">
-              <MoreHorizontal className="size-4" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem onClick={onView}>
-              <Eye className="size-4 mr-2" /> {t('menu.viewDetails')}
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={onEdit}>
-              <Pencil className="size-4 mr-2" /> {t('common:actions.edit')}
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={onClone}>
-              <Copy className="size-4 mr-2" /> {t('menu.clone')}
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={onAssign}>
-              <UserPlus className="size-4 mr-2" /> {t('menu.assignUser')}
-            </DropdownMenuItem>
-            {!role.is_system && (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={onDelete} className="text-destructive focus:text-destructive">
-                  <Trash2 className="size-4 mr-2" /> {t('common:actions.delete')}
-                </DropdownMenuItem>
-              </>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
+        {/* The same height for the three tabs: the popup does not jump. */}
+        <AppDialogBody className="sm:basis-[60vh]">
+          <TabsContent value="general" className="space-y-5">
+            <RoleGeneralFields
+              values={values}
+              onChange={change}
+              isSystem={!!editing?.is_system}
+              isPlatformAdmin={isPlatformAdmin}
+            />
+          </TabsContent>
+          <TabsContent value="pages">
+            <PageAccessPicker
+              pages={pages}
+              openCount={openPages.length}
+              values={values}
+              onChange={change}
+              canGrant={canGrant}
+            />
+          </TabsContent>
+          <TabsContent value="permissions">
+            <PermissionPicker
+              groups={visibleGroups}
+              selected={values.permissions}
+              onChange={permissions => change({ permissions })}
+              hint={isPlatformAdmin ? undefined : t('dialog.grantLimit')}
+            />
+          </TabsContent>
+        </AppDialogBody>
 
-      <div className="flex items-center gap-2 mt-3 flex-wrap">
-        <ScopeBadge scopeType={role.scope_type} />
-        <Badge variant="outline" className="text-xs gap-1">
-          <KeyRound className="size-3" />
-          {role.permissions_count ?? 0}
-        </Badge>
-        <Badge variant="outline" className="text-xs gap-1">
-          <Users className="size-3" />
-          {role.assignments_count ?? 0}
-        </Badge>
-      </div>
-    </Card>
+        <AppDialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
+            {t('common:actions.cancel')}
+          </Button>
+          <Button onClick={() => void save()} loading={saving}>
+            {editing ? t('common:actions.saveChanges') : t('dialog.create')}
+          </Button>
+        </AppDialogFooter>
+      </Tabs>
+    </AppDialog>
   );
 }
 
-/* ═══════════════════════════════════════════════════════════════════════
-   PERMISSION PICKER (redesigned for create/edit dialog)
-   ═══════════════════════════════════════════════════════════════════════ */
-
-function PermissionPicker({
-  permissionGroups,
-  selected,
-  onToggle,
-  onToggleCategory,
-  onSelectAll,
-  onClearAll,
-}: {
-  permissionGroups: PermissionGroup[];
-  selected: Set<string>;
-  onToggle: (codename: string) => void;
-  onToggleCategory: (codes: string[]) => void;
-  onSelectAll: () => void;
-  onClearAll: () => void;
+function RoleGeneralFields({ values, onChange, isSystem, isPlatformAdmin }: {
+  values: RoleFormValues;
+  onChange: (changes: Partial<RoleFormValues>) => void;
+  /** The name and the scope of a built-in role are fixed. */
+  isSystem: boolean;
+  isPlatformAdmin: boolean;
 }) {
   const { t } = useTranslation(['roles', 'common']);
-  const [collapsedCats, setCollapsedCats] = useState<Set<string>>(new Set());
-  const [filterText, setFilterText] = useState('');
-
-  const allCodes = useMemo(
-    () => permissionGroups.flatMap(g => g.permissions.map(p => p.codename)),
-    [permissionGroups],
-  );
-
-  const toggleCollapse = (cat: string) => {
-    setCollapsedCats(prev => {
-      const next = new Set(prev);
-      next.has(cat) ? next.delete(cat) : next.add(cat);
-      return next;
-    });
-  };
-
-  const expandAll = () => setCollapsedCats(new Set());
-  const collapseAll = () =>
-    setCollapsedCats(new Set(permissionGroups.map(g => g.category)));
-
-  const filteredGroups = useMemo(() => {
-    if (!filterText.trim()) return permissionGroups;
-    const q = filterText.toLowerCase();
-    return permissionGroups
-      .map(g => ({
-        ...g,
-        permissions: g.permissions.filter(
-          p =>
-            p.name.toLowerCase().includes(q) ||
-            p.codename.toLowerCase().includes(q) ||
-            p.description.toLowerCase().includes(q),
-        ),
-      }))
-      .filter(g => g.permissions.length > 0);
-  }, [permissionGroups, filterText]);
-
+  const { data: companies = [], isLoading } = useCompanies(false);
   return (
-    <div className="flex flex-col gap-3 h-full">
-      {/* Top toolbar */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1.5 px-2.5 py-1 bg-primary/10 rounded-lg">
-            <CheckCircle2 className="size-3.5 text-primary" />
-            <span className="text-sm font-semibold text-primary tabular-nums">
-              {selected.size}
-            </span>
-            <span className="text-xs text-muted-foreground">/ {allCodes.length}</span>
-          </div>
-        </div>
-        <div className="flex items-center gap-1.5 flex-wrap">
-          <Button variant="outline" size="sm" className="h-7 text-xs" onClick={onSelectAll}>
-            {t('permissionPicker.selectAll')}
-          </Button>
-          <Button variant="outline" size="sm" className="h-7 text-xs" onClick={onClearAll}>
-            {t('permissionPicker.clear')}
-          </Button>
-          <Separator orientation="vertical" className="h-4 mx-0.5" />
-          <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={expandAll}>
-            {t('permissionPicker.expand')}
-          </Button>
-          <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={collapseAll}>
-            {t('permissionPicker.collapse')}
-          </Button>
-        </div>
-      </div>
-
-      {/* Search filter */}
-      <div className="relative">
-        <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground" />
-        <Input
-          placeholder={t('permissionPicker.filterPlaceholder')}
-          value={filterText}
-          onChange={e => setFilterText(e.target.value)}
-          className="pl-8 h-8 text-sm"
-        />
-      </div>
-
-      {/* Permission groups */}
-      <ScrollArea className="flex-1 min-h-[280px] max-h-[380px]">
-        <div className="space-y-1 pr-3">
-          {filteredGroups.length === 0 && (
-            <p className="text-sm text-muted-foreground text-center py-8">
-              {t('permissionPicker.noMatch')}
-            </p>
+    <>
+      <FormField
+        label={t('dialog.name')}
+        required
+        hint={isSystem ? t('dialog.nameLocked') : undefined}
+      >
+        {id => (
+          <Input
+            id={id}
+            value={values.name}
+            onChange={event => onChange({ name: event.target.value })}
+            placeholder={t('dialog.namePlaceholder')}
+            disabled={isSystem}
+          />
+        )}
+      </FormField>
+      <FormField label={t('common:fields.description')}>
+        {id => (
+          <Textarea
+            id={id}
+            value={values.description}
+            onChange={event => onChange({ description: event.target.value })}
+            placeholder={t('dialog.descriptionPlaceholder')}
+            rows={3}
+            className="resize-none"
+          />
+        )}
+      </FormField>
+      <FormField
+        label={t('dialog.scopeLevel')}
+        hint={isSystem ? t('dialog.scopeLocked') : t('dialog.scopeHint')}
+      >
+        {id => (
+          <ChoiceSelect
+            id={id}
+            value={values.scopeType}
+            onChange={value => onChange({ scopeType: value })}
+            options={SCOPE_TYPES
+                .filter(scope => isPlatformAdmin || scope !== 'platform')
+                .map(scope => ({ value: scope, label: t(SCOPES[scope].label) }))}
+            disabled={isSystem}
+          />
+        )}
+      </FormField>
+      {isPlatformAdmin && (
+        <FormField label={t('dialog.visibility')} hint={t('dialog.visibilityHint')}>
+          {id => (
+            <ChoiceSelect
+              id={id}
+              value={values.isGlobal ? 'global' : 'company'}
+              onChange={value => onChange({ isGlobal: value === 'global' })}
+              options={[
+                { value: 'global', label: t('dialog.visibilityGlobal') },
+                { value: 'company', label: t('dialog.visibilityCompany') },
+              ]}
+            />
           )}
-          {filteredGroups.map(group => {
-            const codes = group.permissions.map(p => p.codename);
-            const checkedCount = codes.filter(c => selected.has(c)).length;
-            const allChecked = checkedCount === codes.length;
-            const someChecked = checkedCount > 0 && !allChecked;
-            const collapsed = collapsedCats.has(group.category) && !filterText;
-            const emoji = CATEGORY_ICONS[group.category] ?? '📎';
-            const catLabel = categoryLabel(t, group.category);
+        </FormField>
+      )}
+      {isPlatformAdmin && !values.isGlobal && (
+        <FormField label={t('common:fields.company')}>
+          {id => (
+            <SearchSelect
+              id={id}
+              value={values.companyId}
+              onChange={companyId => onChange({ companyId })}
+              options={companies.map(company => ({ value: String(company.id), label: company.name }))}
+              loading={isLoading}
+              placeholder={t('dialog.selectCompany')}
+            />
+          )}
+        </FormField>
+      )}
+    </>
+  );
+}
 
-            return (
-              <div key={group.category} className="rounded-lg border bg-card overflow-hidden">
-                {/* Category header */}
-                <button
-                  type="button"
-                  className="flex items-center gap-2 w-full px-3 py-2.5 hover:bg-accent/50 transition-colors"
-                  onClick={() => toggleCollapse(group.category)}
-                >
-                  <div className="flex items-center gap-2 flex-1 min-w-0">
-                    {collapsed ? (
-                      <ChevronRight className="size-4 text-muted-foreground shrink-0" />
-                    ) : (
-                      <ChevronDown className="size-4 text-muted-foreground shrink-0" />
-                    )}
-                    <Checkbox
-                      checked={allChecked ? true : someChecked ? 'indeterminate' : false}
-                      onCheckedChange={() => onToggleCategory(codes)}
-                      onClick={e => e.stopPropagation()}
-                      className="shrink-0"
-                    />
-                    <span className="text-sm shrink-0">{emoji}</span>
-                    {/* Unknown category codes keep the old prettified code. */}
-                    <span
-                      className={`text-sm font-semibold truncate${catLabel ? '' : ' capitalize'}`}
-                    >
-                      {catLabel ?? group.category.replace(/_/g, ' ')}
-                    </span>
-                  </div>
-                  <Badge
-                    variant={allChecked ? 'default' : 'secondary'}
-                    className="text-[10px] px-1.5 py-0 h-5 shrink-0 tabular-nums"
-                  >
-                    {checkedCount}/{codes.length}
-                  </Badge>
-                </button>
-
-                {/* Permission items */}
-                {!collapsed && (
-                  <div className="border-t bg-muted/20">
-                    {group.permissions.map((p, idx) => {
-                      const isChecked = selected.has(p.codename);
-                      return (
-                        <label
-                          key={p.codename}
-                          className={`
-                            flex items-start gap-3 px-3 py-2.5 cursor-pointer transition-colors
-                            hover:bg-accent/40
-                            ${idx > 0 ? 'border-t border-dashed border-border/50' : ''}
-                            ${isChecked ? 'bg-primary/[0.03]' : ''}
-                          `}
-                        >
-                          <Checkbox
-                            checked={isChecked}
-                            onCheckedChange={() => onToggle(p.codename)}
-                            className="mt-0.5 shrink-0"
-                          />
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span className={`text-sm ${isChecked ? 'font-medium' : ''}`}>
-                                {p.name}
-                              </span>
-                              <code className="text-[10px] text-muted-foreground bg-muted px-1.5 py-0.5 rounded font-mono">
-                                {p.codename}
-                              </code>
-                            </div>
-                            {p.description && (
-                              <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">
-                                {p.description}
-                              </p>
-                            )}
-                          </div>
-                        </label>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </ScrollArea>
+/** Stays in place while the list under it scrolls. */
+function PickerToolbar({ count, children }: { count: ReactNode; children: ReactNode }) {
+  return (
+    <div className="sticky -top-4 z-10 -mx-4 space-y-3 first:-mt-3 bg-background px-4 py-3 sm:-top-5 sm:-mx-6 sm:px-6">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-muted-foreground tabular-nums">{count}</p>
+        {children}
+      </div>
     </div>
   );
 }
 
-/* ═══════════════════════════════════════════════════════════════════════
-   PAGE ACCESS PICKER (high-level: which pages this role can open)
-   ═══════════════════════════════════════════════════════════════════════ */
-
-function PageAccessPicker({
-  pages,
-  selected,
-  hiddenPages,
-  grantableCodes,
-  onTogglePage,
-  onEnableAll,
-  onDisableAll,
-}: {
+/** Which pages the role finds in its menu. Hiding a page never takes a permission away. */
+function PageAccessPicker({ pages, openCount, values, onChange, canGrant }: {
   pages: PageDefinition[];
-  /** The role's current permission codenames being edited. */
-  selected: Set<string>;
-  /** Page keys explicitly denied to the role (navigation only). */
-  hiddenPages: Set<string>;
-  /** Codenames the actor may grant (null = no ceiling / platform admin). */
-  grantableCodes: Set<string> | null;
-  onTogglePage: (page: PageDefinition, enabled: boolean) => void;
-  onEnableAll: () => void;
-  onDisableAll: () => void;
+  openCount: number;
+  values: RoleFormValues;
+  onChange: (changes: Partial<RoleFormValues>) => void;
+  canGrant: (code: string) => boolean;
 }) {
   const { t } = useTranslation(['roles', 'common']);
-  const [confirmDisableAll, setConfirmDisableAll] = useState(false);
-
-  // A page is accessible when the role holds its capability AND it isn't on
-  // the page denylist. Denying a page only adds it to ``hiddenPages`` — it
-  // never removes a permission.
-  const isEnabled = (p: PageDefinition) =>
-    selected.has(p.view_codename) && !hiddenPages.has(p.key);
+  const [confirmHideAll, setConfirmHideAll] = useState(false);
 
   const groups = useMemo(() => {
-    const m = new Map<string, PageDefinition[]>();
-    pages.forEach(p => {
-      const arr = m.get(p.group) ?? [];
-      arr.push(p);
-      m.set(p.group, arr);
-    });
-    return Array.from(m.entries())
-      .sort(
-        (a, b) =>
-          (PAGE_GROUP_ORDER.indexOf(a[0]) + 1 || 99) -
-          (PAGE_GROUP_ORDER.indexOf(b[0]) + 1 || 99),
-      )
-      .map(([group, items]) => ({ group, items }));
+    const rank = (group: string) => (PAGE_GROUP_ORDER.indexOf(group) + 1) || 99;
+    return [...new Set(pages.map(page => page.group))]
+      .sort((a, b) => rank(a) - rank(b))
+      .map(group => ({ group, items: pages.filter(page => page.group === group) }));
   }, [pages]);
 
-  const enabledCount = pages.filter(isEnabled).length;
+  // A page without its permission would open on an error: showing it also
+  // gives the permission.
+  const showPages = (shown: PageDefinition[], hiddenPages: ReadonlySet<string>) => onChange({
+    hiddenPages,
+    permissions: withCodes(
+      values.permissions,
+      shown.map(page => page.view_codename).filter(canGrant),
+      true,
+    ),
+  });
 
   return (
-    <div className="flex flex-col gap-3 h-full">
-      {/* Toolbar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 px-2.5 py-1 bg-primary/10 rounded-lg self-start">
-          <Layers className="size-3.5 text-primary" />
-          <span className="text-sm font-semibold text-primary tabular-nums">{enabledCount}</span>
-          <span className="text-xs text-muted-foreground">
-            {t('pageAccess.total', { count: pages.length })}
-          </span>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <Button variant="outline" size="sm" className="h-7 text-xs" onClick={onEnableAll}>
+    <div className="space-y-5">
+      <p className="text-sm text-muted-foreground">
+        <Trans
+          t={t}
+          i18nKey="pageAccess.explainer"
+          components={{ b: <strong />, i: <em /> }}
+        />
+      </p>
+      <PickerToolbar count={t('pageAccess.selected', { shown: openCount, count: pages.length })}>
+        <div className="flex gap-2">
+          <Button variant="outline" size="sm" onClick={() => showPages(pages, new Set())}>
             {t('pageAccess.enableAll')}
           </Button>
           <Button
             variant="outline"
             size="sm"
-            className="h-7 text-xs"
-            disabled={enabledCount === 0}
-            onClick={() => setConfirmDisableAll(true)}
+            disabled={openCount === 0}
+            onClick={() => setConfirmHideAll(true)}
           >
             {t('pageAccess.disableAll')}
           </Button>
         </div>
-      </div>
+      </PickerToolbar>
 
-      {/* Destructive bulk action — confirm before stripping every page. */}
-      <AlertDialog open={confirmDisableAll} onOpenChange={setConfirmDisableAll}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle className="flex items-center gap-2">
-              <Ban className="size-5 text-destructive" />
-              {t('pageAccess.confirmDisableAll.title')}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              <Trans
-                t={t}
-                i18nKey="pageAccess.confirmDisableAll.description"
-                components={{ b: <strong /> }}
-              />
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t('common:actions.cancel')}</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={onDisableAll}
-              className="bg-destructive hover:bg-destructive/90"
-            >
-              {t('pageAccess.disableAll')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {pages.length === 0 && (
+        <p className="py-8 text-center text-sm text-muted-foreground">{t('pageAccess.empty')}</p>
+      )}
+      {groups.map(({ group, items }) => {
+        const groupKey = lookup(PAGE_GROUP_LABELS, group);
+        return (
+          <section key={group} className="space-y-2">
+            <h3 className="text-sm font-medium">{groupKey ? t(groupKey) : group}</h3>
+            <ul className="divide-y rounded-md border">
+              {items.map(page => {
+                const isOpen = opensPage(page, values.permissions, values.hiddenPages);
+                const label = pageLabel(t, page);
+                // Hiding is always possible; showing gives a permission.
+                const canToggle = isOpen || canGrant(page.view_codename);
+                return (
+                  <li key={page.key} className="flex items-center gap-3 px-3 py-2.5">
+                    <AreaIcon area={page.icon} />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-medium">{label}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {canToggle ? pageDescription(t, page) : t('pageAccess.cannotEnable')}
+                      </p>
+                    </div>
+                    <Switch
+                      checked={isOpen}
+                      disabled={!canToggle}
+                      onCheckedChange={show => (show
+                        ? showPages([page], withCodes(values.hiddenPages, [page.key], false))
+                        : onChange({ hiddenPages: withCodes(values.hiddenPages, [page.key], true) }))}
+                      aria-label={isOpen
+                        ? t('pageAccess.disablePage', { page: label })
+                        : t('pageAccess.enablePage', { page: label })}
+                    />
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        );
+      })}
 
-      {/* Explainer */}
-      <div className="flex items-start gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-        <Info className="size-3.5 mt-0.5 shrink-0" />
-        <span>
+      <ConfirmDialog
+        open={confirmHideAll}
+        onOpenChange={setConfirmHideAll}
+        destructive
+        icon={Ban}
+        title={t('pageAccess.confirmDisableAll.title')}
+        description={(
           <Trans
             t={t}
-            i18nKey="pageAccess.explainer"
-            components={{ b: <strong />, i: <em /> }}
+            i18nKey="pageAccess.confirmDisableAll.description"
+            components={{ b: <strong /> }}
           />
-        </span>
-      </div>
-
-      {/* Grouped page toggles */}
-      <ScrollArea className="flex-1 min-h-[280px] max-h-[380px]">
-        <div className="space-y-4 pr-3">
-          {pages.length === 0 && (
-            <p className="text-sm text-muted-foreground text-center py-8">
-              {t('pageAccess.empty')}
-            </p>
-          )}
-          {groups.map(({ group, items }) => (
-            <div key={group}>
-              <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-1.5">
-                {pageGroupLabel(t, group)}
-              </p>
-              <div className="rounded-lg border bg-card overflow-hidden divide-y">
-                {items.map(page => {
-                  const enabled = isEnabled(page);
-                  const label = pageLabel(t, page);
-                  const canGrant =
-                    grantableCodes === null || grantableCodes.has(page.view_codename);
-                  // You can always turn a page OFF (deny); turning it ON grants
-                  // the page's view capability, so it needs grant rights.
-                  const canToggle = enabled || canGrant;
-                  const toggle = (
-                    <Switch
-                      checked={enabled}
-                      disabled={!canToggle}
-                      onCheckedChange={v => onTogglePage(page, v === true)}
-                      className="shrink-0"
-                      aria-label={
-                        enabled
-                          ? t('pageAccess.disablePage', { page: label })
-                          : t('pageAccess.enablePage', { page: label })
-                      }
-                    />
-                  );
-                  return (
-                    <div
-                      key={page.key}
-                      className={`flex items-center justify-between gap-3 px-3 py-2.5 transition-colors ${
-                        enabled ? 'bg-primary/[0.03]' : ''
-                      }`}
-                    >
-                      <div className="flex items-start gap-2.5 min-w-0">
-                        <span className="text-base leading-none mt-0.5">
-                          {PAGE_ICONS[page.icon] ?? '📄'}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium">{label}</p>
-                          <p className="text-xs text-muted-foreground leading-snug">
-                            {pageDescription(t, page)}
-                          </p>
-                        </div>
-                      </div>
-                      {canToggle ? (
-                        toggle
-                      ) : (
-                        <TooltipProvider delayDuration={200}>
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              {/* Wrapper so the tooltip works on a disabled control. */}
-                              <span className="shrink-0">{toggle}</span>
-                            </TooltipTrigger>
-                            <TooltipContent side="left">
-                              {t('pageAccess.cannotEnable')}
-                            </TooltipContent>
-                          </Tooltip>
-                        </TooltipProvider>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
-        </div>
-      </ScrollArea>
+        )}
+        confirmLabel={t('pageAccess.disableAll')}
+        onConfirm={() => {
+          onChange({ hiddenPages: new Set(pages.map(page => page.key)) });
+          setConfirmHideAll(false);
+        }}
+      />
     </div>
   );
 }
 
-/* ═══════════════════════════════════════════════════════════════════════
-   ROLE DETAIL SHEET (view mode)
-   ═══════════════════════════════════════════════════════════════════════ */
+function PermissionPicker({ groups, selected, onChange, hint }: {
+  groups: PermissionGroup[];
+  selected: ReadonlySet<string>;
+  onChange: (selected: ReadonlySet<string>) => void;
+  hint?: string;
+}) {
+  const { t } = useTranslation(['roles', 'common']);
+  const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
+  const [search, setSearch] = useState('');
 
-function RoleDetailSheet({
-  open,
-  onOpenChange,
-  role,
-  assignments,
-  permissionGroups,
-  pages,
-  onRevoke,
-}: {
-  open: boolean;
-  onOpenChange: (v: boolean) => void;
+  const allCodes = groups.flatMap(group => group.permissions.map(one => one.codename));
+  const query = search.trim().toLowerCase();
+  const shownGroups = groups
+    .map(group => ({
+      ...group,
+      permissions: group.permissions.filter(permission =>
+        [permission.name, permission.codename, permission.description]
+          .some(text => text.toLowerCase().includes(query))),
+    }))
+    .filter(group => group.permissions.length > 0);
+  const allFolded = groups.length > 0 && groups.every(group => folded.has(group.category));
+
+  return (
+    <div className="space-y-3">
+      {hint && <p className="text-sm text-muted-foreground">{hint}</p>}
+      <PickerToolbar
+        count={t('permissionPicker.selected', { shown: selected.size, count: allCodes.length })}
+      >
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" size="sm" onClick={() => onChange(withCodes(selected, allCodes, true))}>
+            {t('permissionPicker.selectAll')}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={selected.size === 0}
+            onClick={() => onChange(new Set())}
+          >
+            {t('permissionPicker.clear')}
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setFolded(new Set(allFolded ? [] : groups.map(group => group.category)))}
+          >
+            {allFolded ? t('permissionPicker.expand') : t('permissionPicker.collapse')}
+          </Button>
+        </div>
+        <SearchInput
+          value={search}
+          onChange={setSearch}
+          placeholder={t('permissionPicker.filterPlaceholder')}
+          inputClassName="max-sm:h-10"
+        />
+      </PickerToolbar>
+
+      {shownGroups.length === 0 && (
+        <p className="py-8 text-center text-sm text-muted-foreground">
+          {t('permissionPicker.noMatch')}
+        </p>
+      )}
+      {shownGroups.map(({ category, permissions }) => {
+        const codes = permissions.map(permission => permission.codename);
+        const ticked = codes.filter(code => selected.has(code)).length;
+        const allTicked = ticked === codes.length;
+        // What was searched for must be visible.
+        const isFolded = folded.has(category) && !query;
+        const label = categoryLabel(t, category);
+        return (
+          <section key={category} className="overflow-hidden rounded-md border">
+            <div className="flex items-center gap-3 bg-muted/40 pl-3">
+              <Checkbox
+                checked={allTicked ? true : ticked > 0 ? 'indeterminate' : false}
+                onCheckedChange={() => onChange(withCodes(selected, codes, !allTicked))}
+                aria-label={label}
+              />
+              <button
+                type="button"
+                aria-expanded={!isFolded}
+                onClick={() => setFolded(withCodes(folded, [category], !folded.has(category)))}
+                className="flex min-h-11 min-w-0 flex-1 items-center gap-2 pr-3 text-left text-sm"
+              >
+                <AreaIcon area={category} />
+                <span className="min-w-0 flex-1 truncate font-medium">{label}</span>
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {ticked}/{codes.length}
+                </span>
+                <ChevronDown
+                  className={cn(
+                    'size-4 shrink-0 text-muted-foreground transition-transform',
+                    isFolded && '-rotate-90',
+                  )}
+                />
+              </button>
+            </div>
+            {!isFolded && (
+              <ul className="divide-y border-t">
+                {permissions.map(permission => (
+                  <li key={permission.codename}>
+                    <label
+                      title={permission.codename}
+                      className="flex cursor-pointer items-start gap-3 px-3 py-2.5 transition-colors hover:bg-accent/50"
+                    >
+                      <Checkbox
+                        checked={selected.has(permission.codename)}
+                        onCheckedChange={checked =>
+                          onChange(withCodes(selected, [permission.codename], checked === true))}
+                        className="mt-0.5"
+                      />
+                      <span className="min-w-0">
+                        <span className="block text-sm">{permission.name}</span>
+                        <span className="block text-xs text-muted-foreground">
+                          {permission.description}
+                        </span>
+                      </span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+// --- Assign ------------------------------------------------------------------
+
+/** Give it a new `key` each time it opens: the choices start empty. */
+function AssignRoleDialog({ open, onOpenChange, role, onAssigned }: DialogProps & {
+  role: RBACRole;
+  onAssigned: () => void;
+}) {
+  const { t } = useTranslation(['roles', 'common']);
+  const [userId, setUserId] = useState('');
+  const [brandId, setBrandId] = useState('');
+  const [channelId, setChannelId] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const users = useQuery({
+    queryKey: ['users', 'options'],
+    queryFn: () => userService.getUsers({ page_size: ALL_ROWS }),
+    staleTime: 0,
+  });
+  const { data: brands = [], isLoading: brandsLoading } = useBrands();
+  const { data: channels = [], isLoading: channelsLoading } = useSalesChannels(false);
+  const scopeMissing = (role.scope_type === 'brand' && !brandId) || (role.scope_type === 'channel' && !channelId);
+
+  const assign = async () => {
+    setSaving(true);
+    try {
+      await rbacService.assignRole({
+        user_id: Number(userId),
+        role_id: role.id,
+        brand_id: role.scope_type === 'brand' && brandId ? Number(brandId) : undefined,
+        sales_channel_id: role.scope_type === 'channel' && channelId ? Number(channelId) : undefined,
+      });
+      toast.success(t('toasts.assigned'));
+      onOpenChange(false);
+      onAssigned();
+    } catch (error) {
+      toast.error(apiErrorMessage(error, { fallback: t('toasts.assignFailed') }));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <AppDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      size="sm"
+      busy={saving}
+      title={t('assign.title')}
+      description={role.name}
+      footer={(
+        <>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
+            {t('common:actions.cancel')}
+          </Button>
+          <Button onClick={() => void assign()} loading={saving} disabled={!userId || scopeMissing}>
+            {t('assign.submit')}
+          </Button>
+        </>
+      )}
+    >
+      <div className="space-y-4">
+        <FormField
+          label={t('assign.user')}
+          required
+          error={users.isError ? t('toasts.assignLoadFailed') : undefined}
+        >
+          {id => (
+            <SearchSelect
+              id={id}
+              value={userId}
+              onChange={setUserId}
+              options={(users.data?.results ?? []).map(user => ({
+                value: String(user.id),
+                label: user.full_name || user.email,
+                hint: user.matricule,
+              }))}
+              loading={users.isLoading}
+              placeholder={t('assign.selectUser')}
+            />
+          )}
+        </FormField>
+        {role.scope_type === 'brand' && (
+          <FormField label={t('common:fields.brand')} required>
+            {id => (
+              <SearchSelect
+                id={id}
+                value={brandId}
+                onChange={setBrandId}
+                options={brands.map(brand => ({
+                  value: String(brand.id),
+                  label: brand.name,
+                  hint: brand.company_name,
+                }))}
+                loading={brandsLoading}
+                placeholder={t('assign.selectBrand')}
+              />
+            )}
+          </FormField>
+        )}
+        {role.scope_type === 'channel' && (
+          <FormField label={t('common:fields.salesChannel')} required>
+            {id => (
+              <SearchSelect
+                id={id}
+                value={channelId}
+                onChange={setChannelId}
+                options={channels.map(channel => ({
+                  value: String(channel.id),
+                  label: channel.name,
+                  hint: channel.brand_name,
+                }))}
+                loading={channelsLoading}
+                placeholder={t('assign.selectChannel')}
+              />
+            )}
+          </FormField>
+        )}
+      </div>
+    </AppDialog>
+  );
+}
+
+// --- Details -----------------------------------------------------------------
+
+function DetailSection({ title, count, empty, children }: {
+  title: string;
+  count: number;
+  /** Shown when there is nothing in it. */
+  empty: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className="space-y-3 border-t pt-5 first:border-0 first:pt-0">
+      <h3 className="font-medium">
+        {title}
+        <span className="ml-2 text-sm font-normal text-muted-foreground tabular-nums">{count}</span>
+      </h3>
+      {count > 0 ? children : <p className="text-sm text-muted-foreground">{empty}</p>}
+    </section>
+  );
+}
+
+function RoleDetailsDialog({
+  open, onOpenChange, role, assignments, permissionGroups, pages, onRevoke,
+}: DialogProps & {
   role: RBACRole | null;
   assignments: UserRoleAssignment[];
   permissionGroups: PermissionGroup[];
   pages: PageDefinition[];
-  onRevoke: (id: number) => void;
+  onRevoke: (role: RBACRole, assignmentId: number) => Promise<void>;
 }) {
   const { t } = useTranslation(['roles', 'common']);
-  // Pages this role can open: holds the gating ``view_codename`` AND the page
-  // isn't on the role's denylist (hidden_pages).
-  const accessiblePages = useMemo(() => {
-    if (!role?.permissions) return [];
-    const permSet = new Set(role.permissions);
-    const hidden = new Set(role.hidden_pages ?? []);
-    return pages.filter(p => permSet.has(p.view_codename) && !hidden.has(p.key));
-  }, [role, pages]);
-
-  // Group role's permissions by category
-  const groupedPerms = useMemo(() => {
-    if (!role?.permissions) return [];
-    const groups: { category: string; emoji: string; items: { codename: string; name: string }[] }[] = [];
-    const permSet = new Set(role.permissions);
-
-    permissionGroups.forEach(g => {
-      const matched = g.permissions.filter(p => permSet.has(p.codename));
-      if (matched.length > 0) {
-        groups.push({
-          category: g.category,
-          emoji: CATEGORY_ICONS[g.category] ?? '📎',
-          items: matched.map(p => ({ codename: p.codename, name: p.name })),
-        });
-      }
-    });
-    return groups;
-  }, [role, permissionGroups]);
-
+  const [revoking, setRevoking] = useState<number | null>(null);
   if (!role) return null;
 
-  return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="w-full sm:max-w-lg flex flex-col gap-0 p-0">
-        <SheetHeader className="px-6 pt-6 pb-4">
-          <div className="flex items-center gap-3">
-            <div className="flex size-10 items-center justify-center rounded-xl bg-primary/10">
-              <Shield className="size-5 text-primary" />
-            </div>
-            <div>
-              <SheetTitle className="text-lg">{role.name}</SheetTitle>
-              <SheetDescription className="text-xs">
-                {role.description || t('detail.noDescription')}
-              </SheetDescription>
-            </div>
-          </div>
-        </SheetHeader>
+  const held = new Set(role.permissions);
+  const hidden = new Set(role.hidden_pages ?? []);
+  const openPages = pages.filter(page => opensPage(page, held, hidden));
+  const heldGroups = permissionGroups
+    .map(group => ({
+      ...group,
+      permissions: group.permissions.filter(permission => held.has(permission.codename)),
+    }))
+    .filter(group => group.permissions.length > 0);
 
-        <Separator />
-
-        <ScrollArea className="flex-1">
-          <div className="px-6 py-5 space-y-6">
-            {/* Meta info */}
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-1">
-                <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                  {t('detail.scope')}
-                </p>
-                <ScopeBadge scopeType={role.scope_type} />
-              </div>
-              <div className="space-y-1">
-                <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                  {t('detail.type')}
-                </p>
-                <div className="flex items-center gap-1.5">
-                  {role.is_system ? (
-                    <Badge variant="secondary" className="gap-1 text-xs">
-                      <Lock className="size-3" /> {t('types.system')}
-                    </Badge>
-                  ) : (
-                    <Badge variant="outline" className="text-xs">{t('types.custom')}</Badge>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            <Separator />
-
-            {/* Pages this role can open */}
-            <div>
-              <h4 className="text-sm font-semibold flex items-center gap-2 mb-3">
-                <LayoutGrid className="size-4 text-primary" />
-                {t('detail.accessiblePages')}
-                <Badge variant="secondary" className="text-[10px] px-1.5 h-5 tabular-nums">
-                  {accessiblePages.length}
-                </Badge>
-              </h4>
-              {accessiblePages.length === 0 ? (
-                <p className="text-sm text-muted-foreground">
-                  {t('detail.noPages')}
-                </p>
-              ) : (
-                <div className="flex flex-wrap gap-1.5">
-                  {accessiblePages.map(p => (
-                    <Badge key={p.key} variant="outline" className="text-xs gap-1">
-                      <span>{PAGE_ICONS[p.icon] ?? '📄'}</span>
-                      {pageLabel(t, p)}
-                    </Badge>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <Separator />
-
-            {/* Permissions grouped by category */}
-            <div>
-              <div className="flex items-center justify-between mb-3">
-                <h4 className="text-sm font-semibold flex items-center gap-2">
-                  <KeyRound className="size-4 text-primary" />
-                  {t('detail.permissions')}
-                  <Badge variant="secondary" className="text-[10px] px-1.5 h-5 tabular-nums">
-                    {role.permissions?.length ?? 0}
-                  </Badge>
-                </h4>
-              </div>
-
-              <div className="space-y-3">
-                {groupedPerms.map(group => (
-                  <div key={group.category}>
-                    <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-1.5 flex items-center gap-1.5">
-                      <span>{group.emoji}</span>
-                      {categoryLabel(t, group.category) ?? group.category.replace(/_/g, ' ')}
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {group.items.map(p => (
-                        <TooltipProvider key={p.codename} delayDuration={200}>
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Badge
-                                variant="outline"
-                                className="text-xs cursor-default hover:bg-accent transition-colors"
-                              >
-                                {p.name}
-                              </Badge>
-                            </TooltipTrigger>
-                            <TooltipContent side="top">
-                              <code className="text-xs">{p.codename}</code>
-                            </TooltipContent>
-                          </Tooltip>
-                        </TooltipProvider>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-
-                {groupedPerms.length === 0 && (
-                  <p className="text-sm text-muted-foreground">{t('detail.noPermissions')}</p>
-                )}
-              </div>
-            </div>
-
-            <Separator />
-
-            {/* Assigned users */}
-            <div>
-              <h4 className="text-sm font-semibold flex items-center gap-2 mb-3">
-                <Users className="size-4 text-primary" />
-                {t('detail.assignedUsers')}
-                <Badge variant="secondary" className="text-[10px] px-1.5 h-5 tabular-nums">
-                  {assignments.length}
-                </Badge>
-              </h4>
-
-              {assignments.length === 0 ? (
-                <div className="text-center py-6 border rounded-lg bg-muted/30">
-                  <Users className="size-8 mx-auto text-muted-foreground mb-2" />
-                  <p className="text-sm text-muted-foreground">{t('detail.noUsers')}</p>
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  {assignments.map(a => (
-                    <div
-                      key={a.id}
-                      className="flex items-center justify-between px-3 py-2.5 rounded-lg border bg-card hover:bg-accent/30 transition-colors"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className="flex size-8 items-center justify-center rounded-full bg-muted text-xs font-semibold">
-                          U{a.user}
-                        </div>
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium">{t('detail.userNumber', { id: a.user })}</p>
-                          <p className="text-xs text-muted-foreground truncate">{a.scope}</p>
-                        </div>
-                      </div>
-                      <TooltipProvider delayDuration={200}>
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="size-7 text-destructive hover:text-destructive hover:bg-destructive/10"
-                              onClick={() => onRevoke(a.id)}
-                              aria-label={t('detail.revoke')}
-                            >
-                              <X className="size-3.5" />
-                            </Button>
-                          </TooltipTrigger>
-                          <TooltipContent>{t('detail.revoke')}</TooltipContent>
-                        </Tooltip>
-                      </TooltipProvider>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        </ScrollArea>
-      </SheetContent>
-    </Sheet>
-  );
-}
-
-/* ═══════════════════════════════════════════════════════════════════════
-   MAIN PAGE COMPONENT
-   ═══════════════════════════════════════════════════════════════════════ */
-
-export default function RolesPage() {
-  const { t, i18n } = useTranslation(['roles', 'common']);
-  // ── Data ──
-  const [roles, setRoles] = useState<RBACRole[]>([]);
-  const [permissionGroups, setPermissionGroups] = useState<PermissionGroup[]>([]);
-  const [pages, setPages] = useState<PageDefinition[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [isActioning, setIsActioning] = useState(false);
-
-  // ── Search ──
-  const [searchQuery, setSearchQuery] = useState('');
-  const debouncedSearch = useDebounce(searchQuery, 300);
-
-  // ── Dialog / sheet state ──
-  const [roleDialogOpen, setRoleDialogOpen] = useState(false);
-  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
-  const [assignDialogOpen, setAssignDialogOpen] = useState(false);
-  const [detailSheetOpen, setDetailSheetOpen] = useState(false);
-
-  // ── Selected items ──
-  const [editingRole, setEditingRole] = useState<RBACRole | null>(null);
-  const [roleToDelete, setRoleToDelete] = useState<RBACRole | null>(null);
-  const [viewingRole, setViewingRole] = useState<RBACRole | null>(null);
-  const [roleAssignments, setRoleAssignments] = useState<UserRoleAssignment[]>([]);
-
-  // ── Role form ──
-  const [formName, setFormName] = useState('');
-  const [formDescription, setFormDescription] = useState('');
-  const [formScopeType, setFormScopeType] = useState<string>('company');
-  const [formPermissions, setFormPermissions] = useState<Set<string>>(new Set());
-  // Page denylist being edited (navigation only — never a permission).
-  const [hiddenPages, setHiddenPages] = useState<Set<string>>(new Set());
-  // Super-Admin only: global default role (all companies) vs specific company.
-  const [formIsGlobal, setFormIsGlobal] = useState(true);
-  const [formCompanyId, setFormCompanyId] = useState<string>('');
-  const { data: companies = [] } = useCompanies();
-
-  // ── Assign form ──
-  const [assignRoleId, setAssignRoleId] = useState<number | null>(null);
-  const [assignUserId, setAssignUserId] = useState('');
-  const [assignScopeType, setAssignScopeType] = useState('');
-  const [assignBrandId, setAssignBrandId] = useState('');
-  const [assignChannelId, setAssignChannelId] = useState('');
-  const [users, setUsers] = useState<UserOption[]>([]);
-  const [brands, setBrands] = useState<BrandOption[]>([]);
-  const [channels, setChannels] = useState<ChannelOption[]>([]);
-
-  /* ── Data fetching ─────────────────────────────────────────────────── */
-
-  const fetchRoles = useCallback(async () => {
-    setIsLoading(true);
-    try {
-      const data = await rbacService.getRoles({
-        search: debouncedSearch || undefined,
-      });
-      const list = Array.isArray(data) ? data : (data as any).results ?? [];
-      setRoles(list);
-    } catch {
-      toast.error(t('toasts.loadFailed'));
-    } finally {
-      setIsLoading(false);
-    }
-    // Reloaded on a language switch: descriptions come translated by the API.
-  }, [debouncedSearch, i18n.language]);
-
-  useEffect(() => {
-    rbacService.getPermissions().then(setPermissionGroups).catch(() => {});
-    rbacService.getPages().then(setPages).catch(() => {});
-  }, [i18n.language]);
-
-  useEffect(() => {
-    fetchRoles();
-  }, [fetchRoles]);
-
-  /* ── Derived data ──────────────────────────────────────────────────── */
-
-  const filteredRoles = useMemo(() => {
-    if (!debouncedSearch) return roles;
-    const q = debouncedSearch.toLowerCase();
-    return roles.filter(
-      r => r.name.toLowerCase().includes(q) || r.description.toLowerCase().includes(q),
-    );
-  }, [roles, debouncedSearch]);
-
-  const allPermissionCodes = useMemo(
-    () => permissionGroups.flatMap(g => g.permissions.map(p => p.codename)),
-    [permissionGroups],
-  );
-
-  // ── Privilege ceiling (mirrors the backend) ──
-  // The Django superuser (platform owner) has no ceiling. Every other user
-  // can only grant permissions they themselves hold, so the picker never
-  // offers a permission the API would reject.
-  const currentUser = useCurrentUser();
-  const grantableCodes = useMemo<Set<string> | null>(
-    () =>
-      currentUser?.is_superuser
-        ? null
-        : new Set(currentUser?.permissions ?? []),
-    [currentUser],
-  );
-  const isPlatformAdmin = grantableCodes === null;
-
-  // How many pages the role being edited can currently open: holds the gating
-  // ``view_codename`` AND the page isn't on the denylist. Shown on the tab badge.
-  const enabledPageCount = useMemo(
-    () =>
-      pages.filter(
-        p => formPermissions.has(p.view_codename) && !hiddenPages.has(p.key),
-      ).length,
-    [pages, formPermissions, hiddenPages],
-  );
-
-  // Permissions shown in the picker: limited to grantable for non-root users,
-  // but always keep codes already on the edited role visible so existing
-  // grants are never silently hidden.
-  const visiblePermissionGroups = useMemo<PermissionGroup[]>(() => {
-    if (grantableCodes === null) return permissionGroups;
-    return permissionGroups
-      .map(g => ({
-        ...g,
-        permissions: g.permissions.filter(
-          p => grantableCodes.has(p.codename) || formPermissions.has(p.codename),
-        ),
-      }))
-      .filter(g => g.permissions.length > 0);
-  }, [permissionGroups, grantableCodes, formPermissions]);
-
-  const stats = useMemo(
-    () => ({
-      total: roles.length,
-      system: roles.filter(r => r.is_system).length,
-      custom: roles.filter(r => !r.is_system).length,
-      permissions: permissionGroups.reduce((s, g) => s + g.permissions.length, 0),
-    }),
-    [roles, permissionGroups],
-  );
-
-  /* ── Permission toggle helpers ─────────────────────────────────────── */
-
-  const togglePermission = useCallback((codename: string) => {
-    setFormPermissions(prev => {
-      const next = new Set(prev);
-      next.has(codename) ? next.delete(codename) : next.add(codename);
-      return next;
-    });
-  }, []);
-
-  const toggleCategory = useCallback((codes: string[]) => {
-    setFormPermissions(prev => {
-      const next = new Set(prev);
-      const allChecked = codes.every(c => next.has(c));
-      codes.forEach(c => (allChecked ? next.delete(c) : next.add(c)));
-      return next;
-    });
-  }, []);
-
-  const selectAllPermissions = useCallback(() => {
-    if (grantableCodes === null) {
-      setFormPermissions(new Set(allPermissionCodes));
-      return;
-    }
-    // Non-root: only select the permissions the actor is allowed to grant,
-    // keeping any already-selected codes intact.
-    setFormPermissions(prev => {
-      const next = new Set(prev);
-      allPermissionCodes.forEach(c => {
-        if (grantableCodes.has(c)) next.add(c);
-      });
-      return next;
-    });
-  }, [allPermissionCodes, grantableCodes]);
-
-  const deselectAllPermissions = useCallback(
-    () => setFormPermissions(new Set()),
-    [],
-  );
-
-  /* ── Page-access toggle helpers ─────────────────────────────────────── */
-  // Page access is a navigation denylist (``hiddenPages``) saved alongside the
-  // role — completely independent of capability permissions. Denying a page
-  // only hides it; it NEVER removes a permission (so e.g. a cashier denied the
-  // Orders page keeps create_orders for POS). Enabling drops the page from the
-  // denylist and additively grants its view capability so the page is usable.
-
-  const togglePage = useCallback((page: PageDefinition, enabled: boolean) => {
-    if (enabled) {
-      // Allow: drop from the denylist and make sure the page is functional by
-      // granting its view capability (purely additive — never removes a perm).
-      setHiddenPages(prev => {
-        const next = new Set(prev);
-        next.delete(page.key);
-        return next;
-      });
-      setFormPermissions(prev =>
-        prev.has(page.view_codename) ? prev : new Set(prev).add(page.view_codename),
-      );
-    } else {
-      // Deny: hide the page only. Permissions are left completely untouched, so
-      // the role keeps every capability (e.g. create_orders for POS).
-      setHiddenPages(prev => new Set(prev).add(page.key));
-    }
-  }, []);
-
-  const enableAllPages = useCallback(() => {
-    setHiddenPages(new Set());
-    setFormPermissions(prev => {
-      const next = new Set(prev);
-      pages.forEach(p => {
-        // Only grant the view capability for pages the actor may grant.
-        if (grantableCodes === null || grantableCodes.has(p.view_codename)) {
-          next.add(p.view_codename);
-        }
-      });
-      return next;
-    });
-  }, [pages, grantableCodes]);
-
-  const disableAllPages = useCallback(() => {
-    // Hide every page — permissions are never touched.
-    setHiddenPages(new Set(pages.map(p => p.key)));
-  }, [pages]);
-
-  /* ── Form helpers ──────────────────────────────────────────────────── */
-
-  const resetRoleForm = useCallback(() => {
-    setFormName('');
-    setFormDescription('');
-    setFormScopeType('company');
-    setFormPermissions(new Set());
-    setHiddenPages(new Set());
-    setFormIsGlobal(true);
-    setFormCompanyId('');
-    setEditingRole(null);
-  }, []);
-
-  const openCreateDialog = () => {
-    resetRoleForm();
-    setRoleDialogOpen(true);
+  const revoke = async (assignmentId: number) => {
+    setRevoking(assignmentId);
+    await onRevoke(role, assignmentId);
+    setRevoking(null);
   };
-
-  const openEditDialog = async (role: RBACRole) => {
-    try {
-      const detail = await rbacService.getRole(role.id);
-      setEditingRole(detail);
-      setFormName(detail.name);
-      setFormDescription(detail.description);
-      setFormScopeType(detail.scope_type);
-      setFormPermissions(new Set(detail.permissions));
-      setHiddenPages(new Set(detail.hidden_pages ?? []));
-      setFormIsGlobal(detail.company == null);
-      setFormCompanyId(detail.company != null ? String(detail.company) : '');
-      setRoleDialogOpen(true);
-    } catch {
-      toast.error(t('toasts.loadDetailsFailed'));
-    }
-  };
-
-  const openCloneDialog = async (role: RBACRole) => {
-    try {
-      const detail = await rbacService.getRole(role.id);
-      // Clone = create a NEW role pre-filled from the source. editingRole stays
-      // null so handleSaveRole() POSTs a new role; the backend still enforces
-      // the privilege ceiling (you can only grant permissions you hold).
-      setEditingRole(null);
-      setFormName(t('dialog.copyOf', { name: detail.name }));
-      setFormDescription(detail.description);
-      setFormScopeType(detail.scope_type);
-      setFormPermissions(new Set(detail.permissions));
-      setHiddenPages(new Set(detail.hidden_pages ?? []));
-      setRoleDialogOpen(true);
-    } catch {
-      toast.error(t('toasts.loadCloneFailed'));
-    }
-  };
-
-  const openDetailSheet = async (role: RBACRole) => {
-    try {
-      const [detail, allAssignments] = await Promise.all([
-        rbacService.getRole(role.id),
-        rbacService.getAssignments(),
-      ]);
-      setViewingRole(detail);
-      setRoleAssignments(allAssignments.filter(a => a.role === role.id));
-      setDetailSheetOpen(true);
-    } catch {
-      toast.error(t('toasts.loadDetailsFailed'));
-    }
-  };
-
-  /* ── CRUD handlers ─────────────────────────────────────────────────── */
-
-  const handleSaveRole = async () => {
-    if (!formName.trim()) {
-      toast.error(t('toasts.nameRequired'));
-      return;
-    }
-    if (formPermissions.size === 0) {
-      toast.error(t('toasts.permissionRequired'));
-      return;
-    }
-
-    setIsActioning(true);
-    try {
-      const payload: RoleCreateRequest = {
-        name: formName.trim(),
-        description: formDescription.trim(),
-        scope_type: formScopeType as RoleCreateRequest['scope_type'],
-        permissions: Array.from(formPermissions),
-        hidden_pages: Array.from(hiddenPages),
-      };
-      // Super Admin chooses the role's visibility; company users always create
-      // company-specific roles (the backend forces their company regardless).
-      if (isPlatformAdmin) {
-        payload.is_global = formIsGlobal;
-        if (!formIsGlobal && formCompanyId) {
-          payload.company = Number(formCompanyId);
-        }
-      }
-
-      if (editingRole) {
-        await rbacService.updateRole(editingRole.id, payload);
-        toast.success(t('toasts.updated'));
-      } else {
-        await rbacService.createRole(payload);
-        toast.success(t('toasts.created'));
-      }
-      setRoleDialogOpen(false);
-      resetRoleForm();
-      fetchRoles();
-    } catch (err: any) {
-      const msg =
-        err?.response?.data?.detail ||
-        err?.response?.data?.name?.[0] ||
-        t('toasts.saveFailed');
-      toast.error(msg);
-    } finally {
-      setIsActioning(false);
-    }
-  };
-
-  const confirmDelete = async () => {
-    if (!roleToDelete) return;
-    setIsActioning(true);
-    try {
-      await rbacService.deleteRole(roleToDelete.id);
-      toast.success(t('toasts.deleted'));
-      setDeleteDialogOpen(false);
-      setRoleToDelete(null);
-      fetchRoles();
-    } catch (err: any) {
-      toast.error(err?.response?.data?.detail || t('toasts.deleteFailed'));
-    } finally {
-      setIsActioning(false);
-    }
-  };
-
-  /* ── Assign handlers ───────────────────────────────────────────────── */
-
-  const openAssignDialog = async (role: RBACRole) => {
-    setAssignRoleId(role.id);
-    setAssignUserId('');
-    setAssignScopeType(role.scope_type);
-    setAssignBrandId('');
-    setAssignChannelId('');
-
-    try {
-      const [usersRes, brandsRes, channelsRes] = await Promise.all([
-        userService.getUsers().then((r: any) => r.results ?? r),
-        brandService.getAllBrands().then((r: any) => (Array.isArray(r) ? r : r.results ?? [])),
-        salesChannelService
-          .getAllChannels()
-          .then((r: any) => (Array.isArray(r) ? r : r.results ?? [])),
-      ]);
-      setUsers(
-        usersRes.map((u: any) => ({
-          id: u.id,
-          matricule: u.matricule,
-          full_name: u.full_name || `${u.first_name} ${u.last_name}`,
-        })),
-      );
-      setBrands(brandsRes.map((b: any) => ({ id: b.id, name: b.name })));
-      setChannels(channelsRes.map((c: any) => ({ id: c.id, name: c.name })));
-      setAssignDialogOpen(true);
-    } catch {
-      toast.error(t('toasts.assignLoadFailed'));
-    }
-  };
-
-  const handleAssignRole = async () => {
-    if (!assignRoleId || !assignUserId) {
-      toast.error(t('toasts.selectUser'));
-      return;
-    }
-    setIsActioning(true);
-    try {
-      await rbacService.assignRole({
-        user_id: Number(assignUserId),
-        role_id: assignRoleId,
-        brand_id:
-          assignScopeType === 'brand' && assignBrandId
-            ? Number(assignBrandId)
-            : undefined,
-        sales_channel_id:
-          assignScopeType === 'channel' && assignChannelId
-            ? Number(assignChannelId)
-            : undefined,
-      });
-      toast.success(t('toasts.assigned'));
-      setAssignDialogOpen(false);
-      fetchRoles();
-    } catch (err: any) {
-      toast.error(err?.response?.data?.detail || t('toasts.assignFailed'));
-    } finally {
-      setIsActioning(false);
-    }
-  };
-
-  const handleRevoke = async (assignmentId: number) => {
-    try {
-      await rbacService.revokeRole(assignmentId);
-      toast.success(t('toasts.revoked'));
-      if (viewingRole) openDetailSheet(viewingRole);
-    } catch {
-      toast.error(t('toasts.revokeFailed'));
-    }
-  };
-
-  /* ═══════════════════════════════════════════════════════════════════
-     RENDER
-     ═══════════════════════════════════════════════════════════════════ */
 
   return (
-    <TooltipProvider delayDuration={300}>
-      <div className="flex flex-1 flex-col gap-4 p-4 sm:gap-6 sm:p-6">
-        {/* ── Page header ──────────────────────────────────────────── */}
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h1 className="text-xl font-bold tracking-tight sm:text-2xl lg:text-3xl flex items-center gap-2.5">
-              <div className="flex size-9 items-center justify-center rounded-xl bg-primary/10 sm:size-10">
-                <ShieldCheck className="size-5 text-primary sm:size-6" />
-              </div>
-              {t('header.title')}
-            </h1>
-            <p className="text-sm text-muted-foreground mt-1.5 ml-[46px] sm:ml-[50px]">
-              {t('header.subtitle')}
-            </p>
-          </div>
-          <Button onClick={openCreateDialog} className="gap-2 w-full sm:w-auto">
-            <Plus className="size-4" />
-            {t('header.newRole')}
-          </Button>
-        </div>
-
-        {/* ── Stats ────────────────────────────────────────────────── */}
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
-          <StatCard
-            icon={<Shield className="size-5 text-blue-600 dark:text-blue-400" />}
-            label={t('stats.total')}
-            value={stats.total}
-            color="bg-blue-100 dark:bg-blue-900/50"
-          />
-          <StatCard
-            icon={<Lock className="size-5 text-purple-600 dark:text-purple-400" />}
-            label={t('stats.system')}
-            value={stats.system}
-            color="bg-purple-100 dark:bg-purple-900/50"
-          />
-          <StatCard
-            icon={<ShieldPlus className="size-5 text-emerald-600 dark:text-emerald-400" />}
-            label={t('stats.custom')}
-            value={stats.custom}
-            color="bg-emerald-100 dark:bg-emerald-900/50"
-          />
-          <StatCard
-            icon={<KeyRound className="size-5 text-amber-600 dark:text-amber-400" />}
-            label={t('stats.permissions')}
-            value={stats.permissions}
-            color="bg-amber-100 dark:bg-amber-900/50"
-          />
-        </div>
-
-        {/* ── Search ───────────────────────────────────────────────── */}
-        <div className="relative max-w-sm">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
-          <Input
-            placeholder={t('searchPlaceholder')}
-            value={searchQuery}
-            onChange={e => setSearchQuery(e.target.value)}
-            className="pl-10"
-          />
-        </div>
-
-        {/* ── Desktop table ────────────────────────────────────────── */}
-        <Card className="hidden md:block overflow-hidden">
-          <Table>
-            <TableHeader>
-              <TableRow className="hover:bg-transparent">
-                <TableHead className="w-[35%]">{t('columns.role')}</TableHead>
-                <TableHead>{t('columns.scope')}</TableHead>
-                <TableHead className="text-center">{t('columns.permissions')}</TableHead>
-                <TableHead className="text-center">{t('columns.users')}</TableHead>
-                <TableHead>{t('columns.type')}</TableHead>
-                <TableHead className="text-right w-[100px]">{t('common:fields.actions')}</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {isLoading && <TableSkeleton />}
-              {!isLoading && filteredRoles.length === 0 && (
-                <TableRow>
-                  <TableCell colSpan={6}>
-                    <EmptyState
-                      title={t('empty.title')}
-                      description={
-                        debouncedSearch
-                          ? t('empty.searchHint')
-                          : t('empty.createHint')
-                      }
-                      action={
-                        !debouncedSearch ? (
-                          <Button size="sm" onClick={openCreateDialog} className="gap-2">
-                            <Plus className="size-4" /> {t('empty.create')}
-                          </Button>
-                        ) : undefined
-                      }
-                    />
-                  </TableCell>
-                </TableRow>
-              )}
-              {!isLoading &&
-                filteredRoles.map(role => (
-                  <TableRow key={role.id} className="group">
-                    <TableCell>
-                      <div className="flex items-center gap-3">
-                        <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 group-hover:bg-primary/15 transition-colors">
-                          <Shield className="size-4 text-primary" />
-                        </div>
-                        <div className="min-w-0">
-                          <p className="font-semibold text-sm">{role.name}</p>
-                          {role.description && (
-                            <p className="text-xs text-muted-foreground line-clamp-1 max-w-[280px]">
-                              {role.description}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <ScopeBadge scopeType={role.scope_type} />
-                    </TableCell>
-                    <TableCell className="text-center">
-                      <Badge variant="outline" className="tabular-nums gap-1">
-                        <KeyRound className="size-3" />
-                        {role.permissions_count ?? 0}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-center">
-                      <div className="flex items-center justify-center gap-1.5 text-muted-foreground">
-                        <Users className="size-3.5" />
-                        <span className="text-sm tabular-nums">{role.assignments_count ?? 0}</span>
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      {role.is_system ? (
-                        <Badge variant="secondary" className="gap-1 text-xs">
-                          <Lock className="size-3" /> {t('types.system')}
-                        </Badge>
-                      ) : (
-                        <Badge variant="outline" className="text-xs">
-                          {t('types.custom')}
-                        </Badge>
-                      )}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="size-8 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
-                          >
-                            <MoreHorizontal className="size-4" />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="w-44">
-                          <DropdownMenuItem onClick={() => openDetailSheet(role)}>
-                            <Eye className="size-4 mr-2" /> {t('menu.viewDetails')}
-                          </DropdownMenuItem>
-                          <DropdownMenuItem onClick={() => openEditDialog(role)}>
-                            <Pencil className="size-4 mr-2" /> {t('common:actions.edit')}
-                          </DropdownMenuItem>
-                          <DropdownMenuItem onClick={() => openCloneDialog(role)}>
-                            <Copy className="size-4 mr-2" /> {t('menu.clone')}
-                          </DropdownMenuItem>
-                          <DropdownMenuItem onClick={() => openAssignDialog(role)}>
-                            <UserPlus className="size-4 mr-2" /> {t('menu.assignUser')}
-                          </DropdownMenuItem>
-                          {!role.is_system && (
-                            <>
-                              <DropdownMenuSeparator />
-                              <DropdownMenuItem
-                                onClick={() => {
-                                  setRoleToDelete(role);
-                                  setDeleteDialogOpen(true);
-                                }}
-                                className="text-destructive focus:text-destructive"
-                              >
-                                <Trash2 className="size-4 mr-2" /> {t('common:actions.delete')}
-                              </DropdownMenuItem>
-                            </>
-                          )}
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </TableCell>
-                  </TableRow>
-                ))}
-            </TableBody>
-          </Table>
-        </Card>
-
-        {/* ── Mobile card list ─────────────────────────────────────── */}
-        <div className="flex flex-col gap-3 md:hidden">
-          {isLoading &&
-            Array.from({ length: 4 }).map((_, i) => (
-              <Card key={i} className="p-4">
-                <div className="flex items-start gap-3">
-                  <Skeleton className="size-9 rounded-lg shrink-0" />
-                  <div className="flex-1 space-y-2">
-                    <Skeleton className="h-4 w-28" />
-                    <Skeleton className="h-3 w-full" />
-                    <div className="flex gap-2 pt-1">
-                      <Skeleton className="h-5 w-16 rounded-full" />
-                      <Skeleton className="h-5 w-12 rounded-full" />
-                    </div>
-                  </div>
-                </div>
-              </Card>
-            ))}
-          {!isLoading && filteredRoles.length === 0 && (
-            <EmptyState
-              title={t('empty.title')}
-              description={
-                debouncedSearch
-                  ? t('empty.searchHint')
-                  : t('empty.createHint')
-              }
-              action={
-                !debouncedSearch ? (
-                  <Button size="sm" onClick={openCreateDialog} className="gap-2">
-                    <Plus className="size-4" /> {t('empty.create')}
-                  </Button>
-                ) : undefined
-              }
-            />
-          )}
-          {!isLoading &&
-            filteredRoles.map(role => (
-              <MobileRoleCard
-                key={role.id}
-                role={role}
-                onView={() => openDetailSheet(role)}
-                onEdit={() => openEditDialog(role)}
-                onClone={() => openCloneDialog(role)}
-                onAssign={() => openAssignDialog(role)}
-                onDelete={() => {
-                  setRoleToDelete(role);
-                  setDeleteDialogOpen(true);
-                }}
-              />
-            ))}
-        </div>
-
-        {/* ════════════════════════════════════════════════════════════
-            CREATE / EDIT ROLE DIALOG
-            ════════════════════════════════════════════════════════════ */}
-        <Dialog
-          open={roleDialogOpen}
-          onOpenChange={v => {
-            if (!v) resetRoleForm();
-            setRoleDialogOpen(v);
-          }}
+    <AppDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      size="lg"
+      title={role.name}
+      description={role.description || t('detail.noDescription')}
+      badges={(
+        <>
+          <ScopeBadge scope={role.scope_type} />
+          <RoleTypeBadge role={role} />
+        </>
+      )}
+    >
+      <div className="space-y-5">
+        <DetailSection
+          title={t('detail.accessiblePages')}
+          count={openPages.length}
+          empty={t('detail.noPages')}
         >
-          <DialogContent className="max-w-2xl h-[90vh] !flex !flex-col p-0 gap-0 overflow-hidden">
-            <DialogHeader className="px-6 pt-6 pb-4">
-              <DialogTitle className="flex items-center gap-2.5">
-                <div className="flex size-9 items-center justify-center rounded-xl bg-primary/10">
-                  {editingRole ? (
-                    <Pencil className="size-4 text-primary" />
-                  ) : (
-                    <ShieldPlus className="size-4 text-primary" />
-                  )}
-                </div>
-                {editingRole ? t('dialog.editTitle') : t('dialog.createTitle')}
-              </DialogTitle>
-              <DialogDescription className="ml-[46px]">
-                {editingRole
-                  ? t('dialog.editDescription')
-                  : t('dialog.createDescription')}
-              </DialogDescription>
-            </DialogHeader>
+          <ul className="flex flex-wrap gap-1.5">
+            {openPages.map(page => (
+              <li key={page.key}>
+                <Badge variant="outline">
+                  <AreaIcon area={page.icon} />
+                  {pageLabel(t, page)}
+                </Badge>
+              </li>
+            ))}
+          </ul>
+        </DetailSection>
 
-            <Separator />
-
-            <Tabs defaultValue="general" className="flex-1 min-h-0 flex flex-col overflow-hidden">
-              <TabsList className="mx-6 mt-4 w-auto self-start">
-                <TabsTrigger value="general" className="gap-1.5">
-                  <Info className="size-3.5" />
-                  {t('dialog.tabs.general')}
-                </TabsTrigger>
-                <TabsTrigger value="pages" className="gap-1.5">
-                  <LayoutGrid className="size-3.5" />
-                  {t('dialog.tabs.pages')}
-                  {enabledPageCount > 0 && (
-                    <Badge
-                      variant="default"
-                      className="text-[10px] px-1.5 py-0 h-4 ml-0.5 tabular-nums"
-                    >
-                      {enabledPageCount}
-                    </Badge>
-                  )}
-                </TabsTrigger>
-                <TabsTrigger value="permissions" className="gap-1.5">
-                  <KeyRound className="size-3.5" />
-                  {t('dialog.tabs.permissions')}
-                  {formPermissions.size > 0 && (
-                    <Badge
-                      variant="default"
-                      className="text-[10px] px-1.5 py-0 h-4 ml-0.5 tabular-nums"
-                    >
-                      {formPermissions.size}
-                    </Badge>
-                  )}
-                </TabsTrigger>
-              </TabsList>
-
-              {/* ── General tab ── */}
-              <TabsContent value="general" className="px-6 py-4 space-y-5 flex-1 overflow-y-auto">
-                <div className="space-y-2">
-                  <Label htmlFor="role-name" className="text-sm font-medium">
-                    {t('dialog.name')} <span className="text-destructive">*</span>
-                  </Label>
-                  <Input
-                    id="role-name"
-                    value={formName}
-                    onChange={e => setFormName(e.target.value)}
-                    placeholder={t('dialog.namePlaceholder')}
-                    disabled={editingRole?.is_system}
-                    className="max-w-md"
-                  />
-                  {editingRole?.is_system && (
-                    <p className="text-xs text-muted-foreground flex items-center gap-1.5">
-                      <Lock className="size-3" />
-                      {t('dialog.nameLocked')}
-                    </p>
-                  )}
-                </div>
-
-                <div className="space-y-2">
-                  <Label htmlFor="role-desc" className="text-sm font-medium">
-                    {t('common:fields.description')}
-                  </Label>
-                  <Textarea
-                    id="role-desc"
-                    value={formDescription}
-                    onChange={e => setFormDescription(e.target.value)}
-                    placeholder={t('dialog.descriptionPlaceholder')}
-                    rows={3}
-                    className="max-w-md resize-none"
-                  />
-                </div>
-
-                <div className="space-y-2">
-                  <Label className="text-sm font-medium">{t('dialog.scopeLevel')}</Label>
-                  <Select
-                    value={formScopeType}
-                    onValueChange={setFormScopeType}
-                    disabled={editingRole?.is_system}
-                  >
-                    <SelectTrigger className="max-w-md">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {Object.entries(SCOPE_CONFIG)
-                        .filter(([key]) => isPlatformAdmin || key !== 'platform')
-                        .map(([key, config]) => (
-                          <SelectItem key={key} value={key}>
-                            <span className="flex items-center gap-2">
-                              <span>{config.icon}</span>
-                              {t(config.labelKey)}
-                            </span>
-                          </SelectItem>
-                        ))}
-                    </SelectContent>
-                  </Select>
-                  <p className="text-xs text-muted-foreground max-w-md">
-                    {editingRole?.is_system ? (
-                      <span className="flex items-center gap-1.5">
-                        <Lock className="size-3" />
-                        {t('dialog.scopeLocked')}
-                      </span>
-                    ) : (
-                      t('dialog.scopeHint')
-                    )}
-                  </p>
-                </div>
-
-                {isPlatformAdmin && (
-                  <div className="space-y-2">
-                    <Label className="text-sm font-medium">{t('dialog.visibility')}</Label>
-                    <Select
-                      value={formIsGlobal ? 'global' : 'company'}
-                      onValueChange={v => setFormIsGlobal(v === 'global')}
-                    >
-                      <SelectTrigger className="max-w-md">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="global">🌐 {t('dialog.visibilityGlobal')}</SelectItem>
-                        <SelectItem value="company">🏢 {t('dialog.visibilityCompany')}</SelectItem>
-                      </SelectContent>
-                    </Select>
-                    {!formIsGlobal && (
-                      <Select value={formCompanyId} onValueChange={setFormCompanyId}>
-                        <SelectTrigger className="max-w-md">
-                          <SelectValue placeholder={t('dialog.selectCompany')} />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {companies.map(c => (
-                            <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    )}
-                    <p className="text-xs text-muted-foreground max-w-md">
-                      {t('dialog.visibilityHint')}
-                    </p>
-                  </div>
-                )}
-              </TabsContent>
-
-              {/* ── Page Access tab ── */}
-              <TabsContent
-                value="pages"
-                className="flex-1 min-h-0 flex flex-col px-6 py-4 overflow-hidden"
-              >
-                <PageAccessPicker
-                  pages={pages}
-                  selected={formPermissions}
-                  hiddenPages={hiddenPages}
-                  grantableCodes={grantableCodes}
-                  onTogglePage={togglePage}
-                  onEnableAll={enableAllPages}
-                  onDisableAll={disableAllPages}
-                />
-              </TabsContent>
-
-              {/* ── Permissions tab ── */}
-              <TabsContent
-                value="permissions"
-                className="flex-1 min-h-0 flex flex-col px-6 py-4 overflow-hidden"
-              >
-                {!isPlatformAdmin && (
-                  <div className="flex items-start gap-2 mb-3 rounded-lg border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-                    <Info className="size-3.5 mt-0.5 shrink-0" />
-                    <span>
-                      {t('dialog.grantLimit')}
-                    </span>
-                  </div>
-                )}
-                <PermissionPicker
-                  permissionGroups={visiblePermissionGroups}
-                  selected={formPermissions}
-                  onToggle={togglePermission}
-                  onToggleCategory={toggleCategory}
-                  onSelectAll={selectAllPermissions}
-                  onClearAll={deselectAllPermissions}
-                />
-              </TabsContent>
-            </Tabs>
-
-            <Separator />
-
-            <DialogFooter className="px-6 py-4">
-              <Button
-                variant="outline"
-                onClick={() => {
-                  setRoleDialogOpen(false);
-                  resetRoleForm();
-                }}
-              >
-                {t('common:actions.cancel')}
-              </Button>
-              <Button onClick={handleSaveRole} disabled={isActioning} className="gap-2">
-                {isActioning && <Loader2 className="size-4 animate-spin" />}
-                {editingRole ? t('common:actions.saveChanges') : t('dialog.create')}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-
-        {/* ════════════════════════════════════════════════════════════
-            ASSIGN ROLE DIALOG
-            ════════════════════════════════════════════════════════════ */}
-        <Dialog open={assignDialogOpen} onOpenChange={setAssignDialogOpen}>
-          <DialogContent className="sm:max-w-md">
-            <DialogHeader>
-              <DialogTitle className="flex items-center gap-2.5">
-                <div className="flex size-9 items-center justify-center rounded-xl bg-primary/10">
-                  <UserPlus className="size-4 text-primary" />
-                </div>
-                {t('assign.title')}
-              </DialogTitle>
-              <DialogDescription className="ml-[46px]">
-                {t('assign.description')}
-              </DialogDescription>
-            </DialogHeader>
-
-            <Separator />
-
-            <div className="space-y-4 py-2">
-              <div className="space-y-2">
-                <Label className="text-sm font-medium">
-                  {t('assign.user')} <span className="text-destructive">*</span>
-                </Label>
-                <Select value={assignUserId} onValueChange={setAssignUserId}>
-                  <SelectTrigger>
-                    <SelectValue placeholder={t('assign.selectUser')} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {users.map(u => (
-                      <SelectItem key={u.id} value={String(u.id)}>
-                        <span className="flex items-center gap-2">
-                          <span className="font-mono text-xs text-muted-foreground">
-                            {u.matricule}
-                          </span>
-                          <span>{u.full_name}</span>
-                        </span>
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+        <DetailSection
+          title={t('detail.permissions')}
+          count={role.permissions.length}
+          empty={t('detail.noPermissions')}
+        >
+          <dl className="space-y-3">
+            {heldGroups.map(group => (
+              <div key={group.category}>
+                <dt className="flex items-center gap-2 text-sm font-medium">
+                  <AreaIcon area={group.category} />
+                  {categoryLabel(t, group.category)}
+                </dt>
+                <dd className="mt-1 pl-6 text-sm text-muted-foreground">
+                  {group.permissions.map(permission => permission.name).join(' · ')}
+                </dd>
               </div>
+            ))}
+          </dl>
+        </DetailSection>
 
-              {assignScopeType === 'brand' && (
-                <div className="space-y-2">
-                  <Label className="text-sm font-medium">{t('common:fields.brand')}</Label>
-                  <Select value={assignBrandId} onValueChange={setAssignBrandId}>
-                    <SelectTrigger>
-                      <SelectValue placeholder={t('assign.selectBrand')} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {brands.map(b => (
-                        <SelectItem key={b.id} value={String(b.id)}>
-                          {b.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              )}
-
-              {assignScopeType === 'channel' && (
-                <div className="space-y-2">
-                  <Label className="text-sm font-medium">{t('common:fields.salesChannel')}</Label>
-                  <Select value={assignChannelId} onValueChange={setAssignChannelId}>
-                    <SelectTrigger>
-                      <SelectValue placeholder={t('assign.selectChannel')} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {channels.map(c => (
-                        <SelectItem key={c.id} value={String(c.id)}>
-                          {c.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              )}
-            </div>
-
-            <Separator />
-
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setAssignDialogOpen(false)}>
-                {t('common:actions.cancel')}
-              </Button>
-              <Button
-                onClick={handleAssignRole}
-                disabled={isActioning || !assignUserId}
-                className="gap-2"
-              >
-                {isActioning && <Loader2 className="size-4 animate-spin" />}
-                {t('assign.submit')}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-
-        {/* ════════════════════════════════════════════════════════════
-            ROLE DETAIL SHEET
-            ════════════════════════════════════════════════════════════ */}
-        <RoleDetailSheet
-          open={detailSheetOpen}
-          onOpenChange={setDetailSheetOpen}
-          role={viewingRole}
-          assignments={roleAssignments}
-          permissionGroups={permissionGroups}
-          pages={pages}
-          onRevoke={handleRevoke}
-        />
-
-        {/* ════════════════════════════════════════════════════════════
-            DELETE CONFIRMATION
-            ════════════════════════════════════════════════════════════ */}
-        <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle className="flex items-center gap-2">
-                <Trash2 className="size-5 text-destructive" />
-                {t('deleteDialog.title')}
-              </AlertDialogTitle>
-              <AlertDialogDescription asChild>
-                <div>
-                  <p>
-                    <Trans
-                      t={t}
-                      i18nKey="deleteDialog.description"
-                      values={{ name: roleToDelete?.name ?? '' }}
-                      components={{ b: <strong /> }}
-                    />
+        <DetailSection
+          title={t('detail.assignedUsers')}
+          count={assignments.length}
+          empty={t('detail.noUsers')}
+        >
+          <ul className="divide-y rounded-md border">
+            {assignments.map(assignment => (
+              <li key={assignment.id} className="flex items-center gap-3 py-1.5 pr-1.5 pl-3">
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium">
+                    {t('detail.userNumber', { id: assignment.user })}
                   </p>
-                  {(roleToDelete?.assignments_count ?? 0) > 0 && (
-                    <div className="flex items-start gap-2 mt-3 p-3 rounded-lg bg-destructive/10 text-destructive text-sm">
-                      <Info className="size-4 shrink-0 mt-0.5" />
-                      <span>
-                        <Trans
-                          t={t}
-                          i18nKey="deleteDialog.assignments"
-                          count={roleToDelete?.assignments_count ?? 0}
-                          components={{ b: <strong /> }}
-                        />
-                      </span>
-                    </div>
-                  )}
+                  <p className="truncate text-sm text-muted-foreground">{assignment.scope}</p>
                 </div>
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel disabled={isActioning}>{t('common:actions.cancel')}</AlertDialogCancel>
-              <AlertDialogAction
-                onClick={confirmDelete}
-                disabled={isActioning}
-                className="bg-destructive hover:bg-destructive/90 gap-2"
-              >
-                {isActioning && <Loader2 className="size-4 animate-spin" />}
-                {t('deleteDialog.confirm')}
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  icon={X}
+                  loading={revoking === assignment.id}
+                  disabled={revoking !== null}
+                  onClick={() => void revoke(assignment.id)}
+                  title={t('detail.revoke')}
+                  aria-label={t('detail.revoke')}
+                />
+              </li>
+            ))}
+          </ul>
+        </DetailSection>
       </div>
-    </TooltipProvider>
+    </AppDialog>
   );
 }

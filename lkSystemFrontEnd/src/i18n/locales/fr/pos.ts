@@ -56,8 +56,12 @@ const pos = {
     noEditableLines: 'Cette commande ne contient aucune ligne modifiable.',
     loadFailed: 'Impossible de charger l’historique de la caisse.',
     alreadyReturned: 'Ce ticket a déjà fait l’objet d’un retour.',
-    confirmReturn:
-      'Retourner le ticket #{{ticket}} ?\n\nLe stock sera restauré pour ce point de vente. Le nombre de retours WooCommerce du client ne sera pas augmenté.',
+    confirmReturn: {
+      title: 'Retourner le ticket #{{ticket}} ?',
+      description:
+        'Le stock sera restauré pour ce point de vente. Le nombre de retours WooCommerce du client ne sera pas augmenté.',
+      submit: 'Retourner le ticket',
+    },
     returned: '✓ Ticket #{{ticket}} retourné, stock restauré',
     returnFailed: 'Impossible de retourner ce ticket.',
     editingLabel: 'Modification du ticket {{ticket}}',
@@ -217,6 +221,8 @@ const pos = {
       cashier: 'Caissier',
       automatic: 'Automatique',
       viewDetail: 'Voir le détail',
+      offline: 'Cette page nécessite une connexion.',
+      loadFailed: 'Impossible de charger les journées précédentes.',
     },
     close: {
       title: 'Clôture de caisse',
@@ -233,6 +239,11 @@ const pos = {
       journalTitle: 'Journal de la journée',
       journalSubtitle: 'Ventes, retours et mouvements manuels dans l’ordre chronologique.',
     },
+    cancelMovement: {
+      title: 'Annuler ce mouvement ?',
+      description: 'Une trace de contrepassation restera dans le journal.',
+      keep: 'Garder le mouvement',
+    },
     messages: {
       loadFailed: 'Impossible de charger la caisse.',
       synced_one: '{{count}} opération synchronisée.',
@@ -246,7 +257,10 @@ const pos = {
       cashOutRecorded: 'Sortie de caisse enregistrée.',
       connectionLost: 'Connexion perdue. Opération conservée hors ligne.',
       recordFailed: 'Impossible d’enregistrer le mouvement.',
-      confirmCancel: 'Annuler ce mouvement ? Une trace de contrepassation restera dans le journal.',
+      refused_one:
+        '{{count}} mouvement hors ligne a été refusé par le serveur et n’est pas dans la caisse. Veuillez le ressaisir.',
+      refused_other:
+        '{{count}} mouvements hors ligne ont été refusés par le serveur et ne sont pas dans la caisse. Veuillez les ressaisir.',
       cancelFailed: 'Impossible d’annuler ce mouvement.',
       journalLoadFailed: 'Impossible de charger le journal de cette journée.',
     },

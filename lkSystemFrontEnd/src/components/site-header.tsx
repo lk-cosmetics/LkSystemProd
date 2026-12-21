@@ -3,7 +3,6 @@ import { Bell, Loader2 } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import { formatDate } from '@/i18n/format';
 import type enNav from '@/i18n/locales/en/nav';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -24,6 +23,7 @@ import {
   useMarkNotificationRead,
 } from '@/hooks/queries/useNotifications';
 import type { NotificationItem } from '@/services/notification.service';
+import { formatRelativeTime } from '@/utils/relativeTime';
 
 type PageKey = keyof typeof enNav.pages;
 type HeaderT = TFunction<['nav', 'common']>;
@@ -73,21 +73,6 @@ function usePageTitle(t: HeaderT): string {
     : first.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 }
 
-/** Dependency-free relative time ("just now", "5m ago", "3d ago", or a date). */
-function formatRelativeTime(iso: string, t: HeaderT): string {
-  const then = new Date(iso).getTime();
-  if (Number.isNaN(then)) return '';
-  const sec = Math.round((Date.now() - then) / 1000);
-  if (sec < 60) return t('header.justNow');
-  const min = Math.round(sec / 60);
-  if (min < 60) return t('header.minutesAgo', { count: min });
-  const hr = Math.round(min / 60);
-  if (hr < 24) return t('header.hoursAgo', { count: hr });
-  const day = Math.round(hr / 24);
-  if (day < 7) return t('header.daysAgo', { count: day });
-  return formatDate(iso);
-}
-
 export function SiteHeader() {
   const { t } = useTranslation(['nav', 'common']);
   const navigate = useNavigate();
@@ -108,7 +93,7 @@ export function SiteHeader() {
   const handleOpen = (notification: NotificationItem) => {
     if (!notification.is_read) markRead.mutate(notification.id);
     setOpen(false);
-    if (notification.link_url) navigate(notification.link_url);
+    if (notification.link_url) void navigate(notification.link_url);
   };
 
   return (
@@ -126,7 +111,16 @@ export function SiteHeader() {
           {/* Notification Dropdown */}
           <DropdownMenu open={open} onOpenChange={setOpen}>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" className="relative">
+              <Button
+                variant="ghost"
+                size="icon"
+                className="relative max-sm:size-10"
+                aria-label={
+                  unreadCount > 0
+                    ? `${t('common:userMenu.notifications')} (${unreadCount})`
+                    : t('common:userMenu.notifications')
+                }
+              >
                 <Bell className="size-5" />
                 {unreadCount > 0 && (
                   <Badge
@@ -136,7 +130,6 @@ export function SiteHeader() {
                     {unreadCount > 99 ? '99+' : unreadCount}
                   </Badge>
                 )}
-                <span className="sr-only">{t('common:userMenu.notifications')}</span>
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent
@@ -183,7 +176,7 @@ export function SiteHeader() {
                           )}
                         </div>
                         <span className="text-xs text-l-text-3 dark:text-d-text-3">
-                          {formatRelativeTime(notification.created_at, t)}
+                          {formatRelativeTime(notification.created_at)}
                         </span>
                       </DropdownMenuItem>
                     ))}

@@ -360,10 +360,7 @@ class BillOfMaterialsService {
     is_active?: boolean;
     search?: string;
   }): Promise<BillOfMaterials[]> {
-    const response = await apiClient.get<
-      PaginatedResponse<BillOfMaterials> | BillOfMaterials[]
-    >(BOM_ENDPOINT, { params });
-    return unwrapList(response.data);
+    return fetchAllPaginated<BillOfMaterials>(BOM_ENDPOINT, params);
   }
 
   async getById(id: number): Promise<BillOfMaterials> {
@@ -400,10 +397,7 @@ class ProductionBatchService {
     status?: string;
     search?: string;
   }): Promise<ProductionBatch[]> {
-    const response = await apiClient.get<
-      PaginatedResponse<ProductionBatch> | ProductionBatch[]
-    >(PRODUCTION_BATCH_ENDPOINT, { params });
-    return unwrapList(response.data);
+    return fetchAllPaginated<ProductionBatch>(PRODUCTION_BATCH_ENDPOINT, params);
   }
 
   async getById(id: number): Promise<ProductionBatch> {

@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: LkSystem\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-20 23:07+0000\n"
+"POT-Creation-Date: 2026-12-21 17:21+0000\n"
 "PO-Revision-Date: 2026-12-20 22:00+0100\n"
 "Last-Translator: LK System\n"
 "Language-Team: French\n"
@@ -107,6 +107,18 @@ msgstr "La marque du périmètre est en dehors de votre société."
 #: api/views.py
 msgid "Scope channel is outside your company."
 msgstr "Le canal du périmètre est en dehors de votre société."
+
+#: api/views.py
+msgid "Choose the brand this role is for."
+msgstr "Choisissez la marque concernée par ce rôle."
+
+#: api/views.py
+msgid "Choose the sales channel this role is for."
+msgstr "Choisissez le canal de vente concerné par ce rôle."
+
+#: api/views.py
+msgid "This user does not belong to a company yet."
+msgstr "Cet utilisateur n'est encore rattaché à aucune société."
 
 #: api/views.py
 msgid "This role is already assigned at this scope."
@@ -610,6 +622,15 @@ msgstr ""
 "automatique"
 
 #: constants.py
+msgid "Manage Manual Invoices"
+msgstr "Gérer les factures manuelles"
+
+#: constants.py
+msgid "Write, edit and delete invoices that do not come from an order"
+msgstr ""
+"Créer, modifier et supprimer des factures qui ne viennent pas d'une commande"
+
+#: constants.py
 msgid "View Partners"
 msgstr "Voir les partenaires"
 
@@ -643,6 +664,28 @@ msgstr ""
 "vente en gros"
 
 #: constants.py
+msgid "Move Partners to Trash"
+msgstr "Mettre des partenaires à la corbeille"
+
+#: constants.py
+msgid ""
+"Delete suppliers and wholesale customers temporarily, see the trash and "
+"restore from it"
+msgstr ""
+"Supprimer temporairement des fournisseurs et des clients de vente en gros, "
+"voir la corbeille et restaurer"
+
+#: constants.py
+msgid "Delete Partners Permanently"
+msgstr "Supprimer définitivement des partenaires"
+
+#: constants.py
+msgid "Delete suppliers and wholesale customers for good, without the trash"
+msgstr ""
+"Supprimer pour toujours des fournisseurs et des clients de vente en gros, "
+"sans passer par la corbeille"
+
+#: constants.py
 msgid "View Purchases"
 msgstr "Voir les achats"
 
@@ -661,6 +704,28 @@ msgstr ""
 "fournisseurs"
 
 #: constants.py
+msgid "Move Purchases to Trash"
+msgstr "Mettre des achats à la corbeille"
+
+#: constants.py
+msgid ""
+"Delete draft or cancelled purchases temporarily, see the trash and restore "
+"from it"
+msgstr ""
+"Supprimer temporairement des achats en brouillon ou annulés, voir la "
+"corbeille et restaurer"
+
+#: constants.py
+msgid "Delete Purchases Permanently"
+msgstr "Supprimer définitivement des achats"
+
+#: constants.py
+msgid "Delete draft or cancelled purchases for good, without the trash"
+msgstr ""
+"Supprimer pour toujours des achats en brouillon ou annulés, sans passer par "
+"la corbeille"
+
+#: constants.py
 msgid "View Wholesale Sales"
 msgstr "Voir les ventes en gros"
 
@@ -677,6 +742,28 @@ msgid ""
 "Create, validate (removes stock) and cancel wholesale sales to customers"
 msgstr ""
 "Créer, valider (sortie de stock) et annuler les ventes en gros aux clients"
+
+#: constants.py
+msgid "Move Wholesale Sales to Trash"
+msgstr "Mettre des ventes en gros à la corbeille"
+
+#: constants.py
+msgid ""
+"Delete draft or cancelled wholesale sales temporarily, see the trash and "
+"restore from it"
+msgstr ""
+"Supprimer temporairement des ventes en gros en brouillon ou annulées, voir "
+"la corbeille et restaurer"
+
+#: constants.py
+msgid "Delete Wholesale Sales Permanently"
+msgstr "Supprimer définitivement des ventes en gros"
+
+#: constants.py
+msgid "Delete draft or cancelled wholesale sales for good, without the trash"
+msgstr ""
+"Supprimer pour toujours des ventes en gros en brouillon ou annulées, sans "
+"passer par la corbeille"
 
 #: constants.py
 msgid "Use POS"
@@ -886,7 +973,8 @@ msgid ""
 "financial numbers, user invitations and role assignment."
 msgstr ""
 "Gérant de société / PDG. Accès complet au sein d'une société, y compris les "
-"chiffres financiers, les invitations d'utilisateurs et l'attribution des rôles."
+"chiffres financiers, les invitations d'utilisateurs et l'attribution des "
+"rôles."
 
 #: constants.py
 msgid ""
@@ -915,10 +1003,10 @@ msgid ""
 "(confirm, change status, send to delivery, returns). No access to users, "
 "roles, settings, stock or financial reports."
 msgstr ""
-"Rôle opérationnel pour le traitement des commandes en ligne. Consulte et fait "
-"avancer les commandes (confirmation, changement de statut, envoi en "
-"livraison, retours). Sans accès aux utilisateurs, rôles, paramètres, stock ni "
-"rapports financiers."
+"Rôle opérationnel pour le traitement des commandes en ligne. Consulte et "
+"fait avancer les commandes (confirmation, changement de statut, envoi en "
+"livraison, retours). Sans accès aux utilisateurs, rôles, paramètres, stock "
+"ni rapports financiers."
 
 #: constants.py
 msgid ""

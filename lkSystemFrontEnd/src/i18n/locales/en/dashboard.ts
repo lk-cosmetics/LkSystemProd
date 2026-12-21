@@ -1,4 +1,4 @@
-/** Executive (BI) dashboard. Amounts keep the existing number format. */
+/** Executive (BI) dashboard. */
 const dashboard = {
   header: {
     title: 'Executive dashboard',
@@ -32,19 +32,15 @@ const dashboard = {
   channels: {
     website: 'Website',
     pos: 'POS',
-    other: 'Other',
   },
   kpi: {
     totalRevenue: 'Total Revenue',
     orders: 'Orders',
     customers: 'Customers',
     averageOrderValue: 'Avg. Order Value',
-    trendUp: '{{kind}} up vs previous period',
-    trendDown: '{{kind}} down vs previous period',
-    trendFlat: '{{kind}} flat vs previous period',
+    vsPrevious: 'vs previous period',
     revenueSplit: 'Website {{website}} · POS {{pos}}',
     previousPeriod: 'Previous period: {{value}}',
-    previous: 'Previous: {{value}}',
   },
   charts: {
     revenueTrend: 'Revenue trend',
@@ -92,7 +88,7 @@ const dashboard = {
     },
     top: {
       title: 'Top products',
-      description: 'Best-selling products for the selected period, paginated by revenue.',
+      description: 'Best-selling products for the selected period, by revenue.',
       loadFailed: "Couldn't load top products.",
       empty: 'No product sales for the selected period.',
     },
@@ -110,6 +106,7 @@ const dashboard = {
     loadFailed: "Couldn't load trending products.",
     empty: 'No trending products for the selected period.',
     new: 'New',
+    growth: 'Growth',
     sold_one: '{{value}} sold',
     sold_other: '{{value}} sold',
   },
@@ -135,52 +132,6 @@ const dashboard = {
     aovChange: 'AOV {{delta}} vs the previous period.',
     concentrationRisk: 'Channel concentration risk',
     concentrationMessage: '{{channel}} accounts for {{pct}}% of revenue.',
-  },
-  pagination: {
-    of: 'of',
-    rows: 'Rows',
-    updating: 'updating…',
-    items: {
-      rows_one: 'row',
-      rows_other: 'rows',
-      products_one: 'product',
-      products_other: 'products',
-      salesPoints_one: 'sales point',
-      salesPoints_other: 'sales points',
-    },
-    empty: {
-      rows: 'No rows',
-      products: 'No products',
-      salesPoints: 'No sales points',
-    },
-  },
-  /** Template cards kept in the code base (not shown in a route today). */
-  demo: {
-    cards: {
-      totalRevenue: 'Total Revenue',
-      trendingUpMonth: 'Trending up this month',
-      visitorsSixMonths: 'Visitors for the last 6 months',
-      newCustomers: 'New Customers',
-      downThisPeriod: 'Down 20% this period',
-      acquisitionAttention: 'Acquisition needs attention',
-      activeAccounts: 'Active Accounts',
-      strongRetention: 'Strong user retention',
-      engagementTargets: 'Engagement exceed targets',
-      growthRate: 'Growth Rate',
-      steadyIncrease: 'Steady performance increase',
-      meetsProjections: 'Meets growth projections',
-    },
-    visitors: {
-      title: 'Total Visitors',
-      totalLast3Months: 'Total for the last 3 months',
-      last3Months: 'Last 3 months',
-      last30Days: 'Last 30 days',
-      last7Days: 'Last 7 days',
-      selectRange: 'Select a value',
-      visitors: 'Visitors',
-      desktop: 'Desktop',
-      mobile: 'Mobile',
-    },
   },
 };
 

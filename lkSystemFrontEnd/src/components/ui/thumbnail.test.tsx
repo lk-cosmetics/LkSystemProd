@@ -87,6 +87,23 @@ describe('Thumbnail', () => {
     expect(container?.querySelector('[data-testid="placeholder"]')).not.toBeNull();
   });
 
+  it('does not ask again for a broken picture, until the connection comes back', () => {
+    render('/media/broken.jpg');
+    fail();
+    fail();
+    expect(img()).toBeNull();
+
+    act(() => root?.unmount());
+    container?.remove();
+    render('/media/broken.jpg');
+    expect(img()).toBeNull();
+
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+    });
+    expect(img()?.getAttribute('src')).toBe('/thumb/160/media/broken.jpg');
+  });
+
   it('shows the placeholder when there is no picture', () => {
     render(null);
     expect(img()).toBeNull();

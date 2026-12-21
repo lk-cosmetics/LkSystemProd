@@ -1,15 +1,17 @@
 import { memo } from 'react';
-import { Package } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/badge';
-import { useThumbnail } from '@/hooks/useThumbnail';
 import type { ProductListItem } from '@/types';
+import { POSPicture } from './POSPicture';
 import { getEffectivePrice, fmtTND } from './types';
 
 interface POSProductCardProps {
   product: ProductListItem;
   cartQuantity: number;
-  onAdd: () => void;
+  /** Must be stable from one render to the next, or every card renders again. */
+  onAdd: (product: ProductListItem) => void;
+  /** On the first screen: its picture loads before the others. */
+  priority?: boolean;
   price?: number;
   availableQuantity?: number | null;
   disabled?: boolean;
@@ -20,14 +22,13 @@ export const POSProductCard = memo(function POSProductCard({
   product,
   cartQuantity,
   onAdd,
+  priority = false,
   price: priceOverride,
   availableQuantity = null,
   disabled = false,
   stockMode = 'cached',
 }: POSProductCardProps) {
   const { t } = useTranslation('posUi');
-  // Cards are 132–300 px wide: the 320 / 640 px copy, never the full photo.
-  const image = useThumbnail(product.image || product.image_url, 220);
 
   const originalPrice = getEffectivePrice(product);
   const displayPrice = priceOverride ?? originalPrice;
@@ -54,30 +55,24 @@ export const POSProductCard = memo(function POSProductCard({
       className="group grid h-full min-w-0 grid-rows-[auto_7.75rem] appearance-none overflow-hidden bg-transparent p-0 text-left transition-opacity duration-150 active:scale-[0.985] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 data-[disabled=true]:cursor-not-allowed data-[disabled=true]:opacity-55 select-none"
       data-disabled={isDisabled}
       onClick={() => {
-        if (!isDisabled) onAdd();
+        if (!isDisabled) onAdd(product);
       }}
       onKeyDown={e => {
         if (isDisabled) return;
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          onAdd();
+          onAdd(product);
         }
       }}
     >
       {/* Image */}
       <div className="relative aspect-square w-full overflow-hidden bg-neutral-100">
-        {image.src ? (
-          <img
-            src={image.src}
-            alt={product.name}
-            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-            loading="lazy"
-            decoding="async"
-            onError={image.onError}
-          />
-        ) : (
-          <Package className="size-8 text-muted-foreground/40" />
-        )}
+        <POSPicture
+          src={product.image || product.image_url}
+          alt={product.name}
+          priority={priority}
+          className="transition-transform duration-300 group-hover:scale-[1.03]"
+        />
 
         {/* Cart quantity badge */}
         {cartQuantity > 0 && (

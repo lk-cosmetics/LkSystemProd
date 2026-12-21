@@ -29,17 +29,6 @@ export function useCategories() {
 }
 
 /**
- * Fetch single category by ID
- */
-export function useCategory(id: number) {
-  return useQuery({
-    queryKey: categoriesKeys.detail(id),
-    queryFn: () => categoryService.getCategoryById(id),
-    enabled: !!id,
-  });
-}
-
-/**
  * Products in this category. Enabled-gated so it only fires while the category
  * detail panel is open.
  */
@@ -49,17 +38,6 @@ export function useCategoryProducts(id: number | undefined, enabled = true) {
     queryFn: () => categoryService.getCategoryProducts(id as number, { page_size: 50 }),
     enabled: Boolean(id) && enabled,
     staleTime: 60 * 1000,
-  });
-}
-
-/**
- * Fetch category tree
- */
-export function useCategoryTree() {
-  return useQuery({
-    queryKey: categoriesKeys.tree(),
-    queryFn: () => categoryService.getCategoryTree(),
-    staleTime: 5 * 60 * 1000,
   });
 }
 
@@ -103,23 +81,6 @@ export function useUpdateCategory() {
   return useMutation({
     mutationFn: ({ id, data }: { id: number; data: UpdateCategoryRequest | FormData }) =>
       categoryService.updateCategory(id, data),
-    onSuccess: (_data, variables) => {
-      queryClient.invalidateQueries({ queryKey: categoriesKeys.detail(variables.id) });
-      queryClient.invalidateQueries({ queryKey: categoriesKeys.lists() });
-      queryClient.invalidateQueries({ queryKey: categoriesKeys.tree() });
-    },
-  });
-}
-
-/**
- * Partial update existing category
- */
-export function usePartialUpdateCategory() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: ({ id, data }: { id: number; data: Partial<UpdateCategoryRequest> }) =>
-      categoryService.partialUpdateCategory(id, data),
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: categoriesKeys.detail(variables.id) });
       queryClient.invalidateQueries({ queryKey: categoriesKeys.lists() });

@@ -7,7 +7,7 @@ import {
   OPEN_ORDER_STATUS_FILTER,
   PENDING_FIFO_ORDERING,
   PRIORITY_QUEUE_ORDERING,
-  buildPaginationItems,
+  callBackLabel,
   columnOrdering,
   defaultOrderingForFlow,
   isAbortError,
@@ -106,39 +106,19 @@ describe('next action chip', () => {
   });
 });
 
+describe('call-back label', () => {
+  it('names the date of a delayed order only', () => {
+    expect(callBackLabel({ status: 'delayed', delay_date: '2026-12-12' })).toBe('Call back 12 Dec');
+    expect(callBackLabel({ status: 'delayed', delay_date: null })).toBeNull();
+    expect(callBackLabel({ status: 'new', delay_date: '2026-12-12' })).toBeNull();
+  });
+});
+
 describe('request helpers', () => {
   it('recognises an out-of-range page and an aborted request', () => {
     expect(isInvalidPageError({ response: { status: 404 } })).toBe(true);
     expect(isInvalidPageError({ response: { status: 500 } })).toBe(false);
     expect(isAbortError({ name: 'CanceledError' })).toBe(true);
     expect(isAbortError(new Error('boom'))).toBe(false);
-  });
-});
-
-describe('numbered pagination', () => {
-  it('shows every page for short result sets', () => {
-    expect(buildPaginationItems(2, 5)).toEqual([1, 2, 3, 4, 5]);
-  });
-
-  it('shows useful page windows at the beginning, middle, and end', () => {
-    expect(buildPaginationItems(2, 20)).toEqual([1, 2, 3, 4, 5, 'ellipsis-right', 20]);
-    expect(buildPaginationItems(10, 20)).toEqual([
-      1,
-      'ellipsis-left',
-      9,
-      10,
-      11,
-      'ellipsis-right',
-      20,
-    ]);
-    expect(buildPaginationItems(19, 20)).toEqual([
-      1,
-      'ellipsis-left',
-      16,
-      17,
-      18,
-      19,
-      20,
-    ]);
   });
 });

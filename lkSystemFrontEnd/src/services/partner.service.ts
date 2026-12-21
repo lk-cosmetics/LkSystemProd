@@ -9,6 +9,7 @@
 import i18n from '@/i18n';
 import { apiClient } from './axios';
 import type { PaginatedResponse } from '@/types';
+import type { BulkResponse } from '@/utils/bulkResult';
 
 export type PartnerKind = 'SUPPLIER' | 'CUSTOMER' | 'BOTH';
 export type PartnerDocType = 'PURCHASE' | 'SALE';
@@ -26,7 +27,16 @@ export const PAYMENT_METHODS: { value: PaymentMethod; label: string }[] = [
   { value: 'OTHER', get label() { return i18n.t('partners:paymentMethods.other'); } },
 ];
 
-export interface Partner {
+/** Who sent a row to the trash and when; both null on a live row. */
+interface Trashable {
+  deleted_at: string | null;
+  deleted_by_name: string | null;
+}
+
+export type PartnerBulkAction = 'trash' | 'restore' | 'delete' | 'activate' | 'deactivate';
+export type DocumentBulkAction = 'trash' | 'restore' | 'delete' | 'validate' | 'cancel';
+
+export interface Partner extends Trashable {
   id: number;
   kind: PartnerKind;
   name: string;
@@ -138,7 +148,7 @@ export interface PartnerPayment {
   cancelled_at: string | null;
 }
 
-export interface PartnerDocument {
+export interface PartnerDocument extends Trashable {
   id: number;
   doc_type: PartnerDocType;
   doc_type_display: string;
@@ -258,6 +268,7 @@ export interface PartnerSummary {
 export interface PartnerListParams {
   kind?: 'supplier' | 'customer';
   is_active?: boolean;
+  deleted?: 'only';
   search?: string;
   ordering?: string;
   page?: number;
@@ -270,6 +281,7 @@ export interface DocumentListParams {
   partner?: number;
   payment_status?: 'UNPAID' | 'PARTIAL' | 'PAID' | 'OPEN';
   overdue?: boolean;
+  deleted?: 'only';
   date_from?: string;
   date_to?: string;
   search?: string;
@@ -305,8 +317,10 @@ export const partnerService = {
     return data;
   },
 
-  async remove(id: number) {
-    await apiClient.delete(`${PARTNERS}${id}/`);
+  /** Trash, restore, delete for good, activate or deactivate one or several partners. */
+  async bulk(action: PartnerBulkAction, ids: number[]) {
+    const { data } = await apiClient.post<BulkResponse>(`${PARTNERS}bulk/`, { action, ids });
+    return data;
   },
 
   async statement(id: number, params?: { date_from?: string; date_to?: string }) {
@@ -344,8 +358,10 @@ export const partnerService = {
     return data;
   },
 
-  async deleteDocument(id: number) {
-    await apiClient.delete(`${DOCUMENTS}${id}/`);
+  /** Trash, restore, delete for good, validate or cancel one or several documents. */
+  async bulkDocuments(action: DocumentBulkAction, ids: number[], reason = '') {
+    const { data } = await apiClient.post<BulkResponse>(`${DOCUMENTS}bulk/`, { action, ids, reason });
+    return data;
   },
 
   async validateDocument(id: number) {
@@ -414,30 +430,3 @@ export const partnerService = {
     return data.results.filter(channel => channel.is_active);
   },
 };
-
-/** First readable message of a DRF error (detail, a field error, or fallback). */
-export function partnerApiError(error: unknown, fallback: string): string {
-  const data = (error as { response?: { data?: unknown } }).response?.data;
-  if (!data || typeof data !== 'object') return fallback;
-  const record = data as Record<string, unknown>;
-  if (typeof record.detail === 'string') return record.detail;
-  for (const value of Object.values(record)) {
-    if (typeof value === 'string') return value;
-    if (Array.isArray(value) && value.length) {
-      const first: unknown = value[0];
-      if (typeof first === 'string') return first;
-      if (first && typeof first === 'object') {
-        const nested = Object.values(first as Record<string, unknown>).flat()[0];
-        if (typeof nested === 'string') return nested;
-      }
-    }
-  }
-  return fallback;
-}
-
-/** "1 234,500 DT" — French grouping, always 3 decimals, never split over two lines. */
-export function formatDt(value: string | number | null | undefined): string {
-  const number = typeof value === 'string' ? Number(value) : (value ?? 0);
-  const safe = Number.isFinite(number) ? number : 0;
-  return `${safe.toLocaleString('fr-FR', { minimumFractionDigits: 3, maximumFractionDigits: 3 })}\u00a0DT`;
-}

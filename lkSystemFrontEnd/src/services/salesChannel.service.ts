@@ -4,7 +4,7 @@
  */
 
 import { apiClient } from './axios';
-import { AUTH_CONFIG } from '@/utils/constants';
+import { ALL_ROWS, AUTH_CONFIG } from '@/utils/constants';
 import type {
   SalesChannel,
   CreateSalesChannelRequest,
@@ -19,7 +19,8 @@ class SalesChannelService {
    */
   async getAllChannels(): Promise<SalesChannel[]> {
     const response = await apiClient.get<PaginatedResponse<SalesChannel>>(
-      AUTH_CONFIG.SALES_CHANNEL_ENDPOINT
+      AUTH_CONFIG.SALES_CHANNEL_ENDPOINT,
+      { params: { page_size: ALL_ROWS } }
     );
     return response.data.results;
   }
@@ -30,7 +31,7 @@ class SalesChannelService {
   async getChannelsByBrand(brandId: number): Promise<SalesChannel[]> {
     const response = await apiClient.get<PaginatedResponse<SalesChannel>>(
       AUTH_CONFIG.SALES_CHANNEL_ENDPOINT,
-      { params: { brand: brandId } }
+      { params: { brand: brandId, page_size: ALL_ROWS } }
     );
     return response.data.results;
   }
@@ -41,7 +42,7 @@ class SalesChannelService {
   async getChannelsByType(channelType: ChannelType): Promise<SalesChannel[]> {
     const response = await apiClient.get<PaginatedResponse<SalesChannel>>(
       AUTH_CONFIG.SALES_CHANNEL_ENDPOINT,
-      { params: { channel_type: channelType } }
+      { params: { channel_type: channelType, page_size: ALL_ROWS } }
     );
     return response.data.results;
   }
@@ -49,7 +50,14 @@ class SalesChannelService {
   async getActivePOSChannelsByBrand(brandId: number): Promise<SalesChannel[]> {
     const response = await apiClient.get<PaginatedResponse<SalesChannel>>(
       AUTH_CONFIG.SALES_CHANNEL_ENDPOINT,
-      { params: { brand: brandId, channel_type: 'POS', is_active: true } }
+      {
+        params: {
+          brand: brandId,
+          channel_type: 'POS',
+          is_active: true,
+          page_size: ALL_ROWS,
+        },
+      }
     );
     return response.data.results;
   }

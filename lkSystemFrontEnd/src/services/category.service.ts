@@ -4,6 +4,7 @@
  */
 
 import { apiClient } from './axios';
+import { ALL_ROWS } from '@/utils/constants';
 import type {
   Category,
   CategoryListItem,
@@ -63,7 +64,7 @@ class CategoryService {
   ): Promise<CategoryListItem[]> {
     const response = await apiClient.get<PaginatedResponse<CategoryListItem>>(
       CATEGORY_ENDPOINT,
-      { params }
+      { params: { page_size: ALL_ROWS, ...params } }
     );
     // Handle paginated response - extract results array
     if (response.data && 'results' in response.data) {

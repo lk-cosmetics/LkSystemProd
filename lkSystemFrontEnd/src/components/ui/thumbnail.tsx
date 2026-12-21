@@ -1,8 +1,7 @@
-import type { ImgHTMLAttributes, ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import { useThumbnail } from '@/hooks/useThumbnail';
 
-interface ThumbnailProps
-  extends Omit<ImgHTMLAttributes<HTMLImageElement>, 'src' | 'width' | 'onError'> {
+interface ThumbnailProps extends Omit<ComponentProps<'img'>, 'src' | 'width' | 'onError'> {
   /** The picture address as the API returns it. */
   src: string | null | undefined;
   /** Width it is displayed at, in CSS pixels: picks the resized copy. */

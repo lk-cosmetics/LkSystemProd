@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { cva, type VariantProps } from 'class-variance-authority';
+import { Loader2 } from 'lucide-react';
 import { Slot } from 'radix-ui';
 
 import { cn } from '@/lib/utils';
@@ -38,27 +39,54 @@ const buttonVariants = cva(
   }
 );
 
+type ButtonProps = React.ComponentProps<'button'> &
+  VariantProps<typeof buttonVariants> & {
+    asChild?: boolean;
+    /** Shown before the label, or alone with an `icon` size and an `aria-label`. */
+    icon?: React.ComponentType<{ className?: string }>;
+    /** The action is running: a spinner replaces the icon and a second click does nothing. */
+    loading?: boolean;
+  };
+
+/**
+ * The one button of the app: `<Button icon={Plus} loading={saving}>Save</Button>`.
+ * An icon-only button shows its `aria-label` as a tooltip.
+ */
 function Button({
   className,
   variant = 'default',
   size = 'default',
   asChild = false,
+  icon: Icon,
+  loading = false,
+  disabled,
+  title,
+  children,
   ...props
-}: React.ComponentProps<'button'> &
-  VariantProps<typeof buttonVariants> & {
-    asChild?: boolean;
-  }) {
-  const Comp = asChild ? Slot.Root : 'button';
+}: ButtonProps) {
+  const shared = {
+    'data-slot': 'button',
+    'data-variant': variant,
+    'data-size': size,
+    className: cn(buttonVariants({ variant, size, className })),
+    title: title ?? (size?.startsWith('icon') ? props['aria-label'] : undefined),
+  };
+
+  // `asChild` lends the styles to its only child (a link): nothing can be added next to it.
+  if (asChild) {
+    return (
+      <Slot.Root {...shared} {...props}>
+        {children}
+      </Slot.Root>
+    );
+  }
 
   return (
-    <Comp
-      data-slot="button"
-      data-variant={variant}
-      data-size={size}
-      className={cn(buttonVariants({ variant, size, className }))}
-      {...props}
-    />
+    <button {...shared} disabled={disabled || loading} aria-busy={loading || undefined} {...props}>
+      {loading ? <Loader2 className="animate-spin" /> : Icon && <Icon />}
+      {children}
+    </button>
   );
 }
 
-export { Button, buttonVariants };
+export { Button, buttonVariants, type ButtonProps };

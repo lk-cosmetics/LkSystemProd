@@ -1,12 +1,13 @@
 """
 LkSystem Orders — Invoice service.
 
-Invoices in LkSystem are not a separate table: an order *becomes* an invoice the
-moment it is given an ``invoice_number`` (plus a snapshot of the billed party,
-frozen so a later client edit can't rewrite history). This module owns every
-rule around that snapshot:
+The invoice of an order is not a separate table: an order *becomes* an invoice
+the moment it is given an ``invoice_number`` (plus a snapshot of the billed
+party, frozen so a later client edit can't rewrite history). Invoices written by
+hand live in ``apps.invoices`` and share the same number sequence. This module
+owns every rule around the snapshot of an order:
 
-  * building the invoice *registry* queryset (orders that carry a number);
+  * building the invoice *registry*: orders that carry a number + manual invoices;
   * previewing the next automatic number for a company workspace;
   * issuing / editing the snapshot — per-company-per-year sequence allocation,
     duplicate-number guarding, billed-party derivation, and the audit log entry;
@@ -23,8 +24,12 @@ the service itself stays framework-light (it only raises plain exceptions).
 from __future__ import annotations
 
 from django.db import transaction
+from django.db.models import F, IntegerField, Q, Value
 from django.utils import timezone
 from django.utils.translation import gettext as _
+
+from apps.invoices.numbering import next_invoice_number, number_is_taken
+from apps.invoices.services import visible_invoices
 
 from . import selectors
 from .logging_service import OrderLoggingService
@@ -53,6 +58,15 @@ _BLANK_INVOICE_FIELDS = {
     'invoice_issued_by': None,
 }
 
+# What a registry row shows, read the same way from an order and from a manual
+# invoice (the two sides of a SQL UNION: same columns, same order).
+_REGISTRY_FIELDS = (
+    'kind', 'id', 'invoice_number', 'invoice_date', 'order_reference',
+    'company', 'company_name', 'brand', 'brand_name', 'billed_client',
+    'invoice_client_name', 'invoice_client_phone',
+    'origin', 'payment_status', 'currency', 'total', 'issued_at', 'created_at', 'updated_at',
+)
+
 # Sort keys accepted by the registry endpoint → real ORM ordering.
 _REGISTRY_ORDERING = {
     'invoice_number': 'invoice_number',
@@ -73,7 +87,7 @@ class InvoiceError(Exception):
     def __init__(self, payload: dict, status_code: int = 400):
         self.payload = payload
         self.status_code = status_code
-        super().__init__(str(payload))
+        super().__init__(str(payload.get('detail', payload)))
 
 
 class InvoiceService:
@@ -81,37 +95,49 @@ class InvoiceService:
 
     # ── reads ────────────────────────────────────────────────────────────
     @staticmethod
-    def registry_queryset(user, *, search='', date_from=None, date_to=None, ordering='-date'):
+    def invoiced_orders(user):
         """Orders that carry an invoice number, scoped to what ``user`` may see.
 
         Includes soft-deleted orders (``all_objects``) because their invoice
-        still exists in the legal registry. The viewset paginates + serializes.
+        still exists in the legal registry.
         """
-        from django.db.models import Q
-
-        qs = Order.all_objects.exclude(invoice_number='').select_related(
-            'company', 'brand', 'client',
+        return selectors.scope_orders_to_user(
+            Order.all_objects.exclude(invoice_number=''), user, 'view_invoices',
         )
-        qs = selectors.scope_orders_to_user(qs, user, 'view_invoices')
+
+    @staticmethod
+    def registry_queryset(user, *, search='', date_from=None, date_to=None, ordering='-date'):
+        """Every invoice ``user`` may see, from orders and manual, as dicts.
+        The viewset paginates + serializes."""
+        orders = InvoiceService.invoiced_orders(user).annotate(
+            kind=Value('ORDER'), order_reference=F('order_number'), billed_client=F('client_id'),
+            origin=F('source'), issued_at=F('invoice_issued_at'),
+        )
+        manual = visible_invoices(user).annotate(
+            kind=Value('MANUAL'), order_reference=Value(''), billed_client=Value(None, output_field=IntegerField()),
+            origin=Value('MANUAL'), issued_at=F('created_at'),
+        )
 
         term = (search or '').strip()
-        if term:
-            qs = qs.filter(
-                Q(invoice_number__icontains=term)
-                | Q(order_number__icontains=term)
-                | Q(invoice_client_name__icontains=term)
-                | Q(invoice_client_phone__icontains=term)
-                | Q(invoice_client_email__icontains=term)
-                | Q(invoice_client_matricule_fiscale__icontains=term)
-            )
-
-        if date_from:
-            qs = qs.filter(invoice_date__gte=date_from)
-        if date_to:
-            qs = qs.filter(invoice_date__lte=date_to)
+        sides = []
+        for qs in (orders, manual):
+            if term:
+                matches = Q()
+                for field in (
+                    'invoice_number', 'order_reference', 'invoice_client_name', 'invoice_client_phone',
+                    'invoice_client_email', 'invoice_client_matricule_fiscale',
+                ):
+                    matches |= Q(**{f'{field}__icontains': term})
+                qs = qs.filter(matches)
+            if date_from:
+                qs = qs.filter(invoice_date__gte=date_from)
+            if date_to:
+                qs = qs.filter(invoice_date__lte=date_to)
+            qs = qs.annotate(company_name=F('company__name'), brand_name=F('brand__name'))
+            sides.append(qs.order_by().values(*_REGISTRY_FIELDS))
 
         order_by = _REGISTRY_ORDERING.get(ordering or '-date', '-invoice_date')
-        return qs.order_by(order_by, '-id')
+        return sides[0].union(sides[1], all=True).order_by(order_by, '-created_at', '-id')
 
     @staticmethod
     def next_number_preview(user) -> dict:
@@ -143,7 +169,7 @@ class InvoiceService:
         return {
             'company': company_id,
             'year': timezone.localdate().year,
-            'next_invoice_number': Order.next_invoice_number(company_id),
+            'next_invoice_number': next_invoice_number(company_id),
         }
 
     # ── writes ───────────────────────────────────────────────────────────
@@ -167,16 +193,12 @@ class InvoiceService:
         invoice_number = (
             values.get('invoice_number')
             or order.invoice_number
-            or Order.next_invoice_number(order.company_id, invoice_date.year)
+            or next_invoice_number(order.company_id, invoice_date.year)
         )
 
-        duplicate = Order.all_objects.filter(
-            company_id=order.company_id,
-            invoice_number=invoice_number,
-        ).exclude(pk=order.pk).exists()
-        if duplicate:
+        if number_is_taken(order.company_id, invoice_number, by_other_than=order):
             raise InvoiceError(
-                {'invoice_number': [_('This invoice number is already used by another order.')]}
+                {'invoice_number': [_('This invoice number is already used by another invoice.')]}
             )
 
         defaults = InvoiceService._billed_party_defaults(order) if creating else {}

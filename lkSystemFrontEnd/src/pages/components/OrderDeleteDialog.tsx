@@ -6,12 +6,9 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Trash2 } from 'lucide-react';
 
-import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
-  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/common/FormField';
 
 export function OrderDeleteDialog({
   orderNumber,
@@ -29,34 +26,31 @@ export function OrderDeleteDialog({
   useEffect(() => { if (open) setReason(''); }, [open]);
 
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent className="sm:max-w-md">
-        <AlertDialogHeader>
-          <AlertDialogTitle>{t('deleteDialog.title', { number: orderNumber ?? '' })}</AlertDialogTitle>
-          <AlertDialogDescription>
-            {t('deleteDialog.description')}
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <div className="space-y-1.5">
-          <Label htmlFor="order-delete-reason" className="text-xs font-medium">{t('returns.reasonLabel')}</Label>
+    <ConfirmDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={t('deleteDialog.title', { number: orderNumber ?? '' })}
+      description={t('deleteDialog.description')}
+      cancelLabel={t('deleteDialog.keep')}
+      confirmLabel={t('deleteDialog.confirm')}
+      icon={Trash2}
+      destructive
+      onConfirm={() => {
+        // The caller shows the progress on its own button.
+        onConfirm(reason.trim());
+        onOpenChange(false);
+      }}
+    >
+      <FormField label={t('returns.reasonLabel')}>
+        {id => (
           <Input
-            id="order-delete-reason"
+            id={id}
             value={reason}
             onChange={e => setReason(e.target.value)}
             placeholder={t('deleteDialog.reasonPlaceholder')}
-            className="h-9"
           />
-        </div>
-        <AlertDialogFooter>
-          <AlertDialogCancel>{t('deleteDialog.keep')}</AlertDialogCancel>
-          <AlertDialogAction
-            className="gap-1.5 bg-destructive text-white hover:bg-destructive/90"
-            onClick={() => onConfirm(reason.trim())}
-          >
-            <Trash2 className="size-4" /> {t('deleteDialog.confirm')}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+        )}
+      </FormField>
+    </ConfirmDialog>
   );
 }

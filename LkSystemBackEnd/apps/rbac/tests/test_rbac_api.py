@@ -21,9 +21,11 @@ from django.core.management import call_command
 from django.test import TestCase
 from rest_framework.test import APIClient
 
+from apps.brands.models import Brand
 from apps.company.models import Company
 from apps.rbac.models import Role, UserRole
 from apps.rbac.provisioning import provision_company_roles
+from apps.sales_channels.models import SalesChannel
 
 User = get_user_model()
 
@@ -106,3 +108,59 @@ class RoleApiSecurityTests(TestCase):
         self.assertIn(res.status_code, (403, 404), res.content)
         b_role.refresh_from_db()
         self.assertNotEqual(b_role.description, 'tampered')
+
+
+class AssignRoleScopeTests(TestCase):
+    """A role given from the Roles page never ends up without a scope."""
+
+    URL = '/api/v1/rbac/assignments/'
+
+    def setUp(self):
+        call_command('seed_rbac', verbosity=0)
+        self.company = Company.objects.create(name='Alpha', abbreviation='ALP')
+        provision_company_roles(self.company)
+        self.brand = Brand.objects.create(name='Alpha Skin', company=self.company)
+        self.channel = SalesChannel.objects.create(
+            name='Tunis', brand=self.brand, channel_type=SalesChannel.ChannelType.POS,
+        )
+        self.ceo = User.objects.create(
+            matricule='ALP-CEO', email='ceo@alp.test', current_company=self.company,
+        )
+        UserRole.objects.create(user=self.ceo, role=self.role('CEO'), company=self.company)
+        self.member = User.objects.create(
+            matricule='ALP-1', email='member@alp.test', current_company=self.company,
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(self.ceo)
+
+    def role(self, name):
+        return Role.objects.get(name=name, company=self.company)
+
+    def assign(self, role, **scope):
+        return self.client.post(
+            f'{self.URL}assign/', {'user_id': self.member.id, 'role_id': role.id, **scope}, format='json',
+        )
+
+    def make_role(self, scope_type):
+        return Role.objects.create(name=f'Test {scope_type}', company=self.company, scope_type=scope_type)
+
+    def test_company_role_takes_the_company_and_can_be_revoked(self):
+        res = self.assign(self.make_role('company'))
+        self.assertEqual(res.status_code, 201, res.content)
+        self.assertEqual(UserRole.objects.get(user=self.member).company_id, self.company.id)
+
+        res = self.client.post(f'{self.URL}revoke/', {'assignment_id': res.json()['id']}, format='json')
+        self.assertEqual(res.status_code, 204, res.content)
+
+    def test_brand_role_needs_a_brand(self):
+        role = self.make_role('brand')
+        self.assertEqual(self.assign(role).status_code, 400)
+        self.assertFalse(UserRole.objects.filter(user=self.member).exists())
+        self.assertEqual(self.assign(role, brand_id=self.brand.id).status_code, 201)
+
+    def test_channel_role_needs_a_channel(self):
+        role = self.make_role('channel')
+        self.assertEqual(self.assign(role).status_code, 400)
+        self.assertEqual(self.assign(role, brand_id=self.brand.id).status_code, 400)
+        self.assertFalse(UserRole.objects.filter(user=self.member).exists())
+        self.assertEqual(self.assign(role, sales_channel_id=self.channel.id).status_code, 201)

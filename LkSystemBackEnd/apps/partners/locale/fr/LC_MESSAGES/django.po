@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: LkSystem\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-20 20:51+0000\n"
+"POT-Creation-Date: 2026-12-21 16:33+0000\n"
 "PO-Revision-Date: 2026-12-20 22:00+0100\n"
 "Last-Translator: LK System\n"
 "Language-Team: French\n"
@@ -31,7 +31,9 @@ msgstr "Une image ne doit pas dépasser 15 Mo."
 #: attachments.py
 #, python-format
 msgid "At most %(count)s files can be attached here. Delete one first."
-msgstr "Vous pouvez joindre au maximum %(count)s fichiers ici. Supprimez-en un d'abord."
+msgstr ""
+"Vous pouvez joindre au maximum %(count)s fichiers ici. Supprimez-en un "
+"d'abord."
 
 #: attachments.py
 msgid "This image has too many pixels. Send a smaller photo or a PDF."
@@ -96,7 +98,9 @@ msgstr "Nombre invalide : %(value)s."
 
 #: services.py
 msgid "Only a draft can be edited. Cancel it and create a new one instead."
-msgstr "Seul un brouillon peut être modifié. Annulez ce document et créez-en un nouveau."
+msgstr ""
+"Seul un brouillon peut être modifié. Annulez ce document et créez-en un "
+"nouveau."
 
 #: services.py views.py
 msgid "Choose a purchase or a wholesale sale."
@@ -113,6 +117,10 @@ msgstr "Le timbre fiscal ne peut pas être négatif."
 #: services.py
 msgid "Choose a partner."
 msgstr "Choisissez un partenaire."
+
+#: services.py
+msgid "This partner is in the trash. Restore it first."
+msgstr "Ce partenaire est dans la corbeille. Restaurez-le d'abord."
 
 #: services.py
 msgid "This partner belongs to another company."
@@ -137,8 +145,11 @@ msgstr "Ligne %(line)s : ce produit appartient à une autre société."
 
 #: services.py
 #, python-format
-msgid "Line %(line)s: %(product)s is a pack. Add the products it contains instead."
-msgstr "Ligne %(line)s : %(product)s est un pack. Ajoutez plutôt les produits qu'il contient."
+msgid ""
+"Line %(line)s: %(product)s is a pack. Add the products it contains instead."
+msgstr ""
+"Ligne %(line)s : %(product)s est un pack. Ajoutez plutôt les produits qu'il "
+"contient."
 
 #: services.py
 #, python-format
@@ -205,6 +216,18 @@ msgstr "Choisissez ce que nous devons (achat) ou ce qu'il nous doit (vente)."
 
 #: services.py
 #, python-format
+msgid ""
+"%(number)s is validated: it counts in the stock and the accounts. Cancel it "
+"first, then delete it."
+msgstr "%(number)s est validé : il compte dans le stock et les comptes. Annulez-le d'abord, puis supprimez-le."
+
+#: services.py
+#, python-format
+msgid "Restore the partner %(name)s first."
+msgstr "Restaurez d'abord le partenaire %(name)s."
+
+#: services.py
+#, python-format
 msgid "%(product)s: %(available)s available, %(needed)s needed"
 msgstr "%(product)s : %(available)s disponible(s), %(needed)s nécessaire(s)"
 
@@ -212,6 +235,26 @@ msgstr "%(product)s : %(available)s disponible(s), %(needed)s nécessaire(s)"
 #, python-format
 msgid "Not enough stock in %(warehouse)s: %(details)s."
 msgstr "Stock insuffisant dans %(warehouse)s : %(details)s."
+
+#: services.py
+#, python-format
+msgid ""
+"%(name)s still has drafts or documents to settle. Finish them, or deactivate "
+"the partner instead."
+msgstr "%(name)s a encore des brouillons ou des documents à régler. Terminez-les, ou désactivez plutôt le partenaire."
+
+#: services.py
+#, python-format
+msgid ""
+"Another partner is now called %(name)s. Rename it before restoring this one."
+msgstr "Un autre partenaire s'appelle maintenant %(name)s. Renommez-le avant de restaurer celui-ci."
+
+#: services.py
+#, python-format
+msgid ""
+"%(name)s has documents, some may be in the trash. A partner is deleted for "
+"good only without documents."
+msgstr "%(name)s a des documents, peut-être dans la corbeille. Un partenaire n'est supprimé définitivement que s'il n'a aucun document."
 
 #: services.py
 msgid "Only a validated document can be paid."
@@ -244,16 +287,16 @@ msgid "You do not have permission to perform this action."
 msgstr "Vous n'avez pas la permission d'effectuer cette action."
 
 #: views.py
-msgid "This partner has documents. Deactivate it instead of deleting it."
-msgstr "Ce partenaire a des documents. Désactivez-le au lieu de le supprimer."
+msgid "Not found."
+msgstr "Introuvable."
 
 #: views.py
 msgid "This warehouse is outside your scope."
 msgstr "Cet entrepôt est en dehors de votre périmètre."
 
 #: views.py
-msgid "Only a draft can be deleted. Cancel a validated document instead."
-msgstr "Seul un brouillon peut être supprimé. Annulez plutôt un document validé."
+msgid "This document is in the trash. Restore it first."
+msgstr "Ce document est dans la corbeille. Restaurez-le d'abord."
 
 #: views.py
 msgid "Document not found."

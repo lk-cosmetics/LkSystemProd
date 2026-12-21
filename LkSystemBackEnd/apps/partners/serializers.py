@@ -18,6 +18,10 @@ from .models import (
 MONEY_FIELD = {'max_digits': 14, 'decimal_places': 3}
 
 
+def _user_name(user):
+    return (user.get_full_name() or user.email) if user else None
+
+
 class PartnerSerializer(serializers.ModelSerializer):
     brand_name = serializers.CharField(source='brand.name', read_only=True, default=None)
     # Balances annotated by the viewset (validated documents only).
@@ -26,6 +30,7 @@ class PartnerSerializer(serializers.ModelSerializer):
     overdue_payable = serializers.SerializerMethodField()
     overdue_receivable = serializers.SerializerMethodField()
     documents_count = serializers.SerializerMethodField()
+    deleted_by_name = serializers.SerializerMethodField()
 
     class Meta:
         model = Partner
@@ -34,8 +39,9 @@ class PartnerSerializer(serializers.ModelSerializer):
             'matricule_fiscale', 'payment_terms_days', 'rs_rate', 'brand', 'brand_name',
             'is_active', 'notes', 'created_at', 'updated_at',
             'payable', 'receivable', 'overdue_payable', 'overdue_receivable', 'documents_count',
+            'deleted_at', 'deleted_by_name',
         ]
-        read_only_fields = ['id', 'created_at', 'updated_at']
+        read_only_fields = ['id', 'created_at', 'updated_at', 'deleted_at']
         # Uniqueness per company is checked in validate(): the company is not
         # part of the payload.
         validators = []
@@ -59,6 +65,9 @@ class PartnerSerializer(serializers.ModelSerializer):
 
     def get_documents_count(self, obj):
         return getattr(obj, 'documents_count', 0) or 0
+
+    def get_deleted_by_name(self, obj):
+        return _user_name(obj.deleted_by)
 
     def validate_rs_rate(self, value):
         if value is not None and not (Decimal('0') <= value <= Decimal('100')):
@@ -92,10 +101,6 @@ class PartnerDocumentLineSerializer(serializers.ModelSerializer):
             'id', 'product', 'product_name', 'product_barcode', 'description', 'quantity',
             'unit_price_ht', 'discount_percent', 'tva_rate', 'total_ht', 'total_fodec', 'total_tva',
         ]
-
-
-def _user_name(user):
-    return (user.get_full_name() or user.email) if user else None
 
 
 def _attachments_count(obj) -> int:
@@ -164,6 +169,7 @@ class PartnerDocumentSerializer(serializers.ModelSerializer):
     payment_status = serializers.CharField(read_only=True)
     lines_count = serializers.SerializerMethodField()
     attachments_count = serializers.SerializerMethodField()
+    deleted_by_name = serializers.SerializerMethodField()
 
     class Meta:
         model = PartnerDocument
@@ -174,8 +180,12 @@ class PartnerDocumentSerializer(serializers.ModelSerializer):
             'total_ht', 'total_fodec', 'total_tva', 'total_ttc', 'rs_amount', 'net_to_pay',
             'amount_paid', 'remaining', 'payment_status', 'lines_count', 'attachments_count',
             'notes', 'cancel_reason', 'validated_at', 'cancelled_at', 'created_at', 'updated_at',
+            'deleted_at', 'deleted_by_name',
         ]
         read_only_fields = fields
+
+    def get_deleted_by_name(self, obj):
+        return _user_name(obj.deleted_by)
 
     def get_lines_count(self, obj):
         count = getattr(obj, 'lines_count', None)

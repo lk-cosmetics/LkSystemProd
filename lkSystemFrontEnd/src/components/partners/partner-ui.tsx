@@ -1,15 +1,15 @@
 /**
  * Presentational pieces shared by the partner screens: soft status chips,
- * the settlement bar, labelled fields, sheet sections and empty states.
+ * the settlement bar, labelled fields and popup sections.
  * Colour is kept for meaning only (paid, partly paid, unpaid, late).
  */
 import { useEffect, useRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronLeft, ChevronRight, CloudOff, type LucideIcon } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Label } from '@/components/ui/label';
+import { FormField } from '@/components/common/FormField';
+import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
-import { formatDt, type PartnerDocument } from '@/services/partner.service';
+import { type PartnerDocument } from '@/services/partner.service';
+import { formatMoney } from '@/utils/money';
 import { copyKind } from './documentCopy';
 import { isOverdue, num } from './format';
 
@@ -66,119 +66,17 @@ export function SettleBar({ paid, total, className }: { paid: string | number; t
   );
 }
 
-export function Field({ id, label, hint, htmlFor, children, className }: {
-  id?: string;
-  label: string;
-  hint?: ReactNode;
-  htmlFor?: string;
-  children: ReactNode;
-  className?: string;
-}) {
-  return (
-    <div id={id} className={cn('grid grid-cols-1 content-start gap-1.5', className)}>
-      <Label htmlFor={htmlFor} className="text-[13px] font-medium text-foreground/80">{label}</Label>
-      {children}
-      {hint && <p className="text-xs leading-relaxed text-muted-foreground">{hint}</p>}
-    </div>
-  );
-}
-
-/** A titled block inside a sheet or the editor. (`overflow-visible!`: globals.css
- *  clips every <section>, which would cut the focus ring of its fields.) */
-export function Section({ title, description, action, children, className }: {
-  title: string;
-  description?: ReactNode;
-  action?: ReactNode;
-  children: ReactNode;
-  className?: string;
-}) {
-  return (
-    <section className={cn('grid grid-cols-1 gap-3 overflow-visible!', className)}>
-      <div className="flex items-end justify-between gap-3">
-        <div>
-          <h3 className="text-sm font-semibold">{title}</h3>
-          {description && <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>}
-        </div>
-        {action}
-      </div>
-      {children}
-    </section>
-  );
-}
-
-export function EmptyState({ icon: Icon, title, body, action }: {
-  icon: LucideIcon;
-  title: string;
-  body: string;
-  action?: ReactNode;
-}) {
-  return (
-    <div className="flex flex-col items-center px-6 py-14 text-center">
-      <span className="mb-4 inline-flex size-11 items-center justify-center rounded-full bg-muted text-muted-foreground">
-        <Icon className="size-5" />
-      </span>
-      <p className="font-medium">{title}</p>
-      <p className="mt-1 max-w-sm text-sm text-muted-foreground">{body}</p>
-      {action && <div className="mt-5">{action}</div>}
-    </div>
-  );
-}
-
-/** The list could not be loaded: say so (an empty list would be a lie) and offer a retry. */
-export function LoadError({ message, onRetry }: { message: string; onRetry: () => void }) {
-  const { t } = useTranslation(['partners', 'common']);
-  return (
-    <EmptyState
-      icon={CloudOff}
-      title={t('ui.loadErrorTitle')}
-      body={message}
-      action={<Button variant="outline" onClick={onRetry}>{t('common:actions.retry')}</Button>}
-    />
-  );
-}
-
-/** Placeholder rows while a list loads for the first time. */
-export function ListSkeleton({ rows = 6 }: { rows?: number }) {
-  const { t } = useTranslation(['partners', 'common']);
-  return (
-    <div className="divide-y" aria-busy="true" aria-label={t('common:states.loading')}>
-      {Array.from({ length: rows }).map((_, index) => (
-        <div key={index} className="flex items-center gap-6 px-4 py-4">
-          <div className="h-4 w-28 animate-pulse rounded bg-muted" />
-          <div className="hidden h-4 w-40 animate-pulse rounded bg-muted sm:block" />
-          <div className="ml-auto h-4 w-24 animate-pulse rounded bg-muted" />
-        </div>
-      ))}
-    </div>
-  );
-}
-
-/** The foot of a list: how many there are, and the pages when there are several. */
-export function Pager({ count, noun, page, pageSize, onPage }: {
-  count: number;
-  /** What is counted: the text ("12 suppliers") follows the interface language. */
-  noun: 'supplier' | 'customer' | 'document';
-  page: number;
-  pageSize: number;
-  onPage: (page: number) => void;
+/** Why something is cancelled: asked in the confirmation, kept on the document. */
+export function ReasonField({ value, onChange, placeholder }: {
+  value: string;
+  onChange: (value: string) => void;
+  placeholder?: string;
 }) {
   const { t } = useTranslation(['partners', 'common']);
-  const pages = Math.max(1, Math.ceil(count / pageSize));
   return (
-    <div className="flex min-h-13 items-center justify-between gap-3 border-t px-4 py-2 text-sm">
-      <span className="text-muted-foreground">{t(`pager.${noun}`, { count })}</span>
-      {pages > 1 && (
-        <nav className="flex items-center gap-1" aria-label={t('ui.pages')}>
-          <Button size="icon" variant="ghost" className="size-9" disabled={page <= 1} onClick={() => onPage(page - 1)} aria-label={t('common:pagination.previousPage')}>
-            <ChevronLeft className="size-4" />
-          </Button>
-          <span className="px-1 tabular-nums text-muted-foreground">{page} / {pages}</span>
-          <Button size="icon" variant="ghost" className="size-9" disabled={page >= pages} onClick={() => onPage(page + 1)} aria-label={t('common:pagination.nextPage')}>
-            <ChevronRight className="size-4" />
-          </Button>
-        </nav>
-      )}
-    </div>
+    <FormField label={t('ui.reason')}>
+      {id => <Textarea id={id} rows={2} value={value} placeholder={placeholder} onChange={event => onChange(event.target.value)} />}
+    </FormField>
   );
 }
 
@@ -193,7 +91,7 @@ export function AmountRow({ label, value, strong = false, negative = false, clas
   return (
     <div className={cn('flex items-baseline justify-between gap-4 py-1', strong && 'font-semibold text-foreground', className)}>
       <span className={strong ? '' : 'text-muted-foreground'}>{label}</span>
-      <span className="whitespace-nowrap tabular-nums">{negative ? `− ${formatDt(value)}` : formatDt(value)}</span>
+      <span className="whitespace-nowrap tabular-nums">{negative ? `− ${formatMoney(value)}` : formatMoney(value)}</span>
     </div>
   );
 }

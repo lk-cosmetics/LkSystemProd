@@ -1,6 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { applyLanguage } from '@/i18n';
-import { DEFAULT_PARTNER_SETTINGS, formatDt } from '@/services/partner.service';
+import { DEFAULT_PARTNER_SETTINGS } from '@/services/partner.service';
+import { formatMoney } from '@/utils/money';
 import { lineProblem, newEditorState, type LineDraft } from './DocumentEditor';
 import { validationNotice } from './documentCopy';
 import { dueHint, isOverdue, today } from './format';
@@ -32,7 +33,7 @@ describe('dates', () => {
 
 describe('formatDt', () => {
   it('never leaves DT alone on the next line', () => {
-    expect(formatDt('20000')).toMatch(/000\u00a0DT$/);
+    expect(formatMoney('20000')).toMatch(/000\u00a0DT$/);
   });
 });
 

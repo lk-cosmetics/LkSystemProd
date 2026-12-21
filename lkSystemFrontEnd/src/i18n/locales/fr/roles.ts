@@ -21,6 +21,12 @@ const roles = {
     users: 'Utilisateurs',
     type: 'Type',
   },
+  counts: {
+    permissions_one: '{{count}} permission',
+    permissions_other: '{{count}} permissions',
+    users_one: '{{count}} utilisateur',
+    users_other: '{{count}} utilisateurs',
+  },
   types: {
     system: 'Système',
     custom: 'Personnalisé',
@@ -65,6 +71,7 @@ const roles = {
     manufacturing: 'Fabrication',
   },
   permissionPicker: {
+    selected: '{{shown}} sur {{count}} sélectionnées',
     selectAll: 'Tout sélectionner',
     clear: 'Effacer',
     expand: 'Déplier',
@@ -73,8 +80,8 @@ const roles = {
     noMatch: 'Aucune permission ne correspond à votre filtre.',
   },
   pageAccess: {
-    total_one: '/ {{count}} page',
-    total_other: '/ {{count}} pages',
+    selected_one: '{{shown}} page sur {{count}}',
+    selected_other: '{{shown}} pages sur {{count}}',
     enableAll: 'Tout activer',
     disableAll: 'Tout désactiver',
     confirmDisableAll: {
@@ -175,8 +182,6 @@ const roles = {
   },
   detail: {
     noDescription: 'Aucune description',
-    scope: 'Portée',
-    type: 'Type',
     accessiblePages: 'Pages accessibles',
     noPages: "Ce rôle ne peut ouvrir aucune page.",
     permissions: 'Permissions',
@@ -189,7 +194,6 @@ const roles = {
   dialog: {
     editTitle: 'Modifier le rôle',
     createTitle: 'Créer un rôle',
-    editDescription: 'Modifiez les paramètres et les permissions du rôle.',
     createDescription: 'Définissez un nouveau rôle avec ses permissions.',
     tabs: {
       general: 'Général',
@@ -218,7 +222,6 @@ const roles = {
   },
   assign: {
     title: 'Attribuer le rôle',
-    description: 'Choisissez un utilisateur et, si besoin, une entité de portée.',
     user: 'Utilisateur',
     selectUser: 'Choisir un utilisateur...',
     selectBrand: 'Choisir une marque...',
@@ -244,7 +247,6 @@ const roles = {
     deleted: 'Rôle supprimé',
     deleteFailed: 'Impossible de supprimer le rôle',
     assignLoadFailed: "Impossible de charger les données d'affectation",
-    selectUser: 'Choisissez un utilisateur',
     assigned: 'Rôle attribué',
     assignFailed: "Impossible d'attribuer le rôle",
     revoked: 'Affectation retirée',

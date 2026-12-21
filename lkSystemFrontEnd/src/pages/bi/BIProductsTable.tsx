@@ -1,16 +1,7 @@
-import { memo } from 'react';
-import { IconBox } from '@tabler/icons-react';
+import type { UseQueryResult } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 
 import { Badge } from '@/components/ui/badge';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
-import { Skeleton } from '@/components/ui/skeleton';
 import {
   Table,
   TableBody,
@@ -19,178 +10,150 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import type { Pagination } from '@/hooks/usePagination';
+import type { BIPagedMeta, BIProductRow } from '@/services/bi.service';
+import { formatMoney } from '@/utils/money';
 
-import type { BITopProducts } from '@/services/bi.service';
-
-import { BIPagination } from './BIPagination';
-import { fmtMoney, fmtNumber } from './utils';
+import { BIDelta } from './BIDelta';
+import { BIListCard } from './BIListCard';
+import { fmtNumber } from './utils';
 
 // ``dashboard`` namespace keys, translated at render.
-const RESALE_LABEL = {
-  // Canonical taxonomy (current rows)
+const TEXTS = {
+  top: {
+    title: 'products.top.title',
+    description: 'products.top.description',
+    loadFailed: 'products.top.loadFailed',
+    empty: 'products.top.empty',
+  },
+  underperforming: {
+    title: 'products.underperforming.title',
+    description: 'products.underperforming.description',
+    loadFailed: 'products.underperforming.loadFailed',
+    empty: 'products.underperforming.empty',
+  },
+  trending: {
+    title: 'trending.title',
+    description: 'trending.description',
+    loadFailed: 'trending.loadFailed',
+    empty: 'trending.empty',
+  },
+} as const;
+
+const TYPE_LABELS = {
   resell_product: 'products.types.resellProduct',
   pack: 'products.types.pack',
   component: 'products.types.component',
   packaging_item: 'products.types.packagingItem',
-  // Legacy values (kept so historical aggregated rows still render a label)
+  // Codes of old aggregated rows.
   resell: 'products.types.resell',
   packaging: 'products.types.packaging',
   finished: 'products.types.finished',
   raw_material: 'products.types.rawMaterial',
 } as const;
 
-function resaleLabelKey(type: string) {
-  return Object.prototype.hasOwnProperty.call(RESALE_LABEL, type)
-    ? RESALE_LABEL[type as keyof typeof RESALE_LABEL]
-    : null;
-}
+const isKnownType = (type: string): type is keyof typeof TYPE_LABELS =>
+  Object.prototype.hasOwnProperty.call(TYPE_LABELS, type);
+
+/** ``growth_pct`` only comes with the trending list; null: nothing sold in the previous period. */
+type ProductRow = BIProductRow & { growth_pct?: number | null };
 
 interface Props {
-  data: BITopProducts | undefined;
-  isLoading: boolean;
-  isFetching?: boolean;
-  isError?: boolean;
-  onRetry?: () => void;
-  page: number;
-  pageSize: number;
-  onPageChange: (page: number) => void;
-  onPageSizeChange: (size: number) => void;
+  kind: keyof typeof TEXTS;
+  query: UseQueryResult<BIPagedMeta & { results: ProductRow[] }>;
+  paging: Pagination;
 }
 
-function BIProductsTableImpl({
-  data,
-  isLoading,
-  isFetching,
-  isError,
-  onRetry,
-  page,
-  pageSize,
-  onPageChange,
-  onPageSizeChange,
-}: Props) {
-  const { t } = useTranslation(['dashboard', 'common']);
-  const resaleLabel = (type: string) => {
-    const key = resaleLabelKey(type);
-    return key ? t(key) : type;
+/** Products ranked by revenue (best or lowest first) or by growth. */
+export function BIProductsTable({ kind, query, paging }: Props) {
+  const { t } = useTranslation('dashboard');
+  const texts = TEXTS[kind];
+  const isTrending = kind === 'trending';
+
+  const detail = (row: ProductRow) => {
+    if (!isTrending) {
+      return (
+        <Badge variant="secondary">
+          {isKnownType(row.product_type) ? t(TYPE_LABELS[row.product_type]) : row.product_type}
+        </Badge>
+      );
+    }
+    return row.growth_pct == null
+      ? <Badge variant="outline">{t('trending.new')}</Badge>
+      : <BIDelta value={row.growth_pct} className="text-sm" />;
   };
-  const rows = data?.results ?? [];
-  const isEmpty = !isLoading && !isError && rows.length === 0;
 
   return (
-    <div className="px-4 lg:px-6">
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">{t('products.top.title')}</CardTitle>
-          <CardDescription>
-            {t('products.top.description')}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="px-0 pb-0">
-          <div className="overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="pl-4">#</TableHead>
-                  <TableHead>{t('products.product')}</TableHead>
-                  <TableHead>{t('products.resaleType')}</TableHead>
-                  <TableHead className="text-right">{t('products.salesCount')}</TableHead>
-                  <TableHead className="text-right">{t('products.quantitySold')}</TableHead>
-                  <TableHead className="pr-4 text-right">{t('products.revenue')}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {isError ? (
-                  <TableRow>
-                    <TableCell colSpan={6} className="py-6 text-center text-sm">
-                      <div className="flex flex-col items-center gap-2 text-destructive">
-                        <span>{t('products.top.loadFailed')}</span>
-                        {onRetry ? (
-                          <button
-                            type="button"
-                            onClick={onRetry}
-                            className="text-xs underline underline-offset-2"
-                          >
-                            {t('common:actions.retry')}
-                          </button>
-                        ) : null}
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ) : isLoading && rows.length === 0 ? (
-                  Array.from({ length: pageSize > 10 ? 10 : pageSize }).map((_, i) => (
-                    <TableRow key={`sk-${i}`}>
-                      <TableCell className="pl-4"><Skeleton className="h-4 w-4" /></TableCell>
-                      <TableCell><Skeleton className="h-4 w-40" /></TableCell>
-                      <TableCell><Skeleton className="h-5 w-20" /></TableCell>
-                      <TableCell className="text-right"><Skeleton className="ml-auto h-4 w-12" /></TableCell>
-                      <TableCell className="text-right"><Skeleton className="ml-auto h-4 w-12" /></TableCell>
-                      <TableCell className="pr-4 text-right"><Skeleton className="ml-auto h-4 w-24" /></TableCell>
-                    </TableRow>
-                  ))
-                ) : isEmpty ? (
-                  <TableRow>
-                    <TableCell colSpan={6} className="py-8 text-center text-sm text-muted-foreground">
-                      {t('products.top.empty')}
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  rows.map((r, idx) => (
-                    <TableRow key={r.product_id}>
-                      <TableCell className="pl-4 text-xs text-muted-foreground tabular-nums">
-                        {(page - 1) * pageSize + idx + 1}
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex min-w-0 items-start gap-2">
-                          <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
-                            <IconBox className="size-3.5" />
-                          </span>
-                          <div className="min-w-0">
-                            <p className="truncate text-sm font-medium">{r.name}</p>
-                            {r.barcode ? (
-                              <p className="truncate text-[11px] text-muted-foreground">
-                                {r.barcode}
-                              </p>
-                            ) : null}
-                          </div>
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant="secondary">
-                          {resaleLabel(r.product_type)}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums">
-                        {fmtNumber(r.sales_count)}
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums">
-                        {fmtNumber(r.quantity_sold)}
-                      </TableCell>
-                      <TableCell className="pr-4 text-right tabular-nums font-medium">
-                        {fmtMoney(r.revenue)}
-                      </TableCell>
-                    </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
-          </div>
+    <BIListCard
+      title={t(texts.title)}
+      description={t(texts.description)}
+      loadFailed={t(texts.loadFailed)}
+      empty={t(texts.empty)}
+      query={query}
+      paging={paging}
+    >
+      {(rows, offset) => (
+        <>
+          <ul className="divide-y md:hidden">
+            {rows.map((row, index) => (
+              <li key={row.product_id} className="flex items-start gap-3 px-4 py-3">
+                <span className="w-6 shrink-0 pt-0.5 text-xs text-muted-foreground tabular-nums">
+                  {offset + index + 1}
+                </span>
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <p className="text-sm font-medium break-words">{row.name}</p>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                    {detail(row)}
+                    <span className="tabular-nums">
+                      {t('trending.sold', {
+                        count: row.quantity_sold,
+                        value: fmtNumber(row.quantity_sold),
+                      })}
+                    </span>
+                  </div>
+                </div>
+                <span className="shrink-0 text-sm font-medium tabular-nums">
+                  {formatMoney(row.revenue)}
+                </span>
+              </li>
+            ))}
+          </ul>
 
-          {data && !isError ? (
-            <BIPagination
-              count={data.count}
-              page={data.page}
-              pageSize={data.page_size}
-              totalPages={data.total_pages}
-              onPageChange={onPageChange}
-              onPageSizeChange={onPageSizeChange}
-              itemKind="products"
-              isFetching={isFetching}
-            />
-          ) : null}
-        </CardContent>
-      </Card>
-    </div>
+          <Table className="hidden md:table">
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-14 pl-6">#</TableHead>
+                <TableHead>{t('products.product')}</TableHead>
+                <TableHead>{isTrending ? t('trending.growth') : t('products.resaleType')}</TableHead>
+                <TableHead className="text-right">{t('products.salesCount')}</TableHead>
+                <TableHead className="text-right">{t('products.quantitySold')}</TableHead>
+                <TableHead className="pr-6 text-right">{t('products.revenue')}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map((row, index) => (
+                <TableRow key={row.product_id}>
+                  <TableCell className="pl-6 text-xs text-muted-foreground tabular-nums">
+                    {offset + index + 1}
+                  </TableCell>
+                  <TableCell className="max-w-xs whitespace-normal">
+                    <p className="font-medium break-words">{row.name}</p>
+                    {row.barcode && (
+                      <p className="text-xs text-muted-foreground tabular-nums">{row.barcode}</p>
+                    )}
+                  </TableCell>
+                  <TableCell>{detail(row)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{fmtNumber(row.sales_count)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{fmtNumber(row.quantity_sold)}</TableCell>
+                  <TableCell className="pr-6 text-right font-medium tabular-nums">
+                    {formatMoney(row.revenue)}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </>
+      )}
+    </BIListCard>
   );
 }
-
-export const BIProductsTable = memo(BIProductsTableImpl);

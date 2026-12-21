@@ -15,6 +15,12 @@ Partners API.
     /api/v1/partner-attachments/{id}/download/    read one back (DELETE on {id}/ removes it)
     /api/v1/partner-settings/                 the company's tax defaults (GET / PATCH)
 
+    DELETE /{id}/                             move a partner or a document to the trash
+    DELETE /{id}/?permanent=true              delete it for good
+    POST   /{id}/restore/                     take it out of the trash
+    POST   /bulk/  {"action", "ids"}          the same, and more, on several rows
+    GET    ?deleted=only                      what is in the trash
+
 Everything is scoped to the user's active company (a platform admin without a
 selected company sees every company but must select one to create anything).
 
@@ -22,6 +28,7 @@ Three pages, three permission bundles:
   partners   view_partners / manage_partners / manage_partner_payments
   purchases  view_purchases / manage_purchases
   wholesale  view_wholesale_sales / manage_wholesale_sales
+each with soft_delete_* (trash and restore) and delete_* (for good).
 Documents and payments are listed only for the document types the user may
 view, so a role with only the Purchases page never sees wholesale figures.
 """
@@ -45,6 +52,7 @@ from rest_framework.views import APIView
 
 from apps.rbac.permissions import ActionPermissionMixin, require_permission
 from apps.rbac.services import PermissionService
+from core.bulk import BulkInputSerializer, run_bulk
 
 from .attachments import store_attachment
 from .models import Partner, PartnerAttachment, PartnerDocument, PartnerPayment, PartnerSettings
@@ -60,7 +68,13 @@ from .serializers import (
     PartnerSettingsSerializer,
     PaymentInputSerializer,
 )
-from .services import PartnerDocumentService, PartnerError, PartnerPaymentService, partner_statement
+from .services import (
+    PartnerDocumentService,
+    PartnerError,
+    PartnerPaymentService,
+    PartnerService,
+    partner_statement,
+)
 
 MONEY = DecimalField(max_digits=16, decimal_places=3)
 ZERO = Value(Decimal('0'), output_field=MONEY)
@@ -71,6 +85,14 @@ DOC_PERMISSION = {
 VIEW_DOC_PERMISSION = {
     PartnerDocument.DocType.PURCHASE: 'view_purchases',
     PartnerDocument.DocType.SALE: 'view_wholesale_sales',
+}
+TRASH_DOC_PERMISSION = {
+    PartnerDocument.DocType.PURCHASE: 'soft_delete_purchases',
+    PartnerDocument.DocType.SALE: 'soft_delete_wholesale_sales',
+}
+DELETE_DOC_PERMISSION = {
+    PartnerDocument.DocType.PURCHASE: 'delete_purchases',
+    PartnerDocument.DocType.SALE: 'delete_wholesale_sales',
 }
 
 
@@ -113,14 +135,81 @@ class CompanyScopedMixin:
             raise ValidationError({'detail': _('Select a company workspace first.')})
         return company
 
+    def allowed(self, codename: str) -> bool:
+        return require_permission(codename)().has_permission(self.request, self)
+
     def require(self, codename: str):
-        permission = require_permission(codename)()
-        if not permission.has_permission(self.request, self):
+        if not self.allowed(codename):
             raise PermissionDenied(_('You do not have permission to perform this action.'))
 
     @staticmethod
     def business_error(exc: PartnerError):
         return Response(exc.payload, status=status.HTTP_400_BAD_REQUEST)
+
+
+class TrashMixin:
+    """Deleting through the trash, one row or several at once.
+
+    The viewset says who may do what (``codename_for``) and how
+    (``perform``); its queryset includes the trash for these actions."""
+
+    TRASH_ACTIONS = ('destroy', 'restore', 'bulk')
+    bulk_actions: tuple[str, ...] = ('trash', 'restore', 'delete')
+
+    def codename_for(self, name: str, obj) -> str:
+        raise NotImplementedError
+
+    def perform(self, name: str, obj, reason: str = '') -> None:
+        raise NotImplementedError
+
+    def trash_codenames(self) -> tuple[str, ...]:
+        """Holding any of them opens the trash."""
+        raise NotImplementedError
+
+    def from_trash_or_not(self, model):
+        """Rows for the current request: the live ones, the trash
+        (``?deleted=only``) or both for an action that works on both."""
+        if self.action in self.TRASH_ACTIONS:
+            return model.all_objects.all()
+        if self.action == 'list' and self.request.query_params.get('deleted') == 'only':
+            if not any(self.allowed(codename) for codename in self.trash_codenames()):
+                raise PermissionDenied(_('You do not have permission to perform this action.'))
+            return model.all_objects.filter(deleted_at__isnull=False)
+        return model.objects.all()
+
+    def _run(self, name: str):
+        obj = self.get_object()
+        self.require(self.codename_for(name, obj))
+        try:
+            self.perform(name, obj)
+        except PartnerError as exc:
+            return self.business_error(exc)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    def destroy(self, request, *args, **kwargs):
+        permanent = request.query_params.get('permanent') in ('1', 'true')
+        return self._run('delete' if permanent else 'trash')
+
+    @action(detail=True, methods=['post'])
+    def restore(self, request, pk=None):
+        return self._run('restore')
+
+    @action(detail=False, methods=['post'])
+    def bulk(self, request):
+        payload = BulkInputSerializer(data=request.data, context={'actions': self.bulk_actions})
+        payload.is_valid(raise_exception=True)
+        name = payload.validated_data['action']
+        rows = {row.pk: row for row in self.get_queryset().filter(pk__in=payload.validated_data['ids'])}
+
+        def apply(pk):
+            obj = rows.get(pk)
+            if obj is None:
+                raise PartnerError(_('Not found.'))
+            if not self.allowed(self.codename_for(name, obj)):
+                raise PartnerError(_('You do not have permission to perform this action.'))
+            self.perform(name, obj, reason=payload.validated_data['reason'])
+
+        return Response(run_bulk(payload.validated_data['ids'], apply, errors=(PartnerError,)))
 
 
 class DocumentAccessMixin:
@@ -158,11 +247,12 @@ def _balance_annotations():
         'receivable': Coalesce(Sum(remaining, filter=sale, output_field=MONEY), ZERO),
         'overdue_payable': Coalesce(Sum(remaining, filter=purchase & overdue, output_field=MONEY), ZERO),
         'overdue_receivable': Coalesce(Sum(remaining, filter=sale & overdue, output_field=MONEY), ZERO),
-        'documents_count': Count('documents', filter=~Q(documents__status=PartnerDocument.Status.CANCELLED)),
+        'documents_count': Count('documents', filter=Q(documents__deleted_at__isnull=True)
+                                 & ~Q(documents__status=PartnerDocument.Status.CANCELLED)),
     }
 
 
-class PartnerViewSet(CompanyScopedMixin, ActionPermissionMixin, viewsets.ModelViewSet):
+class PartnerViewSet(TrashMixin, CompanyScopedMixin, ActionPermissionMixin, viewsets.ModelViewSet):
     serializer_class = PartnerSerializer
     default_read_permission = 'view_partners'
     default_write_permission = 'manage_partners'
@@ -170,13 +260,18 @@ class PartnerViewSet(CompanyScopedMixin, ActionPermissionMixin, viewsets.ModelVi
         'statement': 'view_partners',
         'summary': 'view_partners',
         'opening_balance': 'manage_partners',
+        # Each of these checks the exact permission of what it is asked to do.
+        'destroy': 'view_partners',
+        'restore': 'view_partners',
+        'bulk': 'view_partners',
     }
+    bulk_actions = ('trash', 'restore', 'delete', 'activate', 'deactivate')
     search_fields = ['name', 'contact_name', 'phone', 'email', 'matricule_fiscale', 'city']
     ordering_fields = ['name', 'payable', 'receivable', 'created_at']
     ordering = ['name']
 
     def get_queryset(self):
-        qs = self.scope(Partner.objects.select_related('brand'))
+        qs = self.scope(self.from_trash_or_not(Partner).select_related('brand', 'deleted_by'))
         params = self.request.query_params
         kind = (params.get('kind') or '').lower()
         if kind == 'supplier':
@@ -204,15 +299,24 @@ class PartnerViewSet(CompanyScopedMixin, ActionPermissionMixin, viewsets.ModelVi
             extra['payment_terms_days'] = PartnerSettings.get_for(company).default_payment_terms_days
         serializer.save(company=company, created_by=self.request.user, **extra)
 
-    def destroy(self, request, *args, **kwargs):
-        partner = self.get_object()
-        if partner.documents.exists():
-            return Response(
-                {'detail': _('This partner has documents. Deactivate it instead of deleting it.')},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        partner.delete()
-        return Response(status=status.HTTP_204_NO_CONTENT)
+    def trash_codenames(self):
+        return ('soft_delete_partners', 'delete_partners')
+
+    def codename_for(self, name, obj):
+        return {
+            'trash': 'soft_delete_partners', 'restore': 'soft_delete_partners', 'delete': 'delete_partners',
+        }.get(name, 'manage_partners')
+
+    def perform(self, name, obj, reason=''):
+        actor = self.request.user
+        if name == 'trash':
+            PartnerService.move_to_trash(obj, actor=actor)
+        elif name == 'restore':
+            PartnerService.restore(obj)
+        elif name == 'delete':
+            PartnerService.delete_permanently(obj, actor=actor)
+        else:
+            PartnerService.set_active(obj, name == 'activate')
 
     @action(detail=True, methods=['get'])
     def statement(self, request, pk=None):
@@ -273,8 +377,11 @@ class PartnerViewSet(CompanyScopedMixin, ActionPermissionMixin, viewsets.ModelVi
         })
 
 
-class PartnerDocumentViewSet(DocumentAccessMixin, CompanyScopedMixin, viewsets.ModelViewSet):
-    write_codenames = tuple(DOC_PERMISSION.values())
+class PartnerDocumentViewSet(TrashMixin, DocumentAccessMixin, CompanyScopedMixin, viewsets.ModelViewSet):
+    write_codenames = (
+        *DOC_PERMISSION.values(), *TRASH_DOC_PERMISSION.values(), *DELETE_DOC_PERMISSION.values(),
+    )
+    bulk_actions = ('trash', 'restore', 'delete', 'validate', 'cancel')
     search_fields = ['number', 'partner__name', 'partner_reference']
     ordering_fields = ['date', 'number', 'net_to_pay', 'due_date', 'created_at']
     ordering = ['-date', '-id']
@@ -285,7 +392,9 @@ class PartnerDocumentViewSet(DocumentAccessMixin, CompanyScopedMixin, viewsets.M
         return PartnerDocumentDetailSerializer
 
     def get_queryset(self):
-        qs = self.scope(PartnerDocument.objects.select_related('partner', 'sales_channel'))
+        qs = self.scope(
+            self.from_trash_or_not(PartnerDocument).select_related('partner', 'sales_channel', 'deleted_by'),
+        )
         qs = qs.filter(doc_type__in=self.viewable_doc_types())
         params = self.request.query_params
         if self.action == 'list':
@@ -372,16 +481,30 @@ class PartnerDocumentViewSet(DocumentAccessMixin, CompanyScopedMixin, viewsets.M
             return self.business_error(exc)
         return Response(PartnerDocumentDetailSerializer(self.get_queryset().get(pk=document.pk)).data)
 
-    def destroy(self, request, *args, **kwargs):
-        document = self.get_object()
-        self.require(DOC_PERMISSION[document.doc_type])
-        if document.status != PartnerDocument.Status.DRAFT:
-            return Response(
-                {'detail': _('Only a draft can be deleted. Cancel a validated document instead.')},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        document.delete()
-        return Response(status=status.HTTP_204_NO_CONTENT)
+    def trash_codenames(self):
+        return (*TRASH_DOC_PERMISSION.values(), *DELETE_DOC_PERMISSION.values())
+
+    def codename_for(self, name, obj):
+        if name == 'delete':
+            return DELETE_DOC_PERMISSION[obj.doc_type]
+        if name in ('trash', 'restore'):
+            return TRASH_DOC_PERMISSION[obj.doc_type]
+        return DOC_PERMISSION[obj.doc_type]
+
+    def perform(self, name, obj, reason=''):
+        actor = self.request.user
+        if name == 'trash':
+            PartnerDocumentService.move_to_trash(obj, actor=actor)
+        elif name == 'restore':
+            PartnerDocumentService.restore(obj)
+        elif name == 'delete':
+            PartnerDocumentService.delete_permanently(obj, actor=actor)
+        elif obj.in_trash:
+            raise PartnerError(_('This document is in the trash. Restore it first.'))
+        elif name == 'validate':
+            PartnerDocumentService.validate(obj, actor=actor)
+        else:
+            PartnerDocumentService.cancel(obj, actor=actor, reason=reason)
 
     @action(detail=True, methods=['post'])
     def validate(self, request, pk=None):
@@ -436,7 +559,7 @@ class PartnerPaymentViewSet(
     def get_queryset(self):
         qs = self.scope(
             PartnerPayment.objects.select_related('partner', 'document', 'created_by'),
-        ).filter(document__doc_type__in=self.viewable_doc_types())
+        ).filter(document__doc_type__in=self.viewable_doc_types(), document__deleted_at__isnull=True)
         params = self.request.query_params
         for field in ('partner', 'document'):
             if params.get(field):

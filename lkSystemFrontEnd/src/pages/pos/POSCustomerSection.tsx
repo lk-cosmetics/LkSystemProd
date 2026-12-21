@@ -10,7 +10,6 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import { useDebounce } from '@/hooks/useDebounce';
 import { cn } from '@/lib/utils';
 import type { Client } from '@/types';
@@ -96,7 +95,7 @@ export const POSCustomerSection = memo(function POSCustomerSection({
             )}
           </span>
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-semibold uppercase text-muted-foreground">
+            <p className="text-sm text-muted-foreground">
               {t('customer.selected')}
             </p>
             <p className="mt-1 break-words text-base font-semibold">
@@ -134,7 +133,7 @@ export const POSCustomerSection = memo(function POSCustomerSection({
           <UserX className="size-5" />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="text-xs font-semibold uppercase text-muted-foreground">
+          <p className="text-sm text-muted-foreground">
             {t('customer.anonymousSale')}
           </p>
           <p className="mt-1 text-base font-semibold">
@@ -176,65 +175,63 @@ export const POSCustomerSection = memo(function POSCustomerSection({
             }}
             placeholder={t('customer.searchPlaceholder')}
             autoComplete="off"
+            autoFocus
             className="h-12 pl-12 text-base"
           />
         </div>
 
         {showResults ? (
-          <ScrollArea
-            className="max-h-64 rounded-md border"
+          <div
+            role="region"
             aria-label={t('customer.results')}
+            className="max-h-64 overflow-y-auto overscroll-contain rounded-md border p-2"
           >
-            <div className="p-2">
-              {matches.length === 0 && clientsLoading ? (
-                // Not "none found" yet: the list is still arriving, and that
-                // message would invite the cashier to create a duplicate.
-                <p
-                  className="px-4 py-8 text-center text-sm text-muted-foreground"
-                  role="status"
-                >
-                  {t('customer.loadingList')}
+            {matches.length === 0 && clientsLoading ? (
+              // Not "none found" yet: the list is still arriving, and that
+              // message would invite the cashier to create a duplicate.
+              <p
+                className="px-4 py-8 text-center text-sm text-muted-foreground"
+                role="status"
+              >
+                {t('customer.loadingList')}
+              </p>
+            ) : matches.length === 0 ? (
+              <div className="px-4 py-8 text-center">
+                <p className="text-sm font-medium">{t('customer.noneFound')}</p>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {t('customer.noneFoundHint')}
                 </p>
-              ) : matches.length === 0 ? (
-                <div className="px-4 py-8 text-center">
-                  <p className="text-sm font-medium">
-                    {t('customer.noneFound')}
-                  </p>
-                  <p className="mt-1 text-sm text-muted-foreground">
-                    {t('customer.noneFoundHint')}
-                  </p>
-                </div>
-              ) : (
-                matches.map(client => (
-                  <button
-                    key={client.id}
-                    type="button"
-                    className="flex min-h-14 w-full items-center gap-3 rounded-md px-3 py-2 text-left outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring"
-                    onClick={() => onSelectClient(client)}
-                  >
-                    <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted">
-                      <UserRound className="size-4" />
+              </div>
+            ) : (
+              matches.map(client => (
+                <button
+                  key={client.id}
+                  type="button"
+                  className="flex min-h-14 w-full items-center gap-3 rounded-md px-3 py-2 text-left outline-none hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring"
+                  onClick={() => onSelectClient(client)}
+                >
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted">
+                    <UserRound className="size-4" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-semibold">
+                      {client.full_name}
                     </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-semibold">
-                        {client.full_name}
-                      </span>
-                      <span className="block truncate text-sm text-muted-foreground">
-                        {[client.phone, client.email]
-                          .filter(Boolean)
-                          .join(' · ') || t('customer.noContact')}
-                      </span>
+                    <span className="block truncate text-sm text-muted-foreground">
+                      {[client.phone, client.email]
+                        .filter(Boolean)
+                        .join(' · ') || t('customer.noContact')}
                     </span>
-                    {client.is_blocked ? (
-                      <span className="shrink-0 text-xs font-semibold text-destructive">
-                        {t('customer.blockedBadge')}
-                      </span>
-                    ) : null}
-                  </button>
-                ))
-              )}
-            </div>
-          </ScrollArea>
+                  </span>
+                  {client.is_blocked ? (
+                    <span className="shrink-0 text-xs font-semibold text-destructive">
+                      {t('customer.blockedBadge')}
+                    </span>
+                  ) : null}
+                </button>
+              ))
+            )}
+          </div>
         ) : null}
       </div>
 

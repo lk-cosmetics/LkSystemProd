@@ -88,7 +88,7 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
     filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
     # ``categories`` enables ?categories=<id> to filter products by category
     # (the category drill-down + the Products page category filter).
-    filterset_fields = ['brand', 'product_type', 'status', 'categories']
+    filterset_fields = ['brand', 'product_type', 'status', 'categories', 'is_pack']
     search_fields = ['name', 'barcode']
     ordering_fields = ['name', 'sales_price', 'purchase_price', 'created_at']
     ordering = ['-created_at']

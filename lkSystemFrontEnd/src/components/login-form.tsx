@@ -44,7 +44,7 @@ export function LoginForm({
         setMatricule(cleanMatricule);
       }
       await login({ matricule: cleanMatricule, password });
-      navigate('/dashboard');
+      void navigate('/dashboard');
     } catch (err) {
       // Error is already set in the store
       console.error('Login failed:', err);
@@ -108,7 +108,7 @@ export function LoginForm({
               </Field>
 
               <Field className="login-actions">
-                <Button className="login-submit" type="submit" disabled={isLoading}>
+                <Button className="login-submit" type="submit" loading={isLoading}>
                   {isLoading ? t('login.submitting') : t('login.submit')}
                 </Button>
                 <FieldDescription className="login-help-text text-center">

@@ -158,12 +158,15 @@ function ProductImage({
   src,
   alt,
   width,
+  priority = false,
   className = '',
 }: {
   src?: string | null;
   alt: string;
   /** Displayed width in CSS pixels: small displays load a resized copy. */
   width: number;
+  /** On screen as soon as the page opens: load it before the others. */
+  priority?: boolean;
   className?: string;
 }) {
   const image = useThumbnail(src, width);
@@ -181,7 +184,8 @@ function ProductImage({
       src={image.src}
       alt={alt}
       className={`bg-neutral-100 object-cover ${className}`}
-      loading="lazy"
+      loading={priority ? 'eager' : 'lazy'}
+      fetchPriority={priority ? 'high' : 'auto'}
       decoding="async"
       onError={image.onError}
     />
@@ -191,9 +195,11 @@ function ProductImage({
 function ProductTile({
   product,
   salesChannelId,
+  priority,
 }: {
   product: PublicVitrineProduct;
   salesChannelId: string;
+  priority: boolean;
 }) {
   const { t } = useTranslation(['vitrine', 'common']);
   const navigate = useNavigate();
@@ -216,6 +222,7 @@ function ProductTile({
           src={product.image_url}
           alt={product.name}
           width={320}
+          priority={priority}
           className="h-full w-full transition duration-300 group-hover:scale-[1.03]"
         />
 
@@ -267,17 +274,21 @@ function ProductTile({
 function ProductGrid({
   products,
   salesChannelId,
+  firstOnPage = false,
 }: {
   products: PublicVitrineProduct[];
   salesChannelId: string;
+  /** Its first row is visible without scrolling. */
+  firstOnPage?: boolean;
 }) {
   return (
     <div className="grid auto-rows-fr grid-cols-1 items-stretch gap-x-5 gap-y-10 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 [&>*]:min-w-0">
-      {products.map(product => (
+      {products.map((product, index) => (
         <ProductTile
           key={product.id}
           product={product}
           salesChannelId={salesChannelId}
+          priority={firstOnPage && index < 4}
         />
       ))}
     </div>
@@ -440,6 +451,7 @@ function ProductDetailOverlay({
           src={product.image_url}
           alt={product.name}
           width={900}
+          priority
           className="aspect-square h-auto w-full"
         />
 
@@ -924,7 +936,7 @@ export default function PublicVitrinePage() {
           </div>
         ) : activeCategory === 'all' ? (
           <div className="space-y-14">
-            {groupedProducts.map(group => (
+            {groupedProducts.map((group, index) => (
               <section key={group.id} className="scroll-mt-40">
                 <div className="mb-5 flex flex-col gap-2 border-b border-neutral-200 pb-3 sm:flex-row sm:items-end sm:justify-between">
                   <div className="min-w-0">
@@ -939,12 +951,16 @@ export default function PublicVitrinePage() {
                     {t('productCount', { count: group.products.length })}
                   </span>
                 </div>
-                <ProductGrid products={group.products} salesChannelId={salesChannelId} />
+                <ProductGrid
+                  products={group.products}
+                  salesChannelId={salesChannelId}
+                  firstOnPage={index === 0}
+                />
               </section>
             ))}
           </div>
         ) : (
-          <ProductGrid products={filteredProducts} salesChannelId={salesChannelId} />
+          <ProductGrid products={filteredProducts} salesChannelId={salesChannelId} firstOnPage />
         )}
       </section>
 
