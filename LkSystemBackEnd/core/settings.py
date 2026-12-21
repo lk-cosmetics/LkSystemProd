@@ -51,6 +51,7 @@ DJANGO_APPS = [
 THIRD_PARTY_APPS = [
     'rest_framework',
     'rest_framework_simplejwt',  # JWT Authentication
+    'rest_framework_simplejwt.token_blacklist',  # Logout revokes the refresh token
     'corsheaders',
     'django_filters',
     'drf_spectacular',  # API Documentation (Swagger/OpenAPI)
@@ -298,6 +299,8 @@ CORS_ALLOW_METHODS = [
 CORS_EXPOSE_HEADERS = [
     'content-type',
     'x-total-count',
+    # Lets the login screen say how long to wait after too many attempts.
+    'retry-after',
 ]
 
 # =============================================================================
@@ -343,7 +346,7 @@ SILENCED_SYSTEM_CHECKS = [
 
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': [
-        'rest_framework_simplejwt.authentication.JWTAuthentication',
+        'apps.users.authentication.LkSystemJWTAuthentication',
         'rest_framework.authentication.SessionAuthentication',
     ],
     'DEFAULT_PERMISSION_CLASSES': [
@@ -369,7 +372,36 @@ REST_FRAMEWORK = {
     'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
     # Custom Exception Handler for detailed error logging
     'EXCEPTION_HANDLER': 'core.exceptions.custom_exception_handler',
+    # Throttles for the public endpoints (classes in core/throttling.py, applied
+    # per view — no global throttle, so WooCommerce webhook bursts and busy POS
+    # tills are never slowed down).
+    'DEFAULT_THROTTLE_RATES': {
+        'login_ip': '30/min',
+        'login_account': '5/min',
+        'login_account_hourly': '20/hour',
+        'password_reset': '10/hour',
+        'password_reset_email': '3/hour',
+        'invitation': '30/hour',
+        'token_refresh': '120/min',
+        'vitrine': '120/min',
+    },
+    # nginx is the only proxy in front of Django: the client address is the last
+    # entry nginx appends to X-Forwarded-For (a client cannot forge it). Raise
+    # this if another proxy (a CDN) is put in front of nginx.
+    'NUM_PROXIES': config('NUM_PROXIES', default=1, cast=int),
 }
+
+# The test suite logs in the same accounts many times a minute; real limits
+# would fail unrelated tests. The throttle tests set the real rates themselves.
+if len(sys.argv) > 1 and sys.argv[1] == 'test':
+    REST_FRAMEWORK['DEFAULT_THROTTLE_RATES'] = {
+        scope: '100000/min' for scope in REST_FRAMEWORK['DEFAULT_THROTTLE_RATES']
+    }
+
+# Server-side requests (WooCommerce store URLs, product images) are refused when
+# they point to a private/local address (core/url_safety.py). A developer who
+# runs WooCommerce on their own machine sets this to True in their .env.
+OUTBOUND_URL_ALLOW_PRIVATE = config('OUTBOUND_URL_ALLOW_PRIVATE', default=False, cast=bool)
 
 # =============================================================================
 # DRF SPECTACULAR (API DOCUMENTATION)
@@ -490,12 +522,12 @@ LOGGING = {
         },
         'django.request': {
             'handlers': ['console'],
-            'level': 'DEBUG',
+            'level': config('DJANGO_LOG_LEVEL', default='INFO'),
             'propagate': False,
         },
         'rest_framework': {
             'handlers': ['console'],
-            'level': 'DEBUG',
+            'level': config('DJANGO_LOG_LEVEL', default='INFO'),
             'propagate': False,
         },
     },
@@ -579,7 +611,11 @@ SIMPLE_JWT = {
     'ACCESS_TOKEN_LIFETIME': timedelta(hours=1),
     'REFRESH_TOKEN_LIFETIME': timedelta(days=7),
     'ROTATE_REFRESH_TOKENS': True,
-    'BLACKLIST_AFTER_ROTATION': True,
+    # A used refresh token is NOT blacklisted: two tabs refreshing at once with
+    # the same refresh token would otherwise log the user out at random.
+    # Sessions end through logout (blacklists the refresh token) and
+    # User.token_version (password change/reset, deactivation).
+    'BLACKLIST_AFTER_ROTATION': False,
     'UPDATE_LAST_LOGIN': True,
     
     'ALGORITHM': 'HS256',
@@ -596,6 +632,8 @@ SIMPLE_JWT = {
     
     'AUTH_TOKEN_CLASSES': ('rest_framework_simplejwt.tokens.AccessToken',),
     'TOKEN_TYPE_CLAIM': 'token_type',
+    # Refuses a refresh token of a deactivated account or an ended session.
+    'TOKEN_REFRESH_SERIALIZER': 'apps.users.api.serializers.LkSystemTokenRefreshSerializer',
     
     'JTI_CLAIM': 'jti',
 }

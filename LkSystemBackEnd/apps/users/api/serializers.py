@@ -12,8 +12,11 @@ from django.template.loader import render_to_string
 from django.utils import translation
 from django.utils.translation import gettext as _
 from rest_framework import serializers
-from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
+from rest_framework_simplejwt.exceptions import AuthenticationFailed
+from rest_framework_simplejwt.serializers import TokenObtainPairSerializer, TokenRefreshSerializer
+from rest_framework_simplejwt.settings import api_settings as jwt_settings
 
+from ..authentication import SESSION_ENDED, TOKEN_VERSION_CLAIM, token_is_current
 from ..models import Profile, PasswordResetToken, Invitation
 from apps.rbac.models import Role
 
@@ -38,6 +41,9 @@ class LkSystemTokenObtainPairSerializer(TokenObtainPairSerializer):
     @classmethod
     def get_token(cls, user):
         token = super().get_token(user)
+
+        # ── Session generation (server-side revocation, see authentication.py) ──
+        token[TOKEN_VERSION_CLAIM] = user.token_version
 
         # ── Identity ──
         token['matricule'] = user.matricule
@@ -131,6 +137,31 @@ class LkSystemTokenObtainPairSerializer(TokenObtainPairSerializer):
         }
 
         return data
+
+
+class LkSystemTokenRefreshSerializer(TokenRefreshSerializer):
+    """Token refresh that refuses an ended session.
+
+    SimpleJWT checks the signature, expiry and blacklist; this also refuses the
+    refresh token of a deleted or deactivated account and one issued before
+    the user's password changed (``token_version``). The new tokens keep the
+    claims of the refresh token, ``token_version`` included.
+    """
+
+    def validate(self, attrs):
+        refresh = self.token_class(attrs['refresh'])
+        user = User.objects.filter(
+            **{jwt_settings.USER_ID_FIELD: refresh.get(jwt_settings.USER_ID_CLAIM)}
+        ).first()
+        if user is None or not user.is_active or not token_is_current(refresh, user):
+            raise AuthenticationFailed(SESSION_ENDED, code='token_revoked')
+        return super().validate(attrs)
+
+
+def issue_tokens(user):
+    """A fresh access/refresh pair for ``user``, with the same claims as login."""
+    refresh = LkSystemTokenObtainPairSerializer.get_token(user)
+    return {'access': str(refresh.access_token), 'refresh': str(refresh)}
 
 
 # =============================================================================
@@ -1011,6 +1042,28 @@ class ForgotPasswordSerializer(serializers.Serializer):
         return {'email': email}
 
 
+def _usable_reset_token(email, token):
+    """The unused, unexpired reset token matching this e-mail and token.
+
+    Unknown e-mail, unknown / used / expired token: one and the same error, so
+    the endpoints cannot tell anyone which e-mails have an account.
+    """
+    reset_token = (
+        PasswordResetToken.objects.select_related('user')
+        .filter(
+            user__email=email.lower(),
+            token=PasswordResetToken.hash_token(token),
+            is_used=False,
+        )
+        .first()
+    )
+    if reset_token is None or not reset_token.is_valid:
+        raise serializers.ValidationError({
+            'token': _('This reset link is invalid or has expired. Please request a new one.'),
+        })
+    return reset_token
+
+
 class ResetPasswordSerializer(serializers.Serializer):
     """
     Serializer for resetting password with token.
@@ -1036,45 +1089,20 @@ class ResetPasswordSerializer(serializers.Serializer):
                 'new_password_confirm': _('Passwords do not match.')
             })
         
-        # Validate token
-        email = attrs['email'].lower()
-        token = attrs['token']
-        
-        try:
-            user = User.objects.get(email=email)
-            reset_token = PasswordResetToken.objects.get(
-                user=user,
-                token=token,
-                is_used=False
-            )
-            
-            if not reset_token.is_valid:
-                raise serializers.ValidationError({
-                    'token': _('This reset link has expired. Please request a new one.')
-                })
-            
-            attrs['user'] = user
-            attrs['reset_token'] = reset_token
-            
-        except User.DoesNotExist:
-            raise serializers.ValidationError({
-                'email': _('Invalid email address.')
-            })
-        except PasswordResetToken.DoesNotExist:
-            raise serializers.ValidationError({
-                'token': _('Invalid or expired reset token.')
-            })
-        
+        reset_token = _usable_reset_token(attrs['email'], attrs['token'])
+        attrs['user'] = reset_token.user
+        attrs['reset_token'] = reset_token
         return attrs
-    
+
     def create(self, validated_data):
         """Reset the password."""
         user = validated_data['user']
         reset_token = validated_data['reset_token']
         new_password = validated_data['new_password']
-        
-        # Set new password
+
+        # Set new password; whoever was signed in with the old one is signed out.
         user.set_password(new_password)
+        user.end_sessions()
         user.save()
         
         # Mark token as used
@@ -1091,31 +1119,7 @@ class ValidateResetTokenSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         """Validate the token is valid."""
-        email = attrs['email'].lower()
-        token = attrs['token']
-
-        try:
-            user = User.objects.get(email=email)
-            reset_token = PasswordResetToken.objects.get(
-                user=user,
-                token=token,
-                is_used=False
-            )
-
-            if not reset_token.is_valid:
-                raise serializers.ValidationError({
-                    'token': _('This reset link has expired.')
-                })
-
-        except User.DoesNotExist:
-            raise serializers.ValidationError({
-                'email': _('Invalid email address.')
-            })
-        except PasswordResetToken.DoesNotExist:
-            raise serializers.ValidationError({
-                'token': _('Invalid or expired reset token.')
-            })
-
+        _usable_reset_token(attrs['email'], attrs['token'])
         return attrs
 
 

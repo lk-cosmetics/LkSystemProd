@@ -3,7 +3,9 @@ LkSystem Custom Exception Handler
 Provides detailed error logging for API requests.
 """
 
+import json
 import logging
+import re
 from collections import Counter
 
 from django.db.models.deletion import ProtectedError, RestrictedError
@@ -14,6 +16,46 @@ from rest_framework.views import exception_handler
 from rest_framework.exceptions import APIException
 
 logger = logging.getLogger('rest_framework')
+
+# Body fields whose value never goes to the logs (a failed login must not write
+# the password there, a failed reset not the token, a sync error not the keys).
+_SENSITIVE_KEY = re.compile(
+    r'pass|token|secret|key|auth|signature|cookie|session|refresh|access|cin|card',
+    re.IGNORECASE,
+)
+_REDACTED = '***'
+_MAX_LOGGED_BODY = 500
+
+
+def _redact(value):
+    if isinstance(value, dict):
+        return {
+            key: _REDACTED if _SENSITIVE_KEY.search(str(key)) else _redact(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_redact(item) for item in value]
+    return value
+
+
+def loggable_body(raw_body, content_type=''):
+    """A short, redacted view of a request body for the error log.
+
+    JSON bodies are logged with sensitive fields masked; anything else (forms,
+    file uploads) is summarised by size and type, never dumped.
+    """
+    if not raw_body:
+        return ''
+    if 'json' in (content_type or '').lower():
+        try:
+            data = json.loads(raw_body)
+        except (ValueError, UnicodeDecodeError):
+            return f'<unparsable JSON, {len(raw_body)} bytes>'
+        text = json.dumps(_redact(data), ensure_ascii=False, default=str)
+        if len(text) > _MAX_LOGGED_BODY:
+            text = text[:_MAX_LOGGED_BODY] + '…'
+        return text
+    return f'<{len(raw_body)} bytes, {content_type or "unknown type"}>'
 
 
 def _protected_delete_response(exc):
@@ -87,15 +129,19 @@ def custom_exception_handler(exc, context):
             f"Error: {error_data}\n"
         )
         
-        # Safely try to add request data (may fail if parse error)
+        # The request body helps debugging, but only redacted (no passwords,
+        # tokens or keys) and never for uploads. The body may no longer be
+        # readable once a multipart stream was consumed.
         try:
             if request and hasattr(request, '_request'):
-                # Get raw body for logging (useful when JSON parse fails)
-                raw_body = getattr(request._request, 'body', b'')
-                if raw_body:
-                    log_message += f"Raw Body: {raw_body[:500]}\n"  # Limit to 500 chars
+                body = loggable_body(
+                    getattr(request._request, 'body', b''),
+                    request._request.META.get('CONTENT_TYPE', ''),
+                )
+                if body:
+                    log_message += f"Body: {body}\n"
         except Exception:
-            pass  # Ignore errors when trying to get request data
+            pass
         
         log_message += f"{'='*60}"
         

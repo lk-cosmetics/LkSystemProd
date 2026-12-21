@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-20 20:44+0000\n"
+"POT-Creation-Date: 2026-12-21 10:58+0000\n"
 "PO-Revision-Date: 2026-12-20 21:00+0100\n"
 "Last-Translator: LK System\n"
 "Language-Team: French\n"
@@ -16,6 +16,10 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+#: views.py
+msgid "You do not have access to this sales channel."
+msgstr "Vous n'avez pas accès à ce canal de vente."
 
 #: views.py
 msgid "sales_channel_id query parameter is required."
@@ -28,14 +32,6 @@ msgstr "Le canal de vente est obligatoire."
 #: views.py
 msgid "Sales channel not found."
 msgstr "Canal de vente introuvable."
-
-#: views.py
-msgid "You do not have access to this sales channel."
-msgstr "Vous n'avez pas accès à ce canal de vente."
-
-#: views.py
-msgid "You do not have access to any sales channels."
-msgstr "Vous n'avez accès à aucun canal de vente."
 
 #: views.py
 msgid "This sales channel is not a WooCommerce channel."

@@ -11,7 +11,7 @@ from django.test import TestCase
 
 from apps.brands.models import Brand
 from apps.company.models import Company
-from apps.rbac.models import Role, UserRole
+from apps.rbac.models import AppPermission, Role, UserRole
 from apps.rbac.services import visible_brand_ids
 from apps.users.workspace import WorkspaceService, WorkspaceError
 
@@ -28,6 +28,10 @@ class WorkspaceSwitchTests(TestCase):
         # A CEO of company A (company-scoped role assigned at company A).
         self.ceo_role = Role.objects.create(
             name='CEO', company=self.company_a, scope_type='company'
+        )
+        # Like the real CEO role: switching is gated on this permission.
+        self.ceo_role.permissions.add(
+            AppPermission.objects.get_or_create(codename='switch_brands')[0]
         )
         self.ceo = User.objects.create(
             matricule='ALP-0001', email='ceo@alpha.test',

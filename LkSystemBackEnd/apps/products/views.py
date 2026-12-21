@@ -21,6 +21,7 @@ from django.utils import timezone
 from django.utils.translation import gettext as _
 
 from apps.rbac.permissions import ActionPermissionMixin
+from core.throttling import VitrineIPThrottle
 from .models import Product, ProductAuditLog
 from .serializers import (
     ProductSerializer,
@@ -103,8 +104,6 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
         return ProductSerializer
 
     def get_queryset(self):
-        user = self.request.user
-
         # Decide which manager to use based on query params
         show_deleted = self.request.query_params.get('show_deleted', '').lower() == 'true'
         only_deleted = self.request.query_params.get('only_deleted', '').lower() == 'true'
@@ -117,16 +116,20 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
             qs = Product.objects.all()  # excludes deleted by default
 
         qs = qs.select_related('brand').prefetch_related('categories', 'sales_channel_inventories')
+        return self._scope_to_user(qs)
 
-        # Scope by the brands the user can reach. ``visible_brand_ids`` already
-        # scopes a Super Admin to their actively-selected company (workspace
-        # context) and narrows to the active brand when one is focused; it
-        # returns None ONLY when there is no company selected (global mode).
-        # So we must NOT short-circuit on is_superuser here, otherwise the
-        # selected-company context would be ignored and products from other
-        # companies would leak into the list.
+    def _scope_to_user(self, qs):
+        """Keep only the products of the brands the user can reach.
+
+        ``visible_brand_ids`` already scopes a Super Admin to their
+        actively-selected company (workspace context) and narrows to the active
+        brand when one is focused; it returns None ONLY when there is no company
+        selected (global mode). So we must NOT short-circuit on is_superuser
+        here, otherwise the selected-company context would be ignored and
+        products from other companies would leak into the list.
+        """
         from apps.rbac.services import visible_brand_ids
-        brand_ids = visible_brand_ids(user)
+        brand_ids = visible_brand_ids(self.request.user)
         if brand_ids is None:
             return qs
         if not brand_ids:
@@ -206,10 +209,13 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
         """
         hard_delete = request.query_params.get('hard', '').lower() == 'true'
         pk = kwargs.get('pk')
+        # Only products of the user's own brands: another company's id is
+        # answered as "not found".
+        products = self._scope_to_user(Product.all_objects.all())
 
         if hard_delete:
             try:
-                product = Product.all_objects.get(pk=pk, is_deleted=True)
+                product = products.get(pk=pk, is_deleted=True)
             except Product.DoesNotExist:
                 return Response(
                     {'detail': _('Hard delete is only allowed for products already marked as deleted.')},
@@ -222,7 +228,7 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
 
         # Soft delete path (idempotent): if already deleted, return 204 quietly.
         try:
-            product = Product.all_objects.get(pk=pk)
+            product = products.get(pk=pk)
         except Product.DoesNotExist:
             return Response(
                 {'detail': _('Product not found.')},
@@ -246,7 +252,7 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
     def restore(self, request, pk=None):
         """Restore a soft-deleted product."""
         try:
-            product = Product.all_objects.get(pk=pk, is_deleted=True)
+            product = self._scope_to_user(Product.all_objects.all()).get(pk=pk, is_deleted=True)
         except Product.DoesNotExist:
             return Response(
                 {'detail': _('Deleted product not found.')},
@@ -421,6 +427,7 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
         url_path='public-vitrine',
         authentication_classes=[],
         permission_classes=[AllowAny],
+        throttle_classes=[VitrineIPThrottle],
     )
     def public_vitrine(self, request):
         """
@@ -429,7 +436,9 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
         This endpoint powers the customer-facing vitrine page. It intentionally
         returns only published sellable products for one active POS channel and
         never exposes credentials, purchase prices, internal audit fields, or
-        protected dashboard data.
+        protected dashboard data. Anyone can call it, so it also leaves out
+        what a competitor could harvest: barcodes and exact stock levels (only
+        an in-stock flag), and it is rate-limited per IP.
         """
         sales_channel_id = request.query_params.get('sales_channel')
         if not sales_channel_id:
@@ -586,7 +595,6 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
                     components.append({
                         'product_id': component_id,
                         'name': component.name if component else _('Missing component'),
-                        'barcode': component.barcode if component else '',
                         'image_url': component.image_url if component else '',
                         'quantity': quantity,
                         'unit_price': money(unit_price),
@@ -598,14 +606,12 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
             product_rows.append({
                 'id': product.id,
                 'name': product.name,
-                'barcode': product.barcode,
                 'image_url': product.image_url,
                 'product_link': product.product_link,
                 'product_type': product.product_type,
                 'is_pack': product.is_pack,
                 'sales_price': money(product.sales_price),
                 'effective_price': money(effective_price),
-                'available_quantity': available_quantity,
                 'is_out_of_stock': available_quantity <= 0,
                 'category_ids': [category.id for category in product_categories],
                 'category_names': [category.name for category in product_categories],
@@ -923,6 +929,10 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
         }
         VALID_STATUS = set(self.BULK_STATUS_CHOICES)
 
+        from apps.rbac.scoping import BRAND, reachable_ids
+        reachable_brands = reachable_ids(request.user, BRAND)
+        own_products = self._scope_to_user(Product.all_objects.all())
+
         def to_decimal(raw):
             if raw in ('', None):
                 return None
@@ -979,13 +989,22 @@ class ProductViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
 
                 brand_id_raw = cell(row, 'brand_id')
                 brand_id = int(brand_id_raw) if brand_id_raw.isdigit() else None
+                if brand_id is not None and reachable_brands is not None and brand_id not in reachable_brands:
+                    skipped += 1
+                    errors.append({
+                        'row': line_num,
+                        'message': _('brand_id %(id)s is outside your scope') % {'id': brand_id},
+                    })
+                    continue
 
                 # Strip None values so we don't overwrite saved fields with blanks.
                 clean = {k: v for k, v in payload.items() if v is not None}
                 if brand_id is not None:
                     clean['brand_id'] = brand_id
 
-                existing = Product.all_objects.filter(barcode__iexact=barcode).first()
+                # Match only the user's own products: a barcode that exists in
+                # another company must never update that company's product.
+                existing = own_products.filter(barcode__iexact=barcode).first()
                 if existing:
                     for k, v in clean.items():
                         setattr(existing, k, v)

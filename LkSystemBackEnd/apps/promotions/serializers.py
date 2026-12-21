@@ -10,13 +10,60 @@ from django.utils.translation import gettext as _
 from decimal import Decimal
 
 from .models import Promotion, PromotionChannelRule, DiscountType, PromotionStatus
+from apps.brands.models import Brand
 from apps.products.models import Product
+from apps.rbac.scoping import BRAND, SALES_CHANNEL, TenantScopedFieldsMixin, scoped_queryset
 from apps.sales_channels.models import SalesChannel
 
+# Tenant isolation: the brand, product and channels a promotion points at must
+# be within the caller's reach (create AND update) — never another company's.
+PRODUCT_IN_REACH = (BRAND, 'brand_id')
+BRAND_IN_REACH = (BRAND, 'id')
+CHANNEL_IN_REACH = (SALES_CHANNEL, 'id')
 
-class PromotionChannelRuleSerializer(serializers.ModelSerializer):
+
+def check_products_match_brand(products, brand, field):
+    """A promotion's products must belong to its brand (when it has one)."""
+    if brand is None:
+        return
+    foreign = [p.name for p in products if p.brand_id != brand.id]
+    if foreign:
+        raise serializers.ValidationError({
+            field: _('These products do not belong to the selected brand: %(products)s')
+            % {'products': ', '.join(foreign)},
+        })
+
+
+def channels_in_reach(serializer, channel_ids):
+    """The promotable channels among ``channel_ids`` that the caller can reach.
+
+    An id out of reach is reported exactly like an id that does not exist.
+    """
+    channels = SalesChannel.objects.filter(pk__in=channel_ids)
+    user = getattr(serializer.context.get('request'), 'user', None)
+    if user is not None:
+        channels = scoped_queryset(channels, user, *CHANNEL_IN_REACH)
+    channels = list(channels)
+    if len(channels) != len(channel_ids):
+        raise serializers.ValidationError({
+            'sales_channels': _('One or more sales channels do not exist.'),
+        })
+    allowed = (SalesChannel.ChannelType.POS, SalesChannel.ChannelType.WOOCOMMERCE)
+    invalid = [c.name for c in channels if c.channel_type not in allowed]
+    if invalid:
+        raise serializers.ValidationError({
+            'sales_channels': _(
+                'Promotions only apply to POS or WooCommerce channels. Invalid: %(channels)s'
+            ) % {'channels': ', '.join(invalid)},
+        })
+    return channels
+
+
+class PromotionChannelRuleSerializer(TenantScopedFieldsMixin, serializers.ModelSerializer):
     """Serializer for individual channel rules."""
-    
+
+    tenant_scoped_fields = {'sales_channel': CHANNEL_IN_REACH}
+
     sales_channel_name = serializers.CharField(
         source='sales_channel.name',
         read_only=True
@@ -44,9 +91,11 @@ class PromotionChannelRuleSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'channel_current_usage', 'created_at', 'updated_at']
 
 
-class PromotionChannelRuleInputSerializer(serializers.Serializer):
+class PromotionChannelRuleInputSerializer(TenantScopedFieldsMixin, serializers.Serializer):
     """Input serializer for creating/updating channel rules in bulk."""
-    
+
+    tenant_scoped_fields = {'sales_channel': CHANNEL_IN_REACH}
+
     sales_channel = serializers.PrimaryKeyRelatedField(
         queryset=SalesChannel.objects.all()
     )
@@ -242,13 +291,15 @@ class PromotionDetailSerializer(serializers.ModelSerializer):
         return None
 
 
-class PromotionCreateSerializer(serializers.ModelSerializer):
+class PromotionCreateSerializer(TenantScopedFieldsMixin, serializers.ModelSerializer):
     """
     Serializer for creating promotions with channel rules in one request.
-    
+
     Accepts nested channel_rules for the Promotion Builder UI.
     """
-    
+
+    tenant_scoped_fields = {'brand': BRAND_IN_REACH, 'product': PRODUCT_IN_REACH}
+
     channel_rules = PromotionChannelRuleInputSerializer(many=True, write_only=True)
     
     class Meta:
@@ -293,7 +344,8 @@ class PromotionCreateSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({
                 'channel_rules': _('Duplicate sales channels are not allowed.')
             })
-        
+
+        check_products_match_brand([attrs['product']], attrs.get('brand'), 'product')
         return attrs
     
     def create(self, validated_data):
@@ -323,12 +375,14 @@ class PromotionCreateSerializer(serializers.ModelSerializer):
         return promotion
 
 
-class PromotionUpdateSerializer(serializers.ModelSerializer):
+class PromotionUpdateSerializer(TenantScopedFieldsMixin, serializers.ModelSerializer):
     """
     Serializer for updating promotions.
     Channel rules are managed separately via dedicated endpoints.
     """
-    
+
+    tenant_scoped_fields = {'brand': BRAND_IN_REACH, 'product': PRODUCT_IN_REACH}
+
     channel_rules = PromotionChannelRuleInputSerializer(many=True, required=False)
     
     class Meta:
@@ -358,8 +412,15 @@ class PromotionUpdateSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError({
                     'end_date': _('End date must be after start date.')
                 })
+        # Only when the brand or product changes: an untouched pair stays valid.
+        if 'brand' in attrs or 'product' in attrs:
+            check_products_match_brand(
+                [attrs.get('product', getattr(self.instance, 'product', None))],
+                attrs.get('brand', getattr(self.instance, 'brand', None)),
+                'product',
+            )
         return attrs
-    
+
     def update(self, instance, validated_data):
         """Update promotion and optionally replace channel rules."""
         channel_rules_data = validated_data.pop('channel_rules', None)
@@ -393,8 +454,10 @@ class PromotionUpdateSerializer(serializers.ModelSerializer):
         return instance
 
 
-class BulkPromotionItemSerializer(serializers.Serializer):
+class BulkPromotionItemSerializer(TenantScopedFieldsMixin, serializers.Serializer):
     """One row of the bulk-create payload — a product with its own discount."""
+
+    tenant_scoped_fields = {'product': PRODUCT_IN_REACH}
 
     product = serializers.PrimaryKeyRelatedField(queryset=Product.objects.all())
     discount_type = serializers.ChoiceField(choices=DiscountType.choices)
@@ -405,7 +468,7 @@ class BulkPromotionItemSerializer(serializers.Serializer):
     )
 
 
-class BulkCreatePromotionsSerializer(serializers.Serializer):
+class BulkCreatePromotionsSerializer(TenantScopedFieldsMixin, serializers.Serializer):
     """
     Create one Promotion per ``items`` entry in a single atomic request.
 
@@ -415,6 +478,8 @@ class BulkCreatePromotionsSerializer(serializers.Serializer):
     receives the item's discount value.
     """
 
+    tenant_scoped_fields = {'brand': BRAND_IN_REACH}
+
     # ── Shared meta ────────────────────────────────────────────────────
     name = serializers.CharField(max_length=255)
     description = serializers.CharField(
@@ -423,7 +488,9 @@ class BulkCreatePromotionsSerializer(serializers.Serializer):
     code = serializers.CharField(
         required=False, allow_blank=True, allow_null=True, max_length=50, default='',
     )
-    brand = serializers.IntegerField(required=False, allow_null=True)
+    brand = serializers.PrimaryKeyRelatedField(
+        queryset=Brand.objects.all(), required=False, allow_null=True,
+    )
     start_date = serializers.DateTimeField()
     end_date = serializers.DateTimeField(required=False, allow_null=True)
     status = serializers.ChoiceField(
@@ -458,24 +525,14 @@ class BulkCreatePromotionsSerializer(serializers.Serializer):
             raise serializers.ValidationError({
                 'items': _('Duplicate products are not allowed.'),
             })
+        check_products_match_brand(
+            [item['product'] for item in attrs['items']], attrs.get('brand'), 'items',
+        )
 
-        # All channels must exist and be a promotable type (POS or WooCommerce).
+        # All channels must exist, be reachable and be a promotable type
+        # (POS or WooCommerce).
         channel_ids = list(dict.fromkeys(attrs['sales_channels']))  # de-dupe, keep order
-        channels = list(SalesChannel.objects.filter(pk__in=channel_ids))
-        if len(channels) != len(channel_ids):
-            raise serializers.ValidationError({
-                'sales_channels': _('One or more sales channels do not exist.'),
-            })
-        allowed = (SalesChannel.ChannelType.POS, SalesChannel.ChannelType.WOOCOMMERCE)
-        invalid = [c.name for c in channels if c.channel_type not in allowed]
-        if invalid:
-            raise serializers.ValidationError({
-                'sales_channels': _(
-                    'Promotions only apply to POS or WooCommerce channels. Invalid: %(channels)s'
-                ) % {'channels': ', '.join(invalid)},
-            })
-
-        attrs['_channels'] = channels
+        attrs['_channels'] = channels_in_reach(self, channel_ids)
         return attrs
 
     def create(self, validated_data):
@@ -486,7 +543,7 @@ class BulkCreatePromotionsSerializer(serializers.Serializer):
 
         channels = validated_data.pop('_channels')
         items = validated_data.pop('items')
-        brand_id = validated_data.pop('brand', None)
+        brand = validated_data.pop('brand', None)
 
         # All siblings created together share one campaign UUID — the UI
         # surfaces them as a single row.
@@ -496,7 +553,7 @@ class BulkCreatePromotionsSerializer(serializers.Serializer):
             'name': validated_data['name'],
             'description': validated_data.get('description', ''),
             'code': validated_data.get('code') or '',
-            'brand_id': brand_id,
+            'brand': brand,
             'group_id': group_id,
             'start_date': validated_data['start_date'],
             'end_date': validated_data.get('end_date'),
@@ -647,8 +704,10 @@ class PromotionGroupDetailSerializer(serializers.Serializer):
     )
 
 
-class PromotionGroupItemInputSerializer(serializers.Serializer):
+class PromotionGroupItemInputSerializer(TenantScopedFieldsMixin, serializers.Serializer):
     """One row of the update payload — keep ``member_id`` to edit in place."""
+
+    tenant_scoped_fields = {'product': PRODUCT_IN_REACH}
 
     member_id = serializers.IntegerField(required=False, allow_null=True)
     product = serializers.PrimaryKeyRelatedField(queryset=Product.objects.all())
@@ -698,22 +757,15 @@ class UpdatePromotionGroupSerializer(serializers.Serializer):
             raise serializers.ValidationError({
                 'items': _('Duplicate products are not allowed in the same group.'),
             })
+        # The group keeps its brand (``group_brand`` in context, set by the view).
+        check_products_match_brand(
+            [item['product'] for item in attrs['items']],
+            self.context.get('group_brand'),
+            'items',
+        )
 
         channel_ids = list(dict.fromkeys(attrs['sales_channels']))
-        channels = list(SalesChannel.objects.filter(pk__in=channel_ids))
-        if len(channels) != len(channel_ids):
-            raise serializers.ValidationError({
-                'sales_channels': _('One or more sales channels do not exist.'),
-            })
-        allowed = (SalesChannel.ChannelType.POS, SalesChannel.ChannelType.WOOCOMMERCE)
-        invalid = [c.name for c in channels if c.channel_type not in allowed]
-        if invalid:
-            raise serializers.ValidationError({
-                'sales_channels': _(
-                    'Promotions only apply to POS or WooCommerce channels. Invalid: %(channels)s'
-                ) % {'channels': ', '.join(invalid)},
-            })
-        attrs['_channels'] = channels
+        attrs['_channels'] = channels_in_reach(self, channel_ids)
         return attrs
 
 

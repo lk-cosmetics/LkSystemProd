@@ -16,7 +16,7 @@ from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 
 from apps.inventory.models import SalesChannelInventory, InventoryMovement
-from .consumers import InventoryConsumer
+from .consumers import ALL_CHANNELS_GROUP, channel_group
 
 
 @receiver(pre_save, sender=InventoryMovement)
@@ -130,19 +130,19 @@ def on_inventory_movement_completed(sender, instance, created, **kwargs):
 
 
 def _broadcast_inventory_event(event_type: str, payload: dict) -> None:
+    """Tell the sockets allowed to see this channel (and global admins)."""
     channel_layer = get_channel_layer()
     if channel_layer is None:
         return
-    async_to_sync(channel_layer.group_send)(
-        InventoryConsumer.GROUP_NAME,
-        {
-            'type': 'inventory_updated',
-            'payload': {
-                'event': event_type,
-                **payload,
-            },
+    message = {
+        'type': 'inventory_updated',
+        'payload': {
+            'event': event_type,
+            **payload,
         },
-    )
+    }
+    for group in (channel_group(payload['sales_channel_id']), ALL_CHANNELS_GROUP):
+        async_to_sync(channel_layer.group_send)(group, message)
 
 
 def _inventory_payload(instance: SalesChannelInventory) -> dict:

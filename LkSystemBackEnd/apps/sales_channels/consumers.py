@@ -11,6 +11,11 @@ class SalesChannelConsumer(AsyncJsonWebsocketConsumer):
     GROUP_NAME = 'sales_channels'
 
     async def connect(self):
+        # Signed-in users only (``core.ws_auth`` resolved ``scope['user']``).
+        user = self.scope.get('user')
+        if user is None or not getattr(user, 'is_authenticated', False):
+            await self.close(code=4401)
+            return
         await self.channel_layer.group_add(self.GROUP_NAME, self.channel_name)
         await self.accept()
 

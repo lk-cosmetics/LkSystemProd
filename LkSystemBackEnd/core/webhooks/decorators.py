@@ -13,6 +13,7 @@ from rest_framework.views import APIView
 from rest_framework.permissions import AllowAny
 
 from core.services.exceptions import WebhookValidationError
+from . import replay
 from .validators import WebhookValidator, WebhookContext
 from .registry import webhook_registry
 
@@ -47,8 +48,14 @@ def validate_webhook(func: Callable) -> Callable:
                     'status': 'ok'
                 })
             
+            if replay.already_processed(context):
+                return Response(replay.DUPLICATE_RESPONSE)
+
             # Pass context to the view method
-            return func(self, request, context, *args, **kwargs)
+            response = func(self, request, context, *args, **kwargs)
+            if getattr(response, 'status_code', 500) < 400:
+                replay.mark_processed(context)
+            return response
             
         except WebhookValidationError as e:
             logger.warning(f"Webhook validation failed: {e.message}")

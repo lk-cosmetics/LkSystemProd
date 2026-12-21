@@ -19,7 +19,7 @@ from rest_framework.test import APIClient
 
 from apps.brands.models import Brand
 from apps.company.models import Company
-from apps.rbac.models import Role, UserRole
+from apps.rbac.models import AppPermission, Role, UserRole
 
 User = get_user_model()
 
@@ -36,6 +36,10 @@ class WorkspaceApiTests(TestCase):
 
         self.ceo_role = Role.objects.create(
             name='CEO', company=self.company_a, scope_type='company'
+        )
+        # Like the real CEO role: switching is gated on this permission.
+        self.ceo_role.permissions.add(
+            AppPermission.objects.get_or_create(codename='switch_brands')[0]
         )
         self.ceo = User.objects.create(
             matricule='ALP-0001', email='ceo@alpha.test',

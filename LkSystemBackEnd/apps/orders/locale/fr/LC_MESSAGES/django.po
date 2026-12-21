@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-20 21:11+0000\n"
+"POT-Creation-Date: 2026-12-21 11:09+0000\n"
 "PO-Revision-Date: 2026-12-20 22:00+0100\n"
 "Last-Translator: LK System\n"
 "Language-Team: French\n"
@@ -28,13 +28,18 @@ msgstr "La commande %(order)s a déjà été envoyée en livraison."
 
 #: delivery_service.py
 #, python-format
-msgid "Order %(order)s is not eligible for delivery submission (status=%(status)s)."
-msgstr "La commande %(order)s ne peut pas être envoyée en livraison (statut=%(status)s)."
+msgid ""
+"Order %(order)s is not eligible for delivery submission (status=%(status)s)."
+msgstr ""
+"La commande %(order)s ne peut pas être envoyée en livraison "
+"(statut=%(status)s)."
 
 #: delivery_service.py
 #, python-format
 msgid "Delivery API key is not configured for sales channel %(channel)s."
-msgstr "La clé API de livraison n'est pas configurée pour le canal de vente %(channel)s."
+msgstr ""
+"La clé API de livraison n'est pas configurée pour le canal de vente "
+"%(channel)s."
 
 #: delivery_service.py
 msgid "DELIVERY_API_URL is not configured in Django settings."
@@ -78,7 +83,9 @@ msgstr "annulation signalée par le transporteur"
 #: delivery_service.py
 #, python-format
 msgid "Cannot map governorate \"%(name)s\" to a JAX governorate ID."
-msgstr "Impossible d'associer le gouvernorat « %(name)s » à un identifiant de gouvernorat JAX."
+msgstr ""
+"Impossible d'associer le gouvernorat « %(name)s » à un identifiant de "
+"gouvernorat JAX."
 
 #: delivery_service.py
 msgid "empty"
@@ -128,12 +135,16 @@ msgstr[1] "et %(count)d autres produits"
 #: lifecycle_service.py
 #, python-format
 msgid "Cannot send to POS — insufficient stock at %(channel)s: %(detail)s."
-msgstr "Envoi en caisse impossible — stock insuffisant à %(channel)s : %(detail)s."
+msgstr ""
+"Envoi en caisse impossible — stock insuffisant à %(channel)s : %(detail)s."
 
 #: lifecycle_service.py
 #, python-format
-msgid "Cannot send to delivery — insufficient stock in %(channel)s: %(detail)s."
-msgstr "Envoi en livraison impossible — stock insuffisant dans %(channel)s : %(detail)s."
+msgid ""
+"Cannot send to delivery — insufficient stock in %(channel)s: %(detail)s."
+msgstr ""
+"Envoi en livraison impossible — stock insuffisant dans %(channel)s : "
+"%(detail)s."
 
 #: lifecycle_service.py
 msgid "Confirmed orders cannot be marked as not answered."
@@ -185,7 +196,8 @@ msgstr "La commande doit être confirmée avant l'envoi en caisse."
 
 #: lifecycle_service.py
 msgid "Order has already entered delivery and cannot be sent to POS."
-msgstr "La commande est déjà en livraison et ne peut pas être envoyée en caisse."
+msgstr ""
+"La commande est déjà en livraison et ne peut pas être envoyée en caisse."
 
 #: lifecycle_service.py
 msgid "Order has already been sent to POS."
@@ -197,7 +209,8 @@ msgstr "Le canal de destination sélectionné est inactif."
 
 #: lifecycle_service.py
 msgid "Selected destination must belong to the same brand as this order."
-msgstr "La destination sélectionnée doit appartenir à la même marque que la commande."
+msgstr ""
+"La destination sélectionnée doit appartenir à la même marque que la commande."
 
 #: lifecycle_service.py
 #, python-format
@@ -219,13 +232,21 @@ msgid "POS validated"
 msgstr "validée en caisse"
 
 #: lifecycle_service.py
-msgid "POS validation cannot include packaging-type items. Use the packaging endpoint to add packaging."
-msgstr "La validation en caisse ne peut pas inclure d'articles d'emballage. Ajoutez l'emballage à l'étape d'emballage."
+msgid ""
+"POS validation cannot include packaging-type items. Use the packaging "
+"endpoint to add packaging."
+msgstr ""
+"La validation en caisse ne peut pas inclure d'articles d'emballage. Ajoutez "
+"l'emballage à l'étape d'emballage."
 
 #: lifecycle_service.py
 #, python-format
-msgid "Product \"%(name)s\" (%(type)s) is not sellable. Only resell_product and pack items can appear on a customer order."
-msgstr "Le produit « %(name)s » (%(type)s) n'est pas vendable. Seuls les articles resell_product et pack peuvent figurer sur une commande client."
+msgid ""
+"Product \"%(name)s\" (%(type)s) is not sellable. Only resell_product and "
+"pack items can appear on a customer order."
+msgstr ""
+"Le produit « %(name)s » (%(type)s) n'est pas vendable. Seuls les articles "
+"resell_product et pack peuvent figurer sur une commande client."
 
 #: lifecycle_service.py
 #, python-format
@@ -234,8 +255,12 @@ msgstr "Le produit « %(name)s » n'est pas un article d'emballage."
 
 #: lifecycle_service.py
 #, python-format
-msgid "Insufficient packaging stock for \"%(name)s\". Required: %(required)s, available: %(available)s."
-msgstr "Stock d'emballage insuffisant pour « %(name)s ». Requis : %(required)s, disponible : %(available)s."
+msgid ""
+"Insufficient packaging stock for \"%(name)s\". Required: %(required)s, "
+"available: %(available)s."
+msgstr ""
+"Stock d'emballage insuffisant pour « %(name)s ». Requis : %(required)s, "
+"disponible : %(available)s."
 
 #: lifecycle_service.py
 #, python-format
@@ -252,12 +277,18 @@ msgid "Packaging is blocked for returned orders."
 msgstr "L'emballage est bloqué pour les commandes retournées."
 
 #: lifecycle_service.py
-msgid "Packaging requires a delivery code or in-store pickup flag. Send the order to delivery (or POS) first."
-msgstr "L'emballage nécessite un code de livraison ou un retrait en magasin. Envoyez d'abord la commande en livraison (ou en caisse)."
+msgid ""
+"Packaging requires a delivery code or in-store pickup flag. Send the order "
+"to delivery (or POS) first."
+msgstr ""
+"L'emballage nécessite un code de livraison ou un retrait en magasin. Envoyez "
+"d'abord la commande en livraison (ou en caisse)."
 
 #: lifecycle_service.py
 msgid "Order is already packaged. Pass allow_update=True to update packaging."
-msgstr "La commande est déjà emballée. Passez allow_update=True pour modifier l'emballage."
+msgstr ""
+"La commande est déjà emballée. Passez allow_update=True pour modifier "
+"l'emballage."
 
 #: lifecycle_service.py
 msgid "At least one packaging item is required."
@@ -290,7 +321,8 @@ msgstr "emballage annulé"
 
 #: lifecycle_service.py
 msgid "In-store pickup orders must go through POS, not delivery."
-msgstr "Les commandes en retrait magasin passent par la caisse, pas par la livraison."
+msgstr ""
+"Les commandes en retrait magasin passent par la caisse, pas par la livraison."
 
 #: lifecycle_service.py
 msgid "Order must be confirmed before delivery submission."
@@ -311,7 +343,9 @@ msgstr "Le retour de cette commande a déjà été traité."
 
 #: lifecycle_service.py
 msgid "Only completed (or in-fulfilment) orders can be returned."
-msgstr "Seules les commandes terminées (ou en cours d'expédition) peuvent être retournées."
+msgstr ""
+"Seules les commandes terminées (ou en cours d'expédition) peuvent être "
+"retournées."
 
 #: lifecycle_service.py
 #, python-format
@@ -321,7 +355,8 @@ msgstr "return_type invalide : %(value)s"
 #: lifecycle_service.py
 #, python-format
 msgid "Return %(type)s for order %(order)s (never sold — written off)"
-msgstr "Retour %(type)s pour la commande %(order)s (jamais vendue — sortie de stock)"
+msgstr ""
+"Retour %(type)s pour la commande %(order)s (jamais vendue — sortie de stock)"
 
 #: lifecycle_service.py
 #, python-format
@@ -398,8 +433,11 @@ msgstr "(pack : %(pack)s)"
 
 #: lifecycle_service.py
 #, python-format
-msgid "Return %(condition)s for order %(order)s%(pack)s (never sold — written off)"
-msgstr "Retour %(condition)s pour la commande %(order)s%(pack)s (jamais vendue — sortie de stock)"
+msgid ""
+"Return %(condition)s for order %(order)s%(pack)s (never sold — written off)"
+msgstr ""
+"Retour %(condition)s pour la commande %(order)s%(pack)s (jamais vendue — "
+"sortie de stock)"
 
 #: lifecycle_service.py
 #, python-format
@@ -412,8 +450,12 @@ msgid "Return DAMAGED for order %(order)s%(pack)s"
 msgstr "Retour endommagé pour la commande %(order)s%(pack)s"
 
 #: lifecycle_service.py
-msgid "An order that was never delivered cannot be exchanged. Return it (good / damaged / missing) and create a new order."
-msgstr "Une commande jamais livrée ne peut pas être échangée. Retournez-la (bon état / endommagé / manquant) et créez une nouvelle commande."
+msgid ""
+"An order that was never delivered cannot be exchanged. Return it (good / "
+"damaged / missing) and create a new order."
+msgstr ""
+"Une commande jamais livrée ne peut pas être échangée. Retournez-la (bon "
+"état / endommagé / manquant) et créez une nouvelle commande."
 
 #: lifecycle_service.py
 #, python-format
@@ -432,13 +474,19 @@ msgstr "Échange — retour en stock pour la commande %(order)s%(pack)s"
 
 #: lifecycle_service.py
 #, python-format
-msgid "Insufficient stock for replacement \"%(name)s\". Required: %(required)s, available: %(available)s."
-msgstr "Stock insuffisant pour le produit de remplacement « %(name)s ». Requis : %(required)s, disponible : %(available)s."
+msgid ""
+"Insufficient stock for replacement \"%(name)s\". Required: %(required)s, "
+"available: %(available)s."
+msgstr ""
+"Stock insuffisant pour le produit de remplacement « %(name)s ». Requis : "
+"%(required)s, disponible : %(available)s."
 
 #: lifecycle_service.py
 #, python-format
 msgid "Exchange replacement-out for order %(order)s%(pack)s"
-msgstr "Échange — sortie du produit de remplacement pour la commande %(order)s%(pack)s"
+msgstr ""
+"Échange — sortie du produit de remplacement pour la commande "
+"%(order)s%(pack)s"
 
 #: lifecycle_service.py
 msgid "Order must be marked as returned before stock restoration."
@@ -459,8 +507,12 @@ msgid "Stock restored from returned order %(order)s%(pack)s"
 msgstr "Stock remis depuis la commande retournée %(order)s%(pack)s"
 
 #: lifecycle_service.py
-msgid "You do not have permission to manually override an order status. This action is limited to admin / manager roles."
-msgstr "Vous n'avez pas la permission de modifier manuellement le statut d'une commande. Cette action est réservée aux rôles administrateur / manager."
+msgid ""
+"You do not have permission to manually override an order status. This action "
+"is limited to admin / manager roles."
+msgstr ""
+"Vous n'avez pas la permission de modifier manuellement le statut d'une "
+"commande. Cette action est réservée aux rôles administrateur / manager."
 
 #: lifecycle_service.py
 msgid "A reason is required for a manual status change."
@@ -473,8 +525,12 @@ msgstr "La commande est déjà « %(status)s »."
 
 #: lifecycle_service.py
 #, python-format
-msgid "Manual transition \"%(current)s\" → \"%(target)s\" is not allowed. Allowed from \"%(current)s\": %(allowed)s."
-msgstr "Le passage manuel de « %(current)s » à « %(target)s » n'est pas autorisé. Autorisés depuis « %(current)s » : %(allowed)s."
+msgid ""
+"Manual transition \"%(current)s\" → \"%(target)s\" is not allowed. Allowed "
+"from \"%(current)s\": %(allowed)s."
+msgstr ""
+"Le passage manuel de « %(current)s » à « %(target)s » n'est pas autorisé. "
+"Autorisés depuis « %(current)s » : %(allowed)s."
 
 #: lifecycle_service.py
 msgctxt "allowed order statuses"
@@ -608,7 +664,8 @@ msgstr "Échec de synchronisation"
 
 #: models.py
 msgid "Invoice number must use the format year/number, for example 2026/001."
-msgstr "Le numéro de facture doit être au format année/numéro, par exemple 2026/001."
+msgstr ""
+"Le numéro de facture doit être au format année/numéro, par exemple 2026/001."
 
 #: models.py
 msgid "Percentage discount must be between 0 and 100."
@@ -628,7 +685,8 @@ msgstr "Le point de vente doit appartenir à la même marque que la commande."
 
 #: models.py
 msgid "Fixed discount cannot exceed order lines total."
-msgstr "La remise fixe ne peut pas dépasser le total des lignes de la commande."
+msgstr ""
+"La remise fixe ne peut pas dépasser le total des lignes de la commande."
 
 #: models.py
 msgid "Quantity must be greater than zero."
@@ -908,11 +966,14 @@ msgstr "Saisissez un montant en espèces ou par carte pour le paiement mixte."
 
 #: payment_service.py
 msgid "Split payment requires both cash and card amounts."
-msgstr "Le paiement mixte nécessite un montant en espèces et un montant par carte."
+msgstr ""
+"Le paiement mixte nécessite un montant en espèces et un montant par carte."
 
 #: payment_service.py
 msgid "Cash and card amounts must equal the order total."
-msgstr "Les montants en espèces et par carte doivent être égaux au total de la commande."
+msgstr ""
+"Les montants en espèces et par carte doivent être égaux au total de la "
+"commande."
 
 #: payment_service.py
 msgid "Cash received is lower than the cash portion."
@@ -932,7 +993,9 @@ msgstr "L'année de la facture doit être valide et le numéro au moins égal à
 
 #: serializers.py
 msgid "The invoice number year must match the invoice date year."
-msgstr "L'année du numéro de facture doit correspondre à l'année de la date de facture."
+msgstr ""
+"L'année du numéro de facture doit correspondre à l'année de la date de "
+"facture."
 
 #: serializers.py
 msgid "Component-level conditions are not supported for exchanges."
@@ -945,8 +1008,14 @@ msgstr "Webhook WooCommerce : %(status)s"
 
 #: service.py
 #, python-format
-msgid "WooCommerce reports \"%(wc_status)s\" but the order is already done locally. Not cancelled, stock untouched: check with the customer and process a return if the goods come back."
-msgstr "WooCommerce indique « %(wc_status)s » mais la commande est déjà terminée ici. Elle n'a pas été annulée et le stock n'a pas bougé : vérifiez avec le client et traitez un retour si la marchandise revient."
+msgid ""
+"WooCommerce reports \"%(wc_status)s\" but the order is already done locally. "
+"Not cancelled, stock untouched: check with the customer and process a return "
+"if the goods come back."
+msgstr ""
+"WooCommerce indique « %(wc_status)s » mais la commande est déjà terminée "
+"ici. Elle n'a pas été annulée et le stock n'a pas bougé : vérifiez avec le "
+"client et traitez un retour si la marchandise revient."
 
 #: service.py
 #, python-format
@@ -955,8 +1024,14 @@ msgstr "Site web : %(wc_status)s après finalisation · %(order)s"
 
 #: service.py
 #, python-format
-msgid "WooCommerce marked order %(order)s as %(wc_status)s but it is already done here. It was not cancelled; check it and process a return if the goods come back."
-msgstr "WooCommerce a marqué la commande %(order)s comme %(wc_status)s alors qu'elle est déjà terminée ici. Elle n'a pas été annulée ; vérifiez-la et traitez un retour si la marchandise revient."
+msgid ""
+"WooCommerce marked order %(order)s as %(wc_status)s but it is already done "
+"here. It was not cancelled; check it and process a return if the goods come "
+"back."
+msgstr ""
+"WooCommerce a marqué la commande %(order)s comme %(wc_status)s alors qu'elle "
+"est déjà terminée ici. Elle n'a pas été annulée ; vérifiez-la et traitez un "
+"retour si la marchandise revient."
 
 #: service.py
 #, python-format
@@ -981,7 +1056,8 @@ msgstr "La commande doit contenir au moins une ligne (line_item)."
 
 #: service.py
 msgid "Duplicate order detected but no idempotency key was available."
-msgstr "Commande en double détectée, mais aucune clé d'idempotence n'est disponible."
+msgstr ""
+"Commande en double détectée, mais aucune clé d'idempotence n'est disponible."
 
 #: service.py
 #, python-format
@@ -990,7 +1066,8 @@ msgstr "Le prix de « %(name)s » est inférieur au prix autorisé."
 
 #: service.py
 msgid "Cannot sell this pack: a component is missing or out of stock."
-msgstr "Impossible de vendre ce pack : composant manquant ou stock insuffisant."
+msgstr ""
+"Impossible de vendre ce pack : composant manquant ou stock insuffisant."
 
 #: service.py
 #, python-format
@@ -1029,8 +1106,12 @@ msgstr "Le produit « %(name)s » n'a pas de stock dans le canal %(channel)s."
 
 #: service.py
 #, python-format
-msgid "Insufficient stock for \"%(name)s\". Required: %(required)s, available: %(available)s."
-msgstr "Stock insuffisant pour « %(name)s ». Requis : %(required)s, disponible : %(available)s."
+msgid ""
+"Insufficient stock for \"%(name)s\". Required: %(required)s, available: "
+"%(available)s."
+msgstr ""
+"Stock insuffisant pour « %(name)s ». Requis : %(required)s, disponible : "
+"%(available)s."
 
 #: service.py
 #, python-format
@@ -1044,8 +1125,12 @@ msgstr "Annulation automatique du stock pour la commande %(order)s"
 
 #: status_service.py
 #, python-format
-msgid "Invalid order status transition: %(old)s → %(new)s. Allowed from %(old)s: %(allowed)s."
-msgstr "Changement de statut de commande invalide : %(old)s → %(new)s. Autorisés depuis %(old)s : %(allowed)s."
+msgid ""
+"Invalid order status transition: %(old)s → %(new)s. Allowed from %(old)s: "
+"%(allowed)s."
+msgstr ""
+"Changement de statut de commande invalide : %(old)s → %(new)s. Autorisés "
+"depuis %(old)s : %(allowed)s."
 
 #: status_service.py
 msgid "(none — terminal status)"
@@ -1053,7 +1138,9 @@ msgstr "(aucun — statut final)"
 
 #: stock_service.py
 msgid "Pack components are missing or invalid; cannot stock-check."
-msgstr "Les composants du pack sont manquants ou invalides ; vérification du stock impossible."
+msgstr ""
+"Les composants du pack sont manquants ou invalides ; vérification du stock "
+"impossible."
 
 #: stock_service.py
 msgid "Product is not linked to a local product."
@@ -1065,8 +1152,12 @@ msgstr "Ce produit n'a pas de stock sur le site web."
 
 #: stock_service.py
 #, python-format
-msgid "Website stock is insufficient: required %(required)s, available %(available)s."
-msgstr "Stock du site web insuffisant : requis %(required)s, disponible %(available)s."
+msgid ""
+"Website stock is insufficient: required %(required)s, available "
+"%(available)s."
+msgstr ""
+"Stock du site web insuffisant : requis %(required)s, disponible "
+"%(available)s."
 
 #: stock_service.py
 msgid "No selected POS inventory row exists for this product."
@@ -1074,13 +1165,19 @@ msgstr "Ce produit n'a pas de stock dans la caisse sélectionnée."
 
 #: stock_service.py
 #, python-format
-msgid "Selected POS stock is insufficient: required %(required)s, available %(available)s."
-msgstr "Stock de la caisse sélectionnée insuffisant : requis %(required)s, disponible %(available)s."
+msgid ""
+"Selected POS stock is insufficient: required %(required)s, available "
+"%(available)s."
+msgstr ""
+"Stock de la caisse sélectionnée insuffisant : requis %(required)s, "
+"disponible %(available)s."
 
 #: stock_service.py
 #, python-format
 msgid "Cannot confirm — stock is no longer available to reserve: %(detail)s."
-msgstr "Confirmation impossible — le stock n'est plus disponible pour la réservation : %(detail)s."
+msgstr ""
+"Confirmation impossible — le stock n'est plus disponible pour la "
+"réservation : %(detail)s."
 
 #: stock_service.py
 #, python-format
@@ -1094,8 +1191,10 @@ msgstr "RUPTURE, survente de %(count)s"
 
 #: stock_service.py
 #, python-format
-msgid "Reservation released for order %(order)s (reserved %(before)s→%(after)s)"
-msgstr "Réservation libérée pour la commande %(order)s (réservé %(before)s→%(after)s)"
+msgid ""
+"Reservation released for order %(order)s (reserved %(before)s→%(after)s)"
+msgstr ""
+"Réservation libérée pour la commande %(order)s (réservé %(before)s→%(after)s)"
 
 #: tasks.py
 #, python-format
@@ -1105,7 +1204,9 @@ msgstr "La requête WooCommerce a échoué à la page %(page)s : %(error)s"
 #: views.py
 #, python-format
 msgid "This order is being handled by %(name)s. Your action was not applied."
-msgstr "Cette commande est en cours de traitement par %(name)s. Votre action n'a pas été appliquée."
+msgstr ""
+"Cette commande est en cours de traitement par %(name)s. Votre action n'a pas "
+"été appliquée."
 
 #: views.py
 msgid "This order already has an invoice."
@@ -1121,7 +1222,8 @@ msgstr "Données de commande invalides."
 
 #: views.py
 msgid "Selected client does not belong to this sales channel's company."
-msgstr "Le client sélectionné n'appartient pas à la société de ce canal de vente."
+msgstr ""
+"Le client sélectionné n'appartient pas à la société de ce canal de vente."
 
 #: views.py
 msgid "No active employee with this id in this company."
@@ -1178,15 +1280,20 @@ msgstr "Action groupée inconnue « %(action)s »."
 
 #: views.py
 msgid "pos_sales_channel is required to send orders to POS."
-msgstr "pos_sales_channel est obligatoire pour envoyer des commandes en caisse."
+msgstr ""
+"pos_sales_channel est obligatoire pour envoyer des commandes en caisse."
 
 #: views.py
 msgid "employee_id is required and must be an active employee of this company."
-msgstr "employee_id est obligatoire et doit correspondre à un employé actif de cette société."
+msgstr ""
+"employee_id est obligatoire et doit correspondre à un employé actif de cette "
+"société."
 
 #: views.py
 msgid "No employees are in the auto-assignment pool. Configure it first."
-msgstr "Aucun employé n'est inclus dans l'affectation automatique. Configurez-la d'abord."
+msgstr ""
+"Aucun employé n'est inclus dans l'affectation automatique. Configurez-la "
+"d'abord."
 
 #: views.py
 msgid "Not found or not permitted."
@@ -1223,16 +1330,26 @@ msgid "Order %(order)s submitted to delivery provider."
 msgstr "Commande %(order)s envoyée au transporteur."
 
 #: views.py
-msgid "No order matched this ticket, WooCommerce ID, order code, or delivery code."
-msgstr "Aucune commande ne correspond à ce ticket, ID WooCommerce, code de commande ou code de livraison."
+msgid ""
+"No order matched this ticket, WooCommerce ID, order code, or delivery code."
+msgstr ""
+"Aucune commande ne correspond à ce ticket, ID WooCommerce, code de commande "
+"ou code de livraison."
 
 #: views.py
-msgid "This order has no delivery code yet. Send it to delivery before packaging."
-msgstr "Cette commande n'a pas encore de code de livraison. Envoyez-la en livraison avant l'emballage."
+msgid ""
+"This order has no delivery code yet. Send it to delivery before packaging."
+msgstr ""
+"Cette commande n'a pas encore de code de livraison. Envoyez-la en livraison "
+"avant l'emballage."
 
 #: views.py
-msgid "This order is cancelled. Packaging should be blocked unless a manager confirms."
-msgstr "Cette commande est annulée. L'emballage doit être bloqué sauf confirmation d'un manager."
+msgid ""
+"This order is cancelled. Packaging should be blocked unless a manager "
+"confirms."
+msgstr ""
+"Cette commande est annulée. L'emballage doit être bloqué sauf confirmation "
+"d'un manager."
 
 #: views.py
 msgid "This order is already returned."
@@ -1240,7 +1357,8 @@ msgstr "Cette commande est déjà retournée."
 
 #: views.py
 msgid "Only WooCommerce-sourced orders can be re-synced."
-msgstr "Seules les commandes venant de WooCommerce peuvent être resynchronisées."
+msgstr ""
+"Seules les commandes venant de WooCommerce peuvent être resynchronisées."
 
 #: views.py
 msgid "order_ids must be a non-empty list."
@@ -1260,7 +1378,9 @@ msgstr "delay_date est obligatoire."
 
 #: views.py
 msgid "No order matched this barcode, QR code, WooCommerce ID, or order code."
-msgstr "Aucune commande ne correspond à ce code-barres, QR code, ID WooCommerce ou code de commande."
+msgstr ""
+"Aucune commande ne correspond à ce code-barres, QR code, ID WooCommerce ou "
+"code de commande."
 
 #: views.py
 msgid "sales_channel is required."
@@ -1276,6 +1396,11 @@ msgstr "Ce n'est pas un canal WooCommerce."
 
 #: views.py
 #, python-format
+msgid "Failed to fetch orders from WooCommerce: %(error)s"
+msgstr "Impossible de récupérer les commandes WooCommerce : %(error)s"
+
+#: views.py
+#, python-format
 msgid "the WooCommerce store at %(host)s"
 msgstr "la boutique WooCommerce %(host)s"
 
@@ -1285,8 +1410,15 @@ msgstr "la boutique WooCommerce"
 
 #: views.py
 #, python-format
-msgid "Cannot reach %(store)s (%(page)s). The store domain could not be resolved or the connection failed after 3 attempts — check the Store URL on the sales channel and the server's internet connection. Details: %(error)s"
-msgstr "Impossible de joindre %(store)s (%(page)s). Le domaine de la boutique est introuvable ou la connexion a échoué après 3 tentatives — vérifiez l'URL de la boutique sur le canal de vente et la connexion internet du serveur. Détails : %(error)s"
+msgid ""
+"Cannot reach %(store)s (%(page)s). The store domain could not be resolved or "
+"the connection failed after 3 attempts — check the Store URL on the sales "
+"channel and the server's internet connection. Details: %(error)s"
+msgstr ""
+"Impossible de joindre %(store)s (%(page)s). Le domaine de la boutique est "
+"introuvable ou la connexion a échoué après 3 tentatives — vérifiez l'URL de "
+"la boutique sur le canal de vente et la connexion internet du serveur. "
+"Détails : %(error)s"
 
 #: views.py
 #, python-format
@@ -1296,7 +1428,8 @@ msgstr "page de synchronisation %(page)s"
 #: views.py
 #, python-format
 msgid "WooCommerce timed out at page %(page)s. Retry later."
-msgstr "WooCommerce n'a pas répondu à temps à la page %(page)s. Réessayez plus tard."
+msgstr ""
+"WooCommerce n'a pas répondu à temps à la page %(page)s. Réessayez plus tard."
 
 #: views.py
 #, python-format
@@ -1306,17 +1439,14 @@ msgstr "page d'aperçu %(page)s"
 #: views.py
 #, python-format
 msgid "WooCommerce timed out while loading preview page %(page)s."
-msgstr "WooCommerce n'a pas répondu à temps lors du chargement de la page d'aperçu %(page)s."
+msgstr ""
+"WooCommerce n'a pas répondu à temps lors du chargement de la page d'aperçu "
+"%(page)s."
 
 #: views.py
 #, python-format
 msgid "Sync enqueued for channel \"%(channel)s\"."
 msgstr "Synchronisation programmée pour le canal « %(channel)s »."
-
-#: views.py
-#, python-format
-msgid "Failed to fetch orders from WooCommerce: %(error)s"
-msgstr "Impossible de récupérer les commandes WooCommerce : %(error)s"
 
 #: views.py
 msgid "Sync completed."
@@ -1329,3 +1459,25 @@ msgstr "wc_order_ids est obligatoire et ne doit pas être vide."
 #: views.py
 msgid "Selected orders synced."
 msgstr "Commandes sélectionnées synchronisées."
+
+#: wc_client.py
+#, python-format
+msgid ""
+"WooCommerce refused the API keys (HTTP %(code)s). Check the consumer key and "
+"secret of the sales channel."
+msgstr ""
+"WooCommerce a refusé les clés API (HTTP %(code)s). Vérifiez la clé client et "
+"le secret client du canal de vente."
+
+#: wc_client.py
+#, python-format
+msgid "WooCommerce returned HTTP %(code)s."
+msgstr "WooCommerce a renvoyé une erreur HTTP %(code)s."
+
+#: wc_client.py
+#, python-format
+msgid ""
+"The WooCommerce store URL of this sales channel cannot be used: %(reason)s"
+msgstr ""
+"L'adresse de la boutique WooCommerce de ce canal de vente ne peut pas être "
+"utilisée : %(reason)s"

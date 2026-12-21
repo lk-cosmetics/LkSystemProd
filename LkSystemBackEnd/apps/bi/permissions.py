@@ -8,9 +8,11 @@ querying logic via ``scope_request_to_user``.
 
 from __future__ import annotations
 
+from django.utils.translation import gettext as _
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import BasePermission
 
-from apps.rbac.services import PermissionService
+from apps.rbac.services import PermissionService, visible_brand_ids
 
 
 BI_DASHBOARD_PERMISSION = 'view_bi_dashboard'
@@ -51,8 +53,9 @@ def scope_request_to_user(user, requested_company_id, requested_brand_id):
     Resolve effective (company_id, brand_id) for the request.
 
     - Platform admin: may pass any company/brand (None == aggregate all visible).
-    - Company-scoped user: forced to their ``current_company``; brand must be
-      one they are allowed to see (or any if they have ``switch_brands``).
+    - Company-scoped user: forced to their ``current_company``; a requested
+      brand must be one they can see (``visible_brand_ids``) in that company,
+      otherwise ``PermissionDenied``.
 
     Returns (company_id, brand_id) where either may be None to mean "all".
     """
@@ -82,13 +85,15 @@ def scope_request_to_user(user, requested_company_id, requested_brand_id):
     if not company_id:
         return None, None
 
-    allowed_brand_ids = set(
-        user.allowed_brands.values_list('id', flat=True)
-    ) if hasattr(user, 'allowed_brands') else set()
-
     brand_id = int(requested_brand_id) if requested_brand_id else None
-    if brand_id and allowed_brand_ids and brand_id not in allowed_brand_ids:
-        # Requested a brand the user can't see → fall back to first allowed
-        brand_id = next(iter(allowed_brand_ids), None)
+    if brand_id:
+        # Refuse any brand outside the user's reach — including when their
+        # ``allowed_brands`` is empty, which used to accept every brand id.
+        from apps.brands.models import Brand
+
+        visible = visible_brand_ids(user)
+        in_reach = visible is None or brand_id in visible
+        if not in_reach or not Brand.objects.filter(pk=brand_id, company_id=company_id).exists():
+            raise PermissionDenied(_('You cannot view this brand.'))
 
     return company_id, brand_id

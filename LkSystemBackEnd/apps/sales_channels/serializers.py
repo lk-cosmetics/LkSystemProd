@@ -4,6 +4,9 @@ LkSystem Sales Channels App - Serializers
 
 from django.utils.translation import gettext as _
 from rest_framework import serializers
+
+from apps.rbac.scoping import BRAND, SALES_CHANNEL, TenantScopedFieldsMixin
+from core.url_safety import UnsafeURLError, assert_safe_outbound_url
 from .models import SalesChannel
 
 
@@ -59,12 +62,28 @@ class ChannelSecretsMixin:
         return allowed_by_brand[channel.brand_id]
 
 
-class SalesChannelSerializer(ChannelSecretsMixin, serializers.ModelSerializer):
+def validate_store_url(value):
+    """Refuse a store URL the server must not call (localhost, private or
+    cloud-metadata address…): every sync would make the server fetch it."""
+    if value:
+        try:
+            assert_safe_outbound_url(value)
+        except UnsafeURLError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
+    return value
+
+
+class SalesChannelSerializer(
+    TenantScopedFieldsMixin, ChannelSecretsMixin, serializers.ModelSerializer,
+):
     """
     Full serializer for SalesChannel model.
     Returns all data including WooCommerce configuration.
     """
-    
+
+    # A channel can only be created under / moved to a brand the caller reaches.
+    tenant_scoped_fields = {'brand': (BRAND, 'id')}
+
     channel_type_display = serializers.CharField(
         source='get_channel_type_display',
         read_only=True
@@ -121,6 +140,9 @@ class SalesChannelSerializer(ChannelSecretsMixin, serializers.ModelSerializer):
             'updated_at',
         ]
         read_only_fields = ['id', 'created_at', 'updated_at', 'webhook_url']
+
+    def validate_wc_store_url(self, value):
+        return validate_store_url(value)
 
     def validate(self, attrs):
         """Validate channel-type-specific required fields."""
@@ -340,9 +362,12 @@ class CashSessionCloseSerializer(serializers.Serializer):
     closing_note = serializers.CharField(required=False, allow_blank=True, max_length=1000)
 
 
-class CashMovementSerializer(serializers.ModelSerializer):
+class CashMovementSerializer(TenantScopedFieldsMixin, serializers.ModelSerializer):
     """One serializer for both sides of the till — expenses (cash out) and
     alimentations / deposits (cash in), discriminated by ``movement_type``."""
+    # An edit must not move a movement onto another register's till.
+    tenant_scoped_fields = {'sales_channel': (SALES_CHANNEL, 'id')}
+
     movement_type_display = serializers.CharField(source='get_movement_type_display', read_only=True)
     category_display = serializers.SerializerMethodField()
     sales_channel_name = serializers.CharField(source='sales_channel.name', read_only=True)

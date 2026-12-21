@@ -28,6 +28,15 @@ class LifecycleError(Exception):
         super().__init__(message)
 
 
+def _company_products(order):
+    """Products an order may reference by id (packaging, replacements): its
+    own company's, or brandless ones. Another company's product is reported
+    as "not found" — its stock is never touched and its name never shown."""
+    return Product.objects.filter(
+        models.Q(brand__isnull=True) | models.Q(brand__company_id=order.company_id)
+    )
+
+
 class OrderLifecycleService:
     """Single backend source of truth for order lifecycle actions."""
 
@@ -863,7 +872,9 @@ class OrderLifecycleService:
                 raise LifecycleError(_('Packaging quantity must be greater than zero.'))
             desired[pid] = desired.get(pid, 0) + qty
 
-        products = {p.id: p for p in Product.objects.filter(id__in=desired.keys())}
+        products = {
+            p.id: p for p in _company_products(order).filter(id__in=desired.keys())
+        }
         for pid in desired:
             product = products.get(pid)
             if not product:
@@ -1435,7 +1446,7 @@ class OrderLifecycleService:
             if item.get('replacement_product_id')
         }
         replacement_products = {
-            p.id: p for p in Product.objects.filter(id__in=replacement_ids)
+            p.id: p for p in _company_products(order).filter(id__in=replacement_ids)
         } if replacement_ids else {}
 
         inv_product_ids: set[int] = set()

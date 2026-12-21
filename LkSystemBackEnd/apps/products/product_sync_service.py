@@ -16,6 +16,7 @@ from woocommerce import API as WooCommerceAPI
 
 from apps.products.models import Product
 from apps.sales_channels.models import SalesChannel
+from core.url_safety import UnsafeURLError, assert_safe_outbound_url
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +51,18 @@ class ProductSyncService:
                 sales_channel.name, sales_channel.id
             )
             return None
-        
+
+        # The store URL is user-configured: never let it make the server call an
+        # internal address (re-checked here, its DNS answer may have changed).
+        try:
+            assert_safe_outbound_url(sales_channel.wc_store_url)
+        except UnsafeURLError as exc:
+            logger.warning(
+                "Sales channel %s (id=%s) has an unsafe wc_store_url: %s",
+                sales_channel.name, sales_channel.id, exc,
+            )
+            return None
+
         try:
             return WooCommerceAPI(
                 url=sales_channel.wc_store_url,
@@ -132,10 +144,13 @@ class ProductSyncService:
             if images and isinstance(images[0], dict) else ''
         )
         try:
+            # WooCommerce ids are only unique within one store: match on the
+            # channel's brand too, or another company's product with the same
+            # id would be overwritten and moved into this brand.
             product, created = Product.objects.update_or_create(
                 wc_product_id=wc_id,
+                brand=sales_channel.brand,
                 defaults={
-                    'brand': sales_channel.brand,
                     'name': wc_data.get('name', f'Product {wc_id}'),
                     'barcode': wc_data.get('sku', ''),
                     'product_link': wc_data.get('permalink', '') or '',

@@ -7,6 +7,7 @@ from rest_framework import serializers
 from django.utils import timezone
 from django.utils.translation import gettext as _
 from .models import Order, OrderLine, OrderLog, OrderSyncEvent
+from .wc_client import wc_error_message
 from apps.sales_channels.models import SalesChannel
 from apps.clients.models import Client
 from apps.products.models import Product
@@ -270,6 +271,14 @@ class OrderListSerializer(serializers.ModelSerializer):
             'delivery_method', 'stock_status', 'priority_level', 'sync_status',
             'sync_error_message', 'last_sync_at',
         ]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # Rows written before errors were cleaned may hold a raw WooCommerce
+        # body or a URL with the API keys: never send those to the browser.
+        if data.get('sync_error_message'):
+            data['sync_error_message'] = wc_error_message(data['sync_error_message'])
+        return data
 
     @staticmethod
     def get_client_name(obj):
@@ -813,6 +822,18 @@ class OrderSyncEventSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # Same as Order.sync_error_message: clean rows stored before the fix.
+        details = data.get('error_detail')
+        if isinstance(details, list):
+            data['error_detail'] = [
+                {**item, 'error': wc_error_message(item['error'])}
+                if isinstance(item, dict) and item.get('error') else item
+                for item in details
+            ]
+        return data
+
 
 # ═════════════════════════════════════════════════════════════════════════════
 # Audit log
@@ -825,6 +846,16 @@ class OrderLogSerializer(serializers.ModelSerializer):
     class Meta:
         model  = OrderLog
         fields = ['id', 'action', 'action_display', 'user', 'user_name', 'details', 'created_at']
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        details = data.get('details')
+        if (
+            instance.action == OrderLog.Action.SYNC_FAILED
+            and isinstance(details, dict) and details.get('error')
+        ):
+            data['details'] = {**details, 'error': wc_error_message(details['error'])}
+        return data
 
 
 # ═════════════════════════════════════════════════════════════════════════════

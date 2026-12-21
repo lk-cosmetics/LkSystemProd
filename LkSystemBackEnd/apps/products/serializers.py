@@ -9,8 +9,10 @@ from django.utils.translation import gettext as _, pgettext
 from rest_framework import serializers
 from decimal import Decimal
 
+from .images import validate_uploaded_image
 from .models import Product, ProductAuditLog
 from apps.categories.models import Category
+from apps.rbac.scoping import BRAND, SALES_CHANNEL, TenantScopedFieldsMixin, scoped_queryset
 
 
 class PackItemSerializer(serializers.Serializer):
@@ -19,8 +21,18 @@ class PackItemSerializer(serializers.Serializer):
     quantity = serializers.IntegerField(min_value=1)
 
 
-class ProductSerializer(serializers.ModelSerializer):
+class ProductSerializer(TenantScopedFieldsMixin, serializers.ModelSerializer):
     """Full serializer for detail views and create/update."""
+
+    # Tenant isolation: the brand and the categories must be within the
+    # caller's reach (create AND update). Scoping the field querysets rejects a
+    # foreign-company id at field level — before validate() and independent of
+    # when the product's brand is resolved (the brand can be injected after
+    # validation on the workspace-create path).
+    tenant_scoped_fields = {
+        'brand': (BRAND, 'id'),
+        'categories': (SALES_CHANNEL, 'sales_channel_id'),
+    }
 
     brand_name = serializers.CharField(source='brand.name', read_only=True, allow_null=True)
     profit_margin = serializers.FloatField(read_only=True)
@@ -34,7 +46,10 @@ class ProductSerializer(serializers.ModelSerializer):
     category_names = serializers.SerializerMethodField(read_only=True)
     stock_total = serializers.SerializerMethodField(read_only=True)
     stock_by_channel = serializers.SerializerMethodField(read_only=True)
-    image = serializers.ImageField(required=False, allow_null=True, use_url=True)
+    image = serializers.ImageField(
+        required=False, allow_null=True, use_url=True,
+        validators=[validate_uploaded_image],
+    )
 
     class Meta:
         model = Product
@@ -79,26 +94,6 @@ class ProductSerializer(serializers.ModelSerializer):
             'is_deleted',
             'deleted_at',
         ]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        # Tenant isolation: a user may only link a product to categories inside
-        # the sales channels they can reach. Scoping the field queryset rejects
-        # a foreign-company category PK at field level — before validate() and
-        # independent of when the product's brand is resolved (the brand can be
-        # injected after validation on the workspace-create path).
-        request = self.context.get('request')
-        categories_field = self.fields.get('categories')
-        if request is not None and categories_field is not None:
-            from apps.rbac.services import visible_sales_channel_ids
-            channel_ids = visible_sales_channel_ids(request.user)
-            if channel_ids is None:
-                queryset = Category.objects.all()
-            elif not channel_ids:
-                queryset = Category.objects.none()
-            else:
-                queryset = Category.objects.filter(sales_channel_id__in=channel_ids)
-            categories_field.child_relation.queryset = queryset
 
     def get_pack_items_detail(self, obj):
         """Enrich pack_items with product name and image for display."""
@@ -186,6 +181,8 @@ class ProductSerializer(serializers.ModelSerializer):
             # Validate structure
             serializer = PackItemSerializer(data=pack_items, many=True)
             serializer.is_valid(raise_exception=True)
+            if 'pack_items' in attrs:
+                self._check_pack_items_in_reach(serializer.validated_data)
         elif pack_items:
             raise serializers.ValidationError({
                 'pack_items': _('pack_items must be empty when is_pack is False.')
@@ -210,6 +207,24 @@ class ProductSerializer(serializers.ModelSerializer):
                     })
 
         return attrs
+
+    def _check_pack_items_in_reach(self, items):
+        """A pack may only contain products the caller can reach — never
+        another company's product (its name and price would then show here)."""
+        user = getattr(self.context.get('request'), 'user', None)
+        if user is None:
+            return
+        ids = {item['product_id'] for item in items}
+        reachable = set(
+            scoped_queryset(Product.objects.filter(pk__in=ids), user, BRAND, 'brand_id')
+            .values_list('pk', flat=True)
+        )
+        missing = ids - reachable
+        if missing:
+            # Same answer as for an id that does not exist at all.
+            raise serializers.ValidationError({
+                'pack_items': _('Product IDs not found: %(ids)s') % {'ids': sorted(missing)},
+            })
 
     def create(self, validated_data):
         instance = super().create(validated_data)

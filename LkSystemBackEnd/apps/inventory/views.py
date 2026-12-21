@@ -5,6 +5,7 @@ REST API views for inventory management.
 
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 import django_filters
@@ -21,12 +22,14 @@ from apps.inventory.models import (
     ProductionBatchComponent,
     SalesChannelInventory,
 )
+from apps.products.models import Product
 from apps.sales_channels.models import SalesChannel
 from apps.inventory.serializers import (
     SalesChannelInventoryListSerializer, SalesChannelInventoryDetailSerializer,
     SalesChannelInventoryCreateSerializer, SalesChannelInventoryAdjustSerializer,
     InventoryMovementListSerializer, InventoryMovementDetailSerializer,
     InventoryMovementCreateSerializer, InventoryMovementCompleteSerializer,
+    InventoryMovementUpdateSerializer,
     TransferCreateSerializer, ProductInventorySummarySerializer,
     BillOfMaterialsListSerializer, BillOfMaterialsDetailSerializer,
     ProductionBatchListSerializer, ProductionBatchDetailSerializer,
@@ -34,6 +37,7 @@ from apps.inventory.serializers import (
     ProductionBatchUpdateSerializer, ProductionBatchCancelSerializer,
 )
 from apps.rbac.permissions import ActionPermissionMixin
+from apps.rbac.scoping import BRAND, scoped_queryset
 
 
 def _allowed_sales_channel_ids(user):
@@ -117,6 +121,7 @@ class SalesChannelInventoryViewSet(ActionPermissionMixin, viewsets.ModelViewSet)
                 status=status.HTTP_400_BAD_REQUEST,
             )
         allowed = _allowed_sales_channel_ids(request.user)
+        reachable_products = scoped_queryset(Product.objects.all(), request.user, BRAND, 'brand_id')
         created, updated, errors = 0, 0, []
         with transaction.atomic():
             for idx, item in enumerate(items):
@@ -131,6 +136,14 @@ class SalesChannelInventoryViewSet(ActionPermissionMixin, viewsets.ModelViewSet)
                     errors.append({'index': idx, 'error': _('Quantity cannot be negative.')})
                     continue
                 if allowed is not None and channel_id not in allowed:
+                    errors.append({'index': idx, 'error': _('You cannot manage this sales channel.')})
+                    continue
+                if not reachable_products.filter(id=product_id).exists():
+                    # Another company's product (or no such product): never
+                    # create a stock row for it.
+                    errors.append({'index': idx, 'error': _('You cannot manage this product.')})
+                    continue
+                if allowed is None and not SalesChannel.objects.filter(id=channel_id).exists():
                     errors.append({'index': idx, 'error': _('You cannot manage this sales channel.')})
                     continue
 
@@ -364,8 +377,19 @@ class InventoryMovementViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
             return InventoryMovementCompleteSerializer
         elif self.action == 'transfer':
             return TransferCreateSerializer
+        elif self.action in ('update', 'partial_update'):
+            return InventoryMovementUpdateSerializer
         return InventoryMovementListSerializer
-    
+
+    def perform_update(self, serializer):
+        # A movement can be visible through its destination only; editing it
+        # (e.g. completing it) changes the source channel's stock, so the
+        # source must be in reach too.
+        allowed = _allowed_sales_channel_ids(self.request.user)
+        if allowed is not None and serializer.instance.sales_channel_id not in allowed:
+            raise PermissionDenied(_('You cannot manage this sales channel.'))
+        serializer.save()
+
     def get_queryset(self):
         queryset = super().get_queryset()
         allowed_channel_ids = _allowed_sales_channel_ids(self.request.user)
@@ -525,7 +549,7 @@ class ProductionBatchViewSet(viewsets.ModelViewSet):
 
     def get_permissions(self):
         from apps.rbac.permissions import require_permission
-        if self.action in ('list', 'retrieve'):
+        if self.action in ('list', 'retrieve', 'in_factory'):
             return [IsAuthenticated(), require_permission('view_manufacturing')()]
         if self.action == 'create':
             return [IsAuthenticated(), require_permission('send_to_factory')()]
@@ -602,6 +626,10 @@ class ProductionBatchViewSet(viewsets.ModelViewSet):
             ],
             quantity_sent__gt=F('quantity_consumed'),
         )
+        # Same channel scope as the batches list: never another company's stock.
+        channel_ids = _allowed_sales_channel_ids(request.user)
+        if channel_ids is not None:
+            queryset = queryset.filter(production_batch__sales_channel_id__in=channel_ids)
 
         company_id = request.query_params.get('company')
         sales_channel_id = request.query_params.get('sales_channel')

@@ -168,8 +168,11 @@ class PromotionViewSet(viewsets.ModelViewSet):
             return queryset
         if not brand_ids:
             return queryset.none()
+        # A promotion without a brand belongs to its product's brand — never
+        # visible to every company.
         return queryset.filter(
-            Q(brand_id__in=brand_ids) | Q(brand__isnull=True)
+            Q(brand_id__in=brand_ids)
+            | Q(brand__isnull=True, product__brand_id__in=brand_ids)
         )
 
     # ──────────────────────────────────────────────────────────────────────────
@@ -188,7 +191,9 @@ class PromotionViewSet(viewsets.ModelViewSet):
     def add_channel_rule(self, request, pk=None):
         """POST /promotions/{id}/add_channel_rule/ – add a channel rule."""
         promotion = self.get_object()
-        serializer = PromotionChannelRuleInputSerializer(data=request.data)
+        serializer = PromotionChannelRuleInputSerializer(
+            data=request.data, context={'request': request},
+        )
         serializer.is_valid(raise_exception=True)
 
         data = serializer.validated_data
@@ -277,6 +282,16 @@ class PromotionViewSet(viewsets.ModelViewSet):
     # Discount Calculation
     # ──────────────────────────────────────────────────────────────────────────
 
+    @staticmethod
+    def _reachable_channels(user):
+        """Channels a price lookup may target: the caller's own (same rule as
+        the channel lists). Another company's promotions stay private; its
+        channel is answered as "not found"."""
+        from apps.rbac.services import visible_sales_channel_ids
+        channel_ids = visible_sales_channel_ids(user)
+        channels = SalesChannel.objects.all()
+        return channels if channel_ids is None else channels.filter(id__in=channel_ids)
+
     @action(detail=False, methods=['post'], url_path='calculate_discount',
             permission_classes=[IsAuthenticated, CanCalculateDiscount])
     def calculate_discount(self, request):
@@ -292,7 +307,7 @@ class PromotionViewSet(viewsets.ModelViewSet):
 
         try:
             product = Product.objects.get(id=product_id)
-            channel = SalesChannel.objects.get(id=sales_channel_id)
+            channel = self._reachable_channels(request.user).get(id=sales_channel_id)
         except (Product.DoesNotExist, SalesChannel.DoesNotExist):
             return Response(
                 {'error': _('Product or Sales Channel not found.')},
@@ -384,7 +399,7 @@ class PromotionViewSet(viewsets.ModelViewSet):
             )
 
         try:
-            channel = SalesChannel.objects.get(id=sales_channel_id)
+            channel = self._reachable_channels(request.user).get(id=sales_channel_id)
         except SalesChannel.DoesNotExist:
             return Response(
                 {'error': _('Sales Channel not found.')},
@@ -767,7 +782,8 @@ class PromotionViewSet(viewsets.ModelViewSet):
             )
 
         serializer = UpdatePromotionGroupSerializer(
-            data=request.data, context={'request': request},
+            data=request.data,
+            context={'request': request, 'group_brand': members[0].brand},
         )
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
@@ -890,6 +906,6 @@ class PromotionChannelRuleViewSet(viewsets.ModelViewSet):
         if not brand_ids:
             return queryset.none()
         return queryset.filter(
-            Q(promotion__brand_id__in=brand_ids) |
-            Q(promotion__brand__isnull=True)
+            Q(promotion__brand_id__in=brand_ids)
+            | Q(promotion__brand__isnull=True, promotion__product__brand_id__in=brand_ids)
         )

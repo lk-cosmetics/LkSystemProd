@@ -18,7 +18,15 @@ from apps.inventory.models import (
 )
 from apps.inventory.production_service import ProductionService
 from apps.products.models import Product
+from apps.rbac.scoping import BRAND, SALES_CHANNEL, TenantScopedFieldsMixin
 from apps.sales_channels.models import SalesChannel
+
+
+# A stock write must stay inside the caller's reach: a channel they can see and
+# a product of a brand they can see. An out-of-reach id is refused as "object
+# does not exist" on create and update alike (platform admins are not narrowed).
+CHANNEL_IN_REACH = (SALES_CHANNEL, 'id')
+PRODUCT_IN_REACH = (BRAND, 'brand_id')
 
 
 # =============================================================================
@@ -68,9 +76,11 @@ class SalesChannelInventoryDetailSerializer(SalesChannelInventoryListSerializer)
         return InventoryMovementListSerializer(movements, many=True, context=self.context).data
 
 
-class SalesChannelInventoryCreateSerializer(serializers.ModelSerializer):
+class SalesChannelInventoryCreateSerializer(TenantScopedFieldsMixin, serializers.ModelSerializer):
     """Serializer for creating/updating channel inventory."""
-    
+
+    tenant_scoped_fields = {'sales_channel': CHANNEL_IN_REACH, 'product': PRODUCT_IN_REACH}
+
     class Meta:
         model = SalesChannelInventory
         fields = [
@@ -80,8 +90,10 @@ class SalesChannelInventoryCreateSerializer(serializers.ModelSerializer):
     
     def validate(self, attrs):
         """Validate channel belongs to the same brand as the product."""
-        sales_channel = attrs.get('sales_channel')
-        product = attrs.get('product')
+        # A partial update may change only one side: compare with the other
+        # side as stored, or a PATCH could pair a product with a foreign channel.
+        sales_channel = attrs.get('sales_channel', getattr(self.instance, 'sales_channel', None))
+        product = attrs.get('product', getattr(self.instance, 'product', None))
 
         if sales_channel and product and product.brand_id:
             if sales_channel.brand_id != product.brand_id:
@@ -172,9 +184,25 @@ class InventoryMovementDetailSerializer(InventoryMovementListSerializer):
         fields = InventoryMovementListSerializer.Meta.fields + ['related_movement_ref']
 
 
-class InventoryMovementCreateSerializer(serializers.ModelSerializer):
+class InventoryMovementUpdateSerializer(TenantScopedFieldsMixin, InventoryMovementListSerializer):
+    """PUT / PATCH of a movement: same fields as the list, relations kept in reach."""
+
+    tenant_scoped_fields = {
+        'sales_channel': CHANNEL_IN_REACH,
+        'destination_channel': CHANNEL_IN_REACH,
+        'product': PRODUCT_IN_REACH,
+    }
+
+
+class InventoryMovementCreateSerializer(TenantScopedFieldsMixin, serializers.ModelSerializer):
     """Serializer for creating inventory movements."""
-    
+
+    tenant_scoped_fields = {
+        'sales_channel': CHANNEL_IN_REACH,
+        'destination_channel': CHANNEL_IN_REACH,
+        'product': PRODUCT_IN_REACH,
+    }
+
     class Meta:
         model = InventoryMovement
         fields = [
@@ -285,8 +313,14 @@ class InventoryMovementCompleteSerializer(serializers.Serializer):
         return instance
 
 
-class TransferCreateSerializer(serializers.Serializer):
+class TransferCreateSerializer(TenantScopedFieldsMixin, serializers.Serializer):
     """Simplified serializer for creating inter-channel transfers."""
+    tenant_scoped_fields = {
+        'source_channel': CHANNEL_IN_REACH,
+        'destination_channel': CHANNEL_IN_REACH,
+        'product': PRODUCT_IN_REACH,
+    }
+
     source_channel = serializers.PrimaryKeyRelatedField(queryset=SalesChannel.objects.all())
     destination_channel = serializers.PrimaryKeyRelatedField(queryset=SalesChannel.objects.all())
     product = serializers.PrimaryKeyRelatedField(
@@ -442,7 +476,11 @@ class BillOfMaterialsListSerializer(serializers.ModelSerializer):
         ]
 
 
-class BillOfMaterialsDetailSerializer(BillOfMaterialsListSerializer):
+class BillOfMaterialsDetailSerializer(TenantScopedFieldsMixin, BillOfMaterialsListSerializer):
+    # A BOM drives the stock deducted by every production order of its product:
+    # only for a product the caller can reach.
+    tenant_scoped_fields = {'finished_product': PRODUCT_IN_REACH}
+
     items = BillOfMaterialsItemSerializer(many=True)
 
     class Meta(BillOfMaterialsListSerializer.Meta):
@@ -539,7 +577,12 @@ class ProductionBatchDetailSerializer(ProductionBatchListSerializer):
         fields = ProductionBatchListSerializer.Meta.fields + ['components']
 
 
-class ProductionBatchSendSerializer(serializers.Serializer):
+class ProductionBatchSendSerializer(TenantScopedFieldsMixin, serializers.Serializer):
+    tenant_scoped_fields = {
+        'sales_channel': CHANNEL_IN_REACH,
+        'finished_product': PRODUCT_IN_REACH,
+    }
+
     sales_channel = serializers.PrimaryKeyRelatedField(queryset=SalesChannel.objects.all())
     finished_product = serializers.PrimaryKeyRelatedField(queryset=Product.objects.all())
     planned_quantity = serializers.IntegerField(min_value=1)

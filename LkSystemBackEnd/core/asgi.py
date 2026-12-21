@@ -23,8 +23,8 @@ websocket_urlpatterns = (
 )
 
 # All WebSocket traffic passes through JWT auth so consumers can read
-# ``scope['user']``. Token-less connections (e.g. the public inventory feed)
-# simply arrive as AnonymousUser and keep working unchanged.
+# ``scope['user']``. Token-less connections arrive as AnonymousUser, which
+# every consumer refuses (close code 4401).
 application = ProtocolTypeRouter({
     'http': django_asgi_app,
     'websocket': JWTAuthMiddleware(URLRouter(websocket_urlpatterns)),

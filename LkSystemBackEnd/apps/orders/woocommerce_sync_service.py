@@ -26,6 +26,7 @@ from django.utils import timezone
 
 from apps.orders.logging_service import OrderLoggingService
 from apps.orders.models import Order, OrderLog, SystemSetting, default_wc_status_map
+from apps.orders.wc_client import WooCommerceHTTPError, build_wc_client, wc_error_message
 
 
 class WooCommerceSyncService:
@@ -66,16 +67,10 @@ class WooCommerceSyncService:
 
     @classmethod
     def _build_client(cls, channel):
-        # Imported lazily so the module never needs the dependency at import time
-        # (and so tests can patch this classmethod without the package present).
-        from woocommerce import API as WooCommerceAPI
-
-        return WooCommerceAPI(
-            url=channel.wc_store_url,
-            consumer_key=channel.wc_consumer_key,
-            consumer_secret=channel.wc_consumer_secret,
-            version='wc/v3',
-            timeout=getattr(settings, 'WC_ORDER_PUSH_TIMEOUT', 30),
+        # Tests patch this classmethod. Raises UnsafeURLError for a store URL
+        # the server must not call — recorded as a sync failure by the caller.
+        return build_wc_client(
+            channel, timeout=getattr(settings, 'WC_ORDER_PUSH_TIMEOUT', 30),
         )
 
     # ── Push ──────────────────────────────────────────────────────────────────
@@ -116,8 +111,7 @@ class WooCommerceSyncService:
             response = client.put(f'orders/{order.external_order_id}', {'status': target})
             status_code = getattr(response, 'status_code', None)
             if status_code is not None and status_code >= 400:
-                body = getattr(response, 'text', '') or ''
-                raise RuntimeError(f'WooCommerce returned HTTP {status_code}: {body[:300]}')
+                raise WooCommerceHTTPError(status_code)
         except Exception as exc:  # noqa: BLE001 - local stays the source of truth
             cls._record_failure(order, target, exc, actor=actor)
             return order
@@ -174,8 +168,10 @@ class WooCommerceSyncService:
     @classmethod
     @transaction.atomic
     def _record_failure(cls, order: Order, target: str, exc: Exception, *, actor=None) -> None:
+        # Shown in the order API and history: never an upstream body or a key.
+        message = wc_error_message(exc, order.sales_channel)
         order.sync_status = Order.SyncStatus.SYNC_FAILED
-        order.sync_error_message = str(exc)[:2000]
+        order.sync_error_message = message
         order.save(update_fields=['sync_status', 'sync_error_message', 'updated_at'])
         OrderLoggingService.log(
             order=order,
@@ -185,6 +181,6 @@ class WooCommerceSyncService:
                 'direction': 'local_to_wc',
                 'attempted_status': target,
                 'status': order.status,
-                'error': str(exc)[:500],
+                'error': message,
             },
         )

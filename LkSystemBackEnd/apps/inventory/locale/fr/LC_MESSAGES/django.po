@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-20 20:45+0000\n"
+"POT-Creation-Date: 2026-12-21 11:09+0000\n"
 "PO-Revision-Date: 2026-12-20 21:00+0100\n"
 "Last-Translator: LK System\n"
 "Language-Team: French\n"
@@ -23,11 +23,15 @@ msgstr "Un pack ne peut pas avoir de nomenclature de fabrication."
 
 #: models.py serializers.py
 msgid "A BOM can only produce a resell_product (the sellable finished good)."
-msgstr "Une nomenclature ne peut produire qu'un produit de revente (le produit fini vendable)."
+msgstr ""
+"Une nomenclature ne peut produire qu'un produit de revente (le produit fini "
+"vendable)."
 
 #: models.py serializers.py
 msgid "Only component-type products can be used in a Bill of Materials."
-msgstr "Seuls les produits de type composant peuvent être utilisés dans une nomenclature."
+msgstr ""
+"Seuls les produits de type composant peuvent être utilisés dans une "
+"nomenclature."
 
 #: models.py serializers.py
 msgid "A product cannot be a component of itself."
@@ -64,7 +68,8 @@ msgstr "Annulé"
 
 #: models.py production_service.py
 msgid "Finished product must belong to the same brand as the sales channel."
-msgstr "Le produit fini doit appartenir à la même marque que le canal de vente."
+msgstr ""
+"Le produit fini doit appartenir à la même marque que le canal de vente."
 
 #: models.py
 msgid "BOM must belong to the selected finished product."
@@ -94,7 +99,8 @@ msgstr "Envoyé à l'usine pour %(quantity)s x %(product)s."
 
 #: production_service.py
 msgid "Only sent or partially received batches can be received."
-msgstr "Seuls les lots envoyés ou partiellement reçus peuvent être réceptionnés."
+msgstr ""
+"Seuls les lots envoyés ou partiellement reçus peuvent être réceptionnés."
 
 #: production_service.py
 msgid "Received quantity must be greater than zero."
@@ -105,7 +111,9 @@ msgstr "La quantité reçue doit être supérieure à zéro."
 msgid ""
 "Received quantity cannot exceed remaining production quantity "
 "(%(remaining)s)."
-msgstr "La quantité reçue ne peut pas dépasser la quantité restant à produire (%(remaining)s)."
+msgstr ""
+"La quantité reçue ne peut pas dépasser la quantité restant à produire "
+"(%(remaining)s)."
 
 #: production_service.py serializers.py
 msgid "Production order returned from factory"
@@ -115,7 +123,9 @@ msgstr "Ordre de fabrication retourné de l'usine"
 msgid ""
 "Production orders with received finished products cannot be deleted. Keep "
 "the audit history."
-msgstr "Impossible de supprimer un ordre de fabrication dont des produits finis ont déjà été reçus : l'historique doit être conservé."
+msgstr ""
+"Impossible de supprimer un ordre de fabrication dont des produits finis ont "
+"déjà été reçus : l'historique doit être conservé."
 
 #: production_service.py
 msgid "Only active production orders can be cancelled."
@@ -220,8 +230,13 @@ msgid "You cannot manage this sales channel."
 msgstr "Vous ne pouvez pas gérer ce canal de vente."
 
 #: views.py
+msgid "You cannot manage this product."
+msgstr "Vous ne pouvez pas gérer ce produit."
+
+#: views.py
 msgid "No changes were saved — fix the highlighted rows."
-msgstr "Aucune modification n'a été enregistrée — corrigez les lignes signalées."
+msgstr ""
+"Aucune modification n'a été enregistrée — corrigez les lignes signalées."
 
 #: views.py
 msgid "Provide a non-empty \"ids\" list."

@@ -6,7 +6,7 @@ Uses RBAC permissions for authorization checks.
 from django.utils.translation import gettext_lazy as _
 from rest_framework.permissions import BasePermission
 
-from apps.rbac.services import PermissionService
+from apps.rbac.services import PermissionService, visible_brand_ids
 
 
 class CanCalculateDiscount(BasePermission):
@@ -65,13 +65,14 @@ class CanManagePromotions(BasePermission):
         if request.user.is_superuser:
             return True
 
-        # Check brand access
-        if obj.brand:
-            allowed_brands = request.user.allowed_brands.all()
-            if obj.brand not in allowed_brands:
-                return False
-
-        return True
+        # Same scope rule as the lists (``visible_brand_ids``): a CEO reaches
+        # every brand of their company even without an ``allowed_brands`` row.
+        # ``obj`` is a Promotion or one of its channel rules; a promotion
+        # without a brand belongs to its product's brand.
+        promotion = getattr(obj, 'promotion', obj)
+        brand_id = promotion.brand_id or promotion.product.brand_id
+        brand_ids = visible_brand_ids(request.user)
+        return brand_ids is None or brand_id in brand_ids
 
 
 class CanViewPromotionAnalytics(BasePermission):

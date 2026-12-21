@@ -45,7 +45,10 @@ if [ "$RUN_STARTUP_TASKS" = "True" ] || [ "$RUN_STARTUP_TASKS" = "true" ]; then
         echo "Checking for existing superadmin..."
         python manage.py shell <<'PYCODE'
 from apps.users.models import User
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError
 import os
+import re
 
 matricule = os.getenv('DEFAULT_ADMIN_MATRICULE', 'SUPERADMIN-0001').upper()
 email = os.getenv('DEFAULT_ADMIN_EMAIL', 'superadmin@lksystem.local')
@@ -53,13 +56,26 @@ password = os.getenv('DEFAULT_ADMIN_PASSWORD', '')
 first_name = os.getenv('DEFAULT_ADMIN_FIRST_NAME', 'Super')
 last_name = os.getenv('DEFAULT_ADMIN_LAST_NAME', 'Admin')
 
+# The repository is public: any password written in its docs or env examples
+# (ChangeMe123!, change-this-admin-password, ...) is known to everyone.
+normalized = re.sub(r'[^a-z0-9]', '', password.lower())
+is_placeholder = normalized.startswith(('changeme', 'changethis'))
+problems = []
+if password and not is_placeholder:
+    try:
+        validate_password(password)
+    except ValidationError as exc:
+        problems = list(exc.messages)
+
 if User.objects.filter(is_superuser=True).exists():
     print('Superadmin already exists. Skipping default admin creation.')
-elif not password or password == 'ChangeMe123!':
-    # Never create a superadmin with an empty or publicly documented password.
-    print('WARNING: no superadmin exists and DEFAULT_ADMIN_PASSWORD is unset or the '
-          'documented example. Not creating one. Set a strong DEFAULT_ADMIN_PASSWORD, '
-          'or run: python manage.py createsuperuser')
+elif not password or is_placeholder or problems:
+    # Never create a superadmin with an empty, documented or weak password.
+    print('WARNING: no superadmin exists and DEFAULT_ADMIN_PASSWORD is unset, a '
+          'documented example or too weak. Not creating one. Set a strong '
+          'DEFAULT_ADMIN_PASSWORD, or run: python manage.py createsuperuser')
+    for problem in problems:
+        print(f'  - {problem}')
 else:
     user = User.objects.create_superuser(
         matricule=matricule,

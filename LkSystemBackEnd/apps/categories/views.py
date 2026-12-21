@@ -104,6 +104,23 @@ class CategoryViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
         """Set updated_by on category update."""
         serializer.save(updated_by=self.request.user)
 
+    @staticmethod
+    def _deny_unreachable_channel(user, sales_channel):
+        """403 response unless the user can reach the channel, else None.
+
+        Same scope rule as every channel list (``visible_sales_channel_ids``):
+        a CEO reaches every channel of their company even without an
+        ``allowed_brands`` row, and nobody reaches another company's channel.
+        """
+        from apps.rbac.services import visible_sales_channel_ids
+        channel_ids = visible_sales_channel_ids(user)
+        if channel_ids is not None and sales_channel.id not in channel_ids:
+            return Response(
+                {'detail': _('You do not have access to this sales channel.')},
+                status=status.HTTP_403_FORBIDDEN
+            )
+        return None
+
     @action(detail=False, methods=['get'])
     def tree(self, request):
         """
@@ -153,21 +170,10 @@ class CategoryViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
         
-        # Check if user has access to this sales channel
-        user = request.user
-        if not user.is_superuser:
-            if user.allowed_brands.exists():
-                if sales_channel.brand not in user.allowed_brands.all():
-                    return Response(
-                        {'detail': _('You do not have access to this sales channel.')},
-                        status=status.HTTP_403_FORBIDDEN
-                    )
-            else:
-                return Response(
-                    {'detail': _('You do not have access to any sales channels.')},
-                    status=status.HTTP_403_FORBIDDEN
-                )
-        
+        denied = self._deny_unreachable_channel(request.user, sales_channel)
+        if denied:
+            return denied
+
         # Check if sales channel is WooCommerce type
         if sales_channel.channel_type != SalesChannel.ChannelType.WOOCOMMERCE:
             return Response(
@@ -217,28 +223,17 @@ class CategoryViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
                 {'detail': _('Sales channel not found.')},
                 status=status.HTTP_404_NOT_FOUND
             )
-        
-        # Check user access
-        user = request.user
-        if not user.is_superuser:
-            if user.allowed_brands.exists():
-                if sales_channel.brand not in user.allowed_brands.all():
-                    return Response(
-                        {'detail': _('You do not have access to this sales channel.')},
-                        status=status.HTTP_403_FORBIDDEN
-                    )
-            else:
-                return Response(
-                    {'detail': _('You do not have access to any sales channels.')},
-                    status=status.HTTP_403_FORBIDDEN
-                )
-        
+
+        denied = self._deny_unreachable_channel(request.user, sales_channel)
+        if denied:
+            return denied
+
         if sales_channel.channel_type != SalesChannel.ChannelType.WOOCOMMERCE:
             return Response(
                 {'detail': _('This sales channel is not a WooCommerce channel.')},
                 status=status.HTTP_400_BAD_REQUEST
             )
-        
+
         try:
             service = CategoryService(sales_channel)
             wc_categories = service.fetch_all()
@@ -309,21 +304,10 @@ class CategoryViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
         
-        # Check user access
-        user = request.user
-        if not user.is_superuser:
-            if user.allowed_brands.exists():
-                if sales_channel.brand not in user.allowed_brands.all():
-                    return Response(
-                        {'detail': _('You do not have access to this sales channel.')},
-                        status=status.HTTP_403_FORBIDDEN
-                    )
-            else:
-                return Response(
-                    {'detail': _('You do not have access to any sales channels.')},
-                    status=status.HTTP_403_FORBIDDEN
-                )
-        
+        denied = self._deny_unreachable_channel(request.user, sales_channel)
+        if denied:
+            return denied
+
         if sales_channel.channel_type != SalesChannel.ChannelType.WOOCOMMERCE:
             return Response(
                 {'detail': _('This sales channel is not a WooCommerce channel.')},

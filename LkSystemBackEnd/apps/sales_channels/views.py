@@ -19,6 +19,7 @@ from .serializers import (
     WebhookTokenSerializer,
 )
 from apps.rbac.permissions import ActionPermissionMixin
+from core.url_safety import UnsafeURLError, assert_safe_outbound_url
 
 
 @extend_schema_view(
@@ -274,7 +275,11 @@ Only works for channels with type = WOOCOMMERCE.
                 {'error': _('store_url is required.')},
                 status=400
             )
-        
+        try:
+            assert_safe_outbound_url(store_url)
+        except UnsafeURLError as exc:
+            return Response({'store_url': [str(exc)]}, status=400)
+
         channel.wc_store_url = store_url
         channel.save(update_fields=['wc_store_url', 'updated_at'])
 

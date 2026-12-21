@@ -33,7 +33,6 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework.filters import OrderingFilter
-from woocommerce import API as WooCommerceAPI
 from requests import exceptions as requests_exceptions
 
 from apps.rbac.services import PermissionService
@@ -77,6 +76,13 @@ from .service import OrderIngestionService, OrderIngestionError
 from .lifecycle_service import OrderLifecycleService, LifecycleError
 from .status_service import TransitionError
 from .woocommerce_sync_service import WooCommerceSyncService
+from .wc_client import (
+    UnsafeURLError,
+    WooCommerceHTTPError,
+    assert_safe_store_url,
+    build_wc_client,
+    wc_error_message,
+)
 from .kpi_service import OrderKPIService
 from .delivery_service import DeliveryError
 from .logging_service import OrderLoggingService
@@ -365,6 +371,16 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
         data = serializer.validated_data
 
         sales_channel = data.pop('sales_channel')
+        # Same gate as the manual endpoint: the sale is written in the
+        # channel's company (order, cash session, payment, stock), so the user
+        # must be allowed to create orders on THIS channel, not just somewhere.
+        self._require_permission_for_channel(request.user, 'create_orders', sales_channel)
+        client_error = self._foreign_client_response(
+            data.get('client'), sales_channel.brand.company_id,
+        )
+        if client_error is not None:
+            return client_error
+
         payload = {
             'ticket_id':              data.get('ticket_id', ''),
             'client_ticket_uuid':     data.get('client_ticket_uuid', ''),
@@ -490,6 +506,19 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
                 derived[key] = value
         return derived
 
+    @staticmethod
+    def _foreign_client_response(client: Client | None, company_id) -> Response | None:
+        """400 when the picked client is not a client of the channel's company."""
+        if client is None or client.company_id == company_id:
+            return None
+        return Response(
+            {'client': [_(
+                "Selected client does not belong to this sales "
+                "channel's company."
+            )]},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
     @action(detail=False, methods=['post'], url_path='manual')
     def create_manual_order(self, request):
         """Back-office (Order Manager) manual order creation — ``source=MANUAL``.
@@ -518,14 +547,9 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
         billing = dict(data.get('billing') or {})
         client = data.get('client')
         if client is not None:
-            if client.company_id != company.id:
-                return Response(
-                    {'client': [_(
-                        "Selected client does not belong to this sales "
-                        "channel's company."
-                    )]},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
+            client_error = self._foreign_client_response(client, company.id)
+            if client_error is not None:
+                return client_error
             billing = self._billing_from_client(client, billing)
 
         payload = {
@@ -647,6 +671,12 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
                 {'detail': _('No active company. Select a company first.')},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        # The pool belongs to the active company: holding assign_orders in
+        # another company is not enough to read or change this one's.
+        if not request.user.is_superuser and 'assign_orders' not in (
+            PermissionService.get_capability_permissions(request.user, company=company)
+        ):
+            raise PermissionDenied(_('You do not have permission to perform this action.'))
 
         if request.method == 'PUT':
             serializer = AutoAssignmentSettingsUpdateSerializer(data=request.data)
@@ -815,9 +845,12 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
     @action(detail=True, methods=['post'], url_path='restore')
     def restore(self, request, pk=None):
         """Restore a soft-deleted order."""
+        # Soft-deleted rows are outside get_object()'s queryset; look them up
+        # within the caller's order scope so another tenant's order is a 404.
+        scoped = self._scope_queryset(Order.all_objects.all(), request.user, 'view_orders')
         try:
-            order = Order.all_objects.get(pk=pk)
-        except Order.DoesNotExist:
+            order = scoped.get(pk=pk)
+        except (Order.DoesNotExist, ValueError):
             return Response({'detail': _('Order not found.')}, status=status.HTTP_404_NOT_FOUND)
 
         self._require_permission(request.user, 'restore_soft_deleted_orders', order)
@@ -973,6 +1006,11 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
                     'locked_by': holder,
                     'error': _('Skipped: %(name)s is handling this order.') % {'name': holder},
                 })
+                results.append(entry)
+                continue
+            if assign_employee is not None and order.company_id != assign_employee.current_company_id:
+                # Never hand an order to an employee of another company.
+                entry.update({'ok': False, 'error': _('Not found or not permitted.')})
                 results.append(entry)
                 continue
             try:
@@ -1718,9 +1756,13 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
                 failed.append({'id': pk, 'error': _('not found')})
                 continue
             try:
+                # Scoped to the order, like every single-order action.
+                self._require_permission(request.user, permission, order)
                 with transaction.atomic():
                     action_fn(order, request)
                 succeeded.append(pk)
+            except PermissionDenied:
+                failed.append({'id': pk, 'error': _('You do not have permission for this order.')})
             except (LifecycleError, DeliveryError) as exc:
                 failed.append({'id': pk, 'error': getattr(exc, 'message', str(exc))})
             except Exception as exc:  # noqa: BLE001
@@ -1952,13 +1994,30 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
 
     @staticmethod
     def _wc_client(channel):
-        """Return a WooCommerceAPI client for the given channel."""
-        return WooCommerceAPI(
-            url=channel.wc_store_url,
-            consumer_key=channel.wc_consumer_key,
-            consumer_secret=channel.wc_consumer_secret,
-            version='wc/v3',
-            timeout=WC_HTTP_TIMEOUT_SECONDS,
+        """Return a WooCommerceAPI client for the given channel.
+
+        Raises ``UnsafeURLError`` when its store URL must not be called.
+        """
+        return build_wc_client(channel, timeout=WC_HTTP_TIMEOUT_SECONDS)
+
+    @staticmethod
+    def _unsafe_store_url_response(channel) -> Response | None:
+        """400 when the channel's store URL must not be called (private or
+        local address, bad scheme…) — checked before anything is recorded."""
+        try:
+            assert_safe_store_url(channel)
+        except UnsafeURLError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return None
+
+    @staticmethod
+    def _wc_fetch_failed_response(exc, channel) -> Response:
+        """502 for a failed WooCommerce fetch, without upstream body or keys."""
+        return Response(
+            {'detail': _('Failed to fetch orders from WooCommerce: %(error)s') % {
+                'error': wc_error_message(exc, channel),
+            }},
+            status=status.HTTP_502_BAD_GATEWAY,
         )
 
     @staticmethod
@@ -1990,13 +2049,16 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
             _('the WooCommerce store at %(host)s') % {'host': host}
             if host else _('the WooCommerce store')
         )
+        details = wc_error_message(last_exc, secrets=(
+            getattr(wc_api, 'consumer_key', ''), getattr(wc_api, 'consumer_secret', ''),
+        ))
         raise ConnectionError(
             _(
                 'Cannot reach %(store)s (%(page)s). The store domain could not be '
                 'resolved or the connection failed after 3 attempts — check the '
                 "Store URL on the sales channel and the server's internet "
                 'connection. Details: %(error)s'
-            ) % {'store': store, 'page': page_label, 'error': last_exc}
+            ) % {'store': store, 'page': page_label, 'error': details}
         ) from last_exc
 
     @staticmethod
@@ -2040,7 +2102,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
                 ) from exc
 
             if resp.status_code >= 400:
-                raise Exception(f"WC API error {resp.status_code}: {resp.text[:300]}")
+                raise WooCommerceHTTPError(resp.status_code)
 
             batch = resp.json()
             if not batch:
@@ -2096,7 +2158,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
             ) from exc
 
         if resp.status_code >= 400:
-            raise Exception(f"WC API error {resp.status_code}: {resp.text[:300]}")
+            raise WooCommerceHTTPError(resp.status_code)
 
         return {
             'orders': resp.json(),
@@ -2178,6 +2240,9 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
         if err:
             return err
         self._require_permission_for_channel(request.user, 'import_orders', channel)
+        unsafe = self._unsafe_store_url_response(channel)
+        if unsafe is not None:
+            return unsafe
 
         incremental = self._safe_bool(request.data.get('incremental'), default=True)
         max_orders = request.data.get('max_orders')
@@ -2248,16 +2313,14 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
                 max_orders=fallback_max_orders,
             )
         except Exception as exc:
-            logger.error("WooCommerce fetch failed for sync: %s", exc)
+            message = wc_error_message(exc, channel)
+            logger.error("WooCommerce fetch failed for sync: %s", message)
             event.finish(
                 created=0, updated=0, errors=1,
-                error_detail=[{'wc_id': None, 'error': str(exc)}],
+                error_detail=[{'wc_id': None, 'error': message}],
                 status=OrderSyncEvent.SyncStatus.FAILED,
             )
-            return Response(
-                {'detail': _('Failed to fetch orders from WooCommerce: %(error)s') % {'error': exc}},
-                status=status.HTTP_502_BAD_GATEWAY,
-            )
+            return self._wc_fetch_failed_response(exc, channel)
 
         event.fetched_count = len(wc_orders)
         event.save(update_fields=['fetched_count'])
@@ -2325,15 +2388,14 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
                 search=search,
             )
             wc_orders = page_data['orders']
+        except UnsafeURLError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         except TimeoutError as exc:
             logger.warning("WooCommerce preview timeout: %s", exc)
             return Response({'detail': str(exc)}, status=status.HTTP_504_GATEWAY_TIMEOUT)
         except Exception as exc:
-            logger.error("WooCommerce preview fetch failed: %s", exc)
-            return Response(
-                {'detail': _('Failed to fetch orders from WooCommerce: %(error)s') % {'error': exc}},
-                status=status.HTTP_502_BAD_GATEWAY,
-            )
+            logger.error("WooCommerce preview fetch failed: %s", wc_error_message(exc, channel))
+            return self._wc_fetch_failed_response(exc, channel)
 
         wc_ids = [str(o.get('id', '')) for o in wc_orders if o.get('id')]
 
@@ -2410,6 +2472,9 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
                 {'detail': _('wc_order_ids is required and must not be empty.')},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        unsafe = self._unsafe_store_url_response(channel)
+        if unsafe is not None:
+            return unsafe
 
         event = OrderSyncEvent.objects.create(
             sales_channel       = channel,
@@ -2434,19 +2499,17 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
                 },
             )
             if resp.status_code >= 400:
-                raise Exception(f"WC API error {resp.status_code}: {resp.text[:300]}")
+                raise WooCommerceHTTPError(resp.status_code)
             wc_orders = resp.json()
         except Exception as exc:
-            logger.error("WooCommerce selected fetch failed: %s", exc)
+            message = wc_error_message(exc, channel)
+            logger.error("WooCommerce selected fetch failed: %s", message)
             event.finish(
                 created=0, updated=0, errors=1,
-                error_detail=[{'wc_id': None, 'error': str(exc)}],
+                error_detail=[{'wc_id': None, 'error': message}],
                 status=OrderSyncEvent.SyncStatus.FAILED,
             )
-            return Response(
-                {'detail': _('Failed to fetch orders from WooCommerce: %(error)s') % {'error': exc}},
-                status=status.HTTP_502_BAD_GATEWAY,
-            )
+            return self._wc_fetch_failed_response(exc, channel)
 
         wc_orders = [
             o for o in wc_orders
@@ -2521,11 +2584,18 @@ class OrderSyncEventViewSet(viewsets.ReadOnlyModelViewSet):
         # Workspace scoping (applies to Super Admin too): limit to the active
         # company unless an explicit ?company filter is given. No company
         # selected and none requested = global mode (all events).
-        explicit_company = self.request.query_params.get('company')
-        if explicit_company:
-            qs = qs.filter(company_id=explicit_company)
+        # ?company= and global mode are for platform admins only: anyone else
+        # always sees their own company's events, whatever they ask for.
+        if PermissionService.is_platform_admin(user):
+            explicit_company = self.request.query_params.get('company')
+            if explicit_company:
+                qs = qs.filter(company_id=explicit_company)
+            elif getattr(user, 'current_company_id', None):
+                qs = qs.filter(company_id=user.current_company_id)
         elif getattr(user, 'current_company_id', None):
             qs = qs.filter(company_id=user.current_company_id)
+        else:
+            return OrderSyncEvent.objects.none()
 
         # Active-brand focus narrows to that brand's channels.
         if getattr(user, 'current_brand_id', None):

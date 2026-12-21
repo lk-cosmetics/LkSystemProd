@@ -147,6 +147,12 @@ class User(AbstractUser):
         default=Language.FRENCH,
     )
 
+    # Written into every JWT issued for the user (``token_version`` claim) and
+    # compared on each request and refresh (apps/users/authentication.py).
+    # Raising it ends every session opened before: done when the password is
+    # changed or reset and when the account is deactivated.
+    token_version = models.PositiveIntegerField(default=0, editable=False)
+
     # Additional fields
     first_name = models.CharField(max_length=150, blank=True)
     last_name = models.CharField(max_length=150, blank=True)
@@ -222,4 +228,21 @@ class User(AbstractUser):
         """
         if self.matricule:
             self.matricule = self.matricule.strip().upper()
+
+        # Deactivating an account (API, Django admin, script) ends its sessions
+        # for good: reactivating it later must not bring old tokens back.
+        update_fields = kwargs.get('update_fields')
+        if (
+            self.pk
+            and not self.is_active
+            and (update_fields is None or 'is_active' in update_fields)
+            and type(self)._default_manager.filter(pk=self.pk, is_active=True).exists()
+        ):
+            self.end_sessions()
+            if update_fields is not None:
+                kwargs['update_fields'] = {*update_fields, 'token_version'}
         super().save(*args, **kwargs)
+
+    def end_sessions(self):
+        """Invalidate every token issued so far (takes effect once saved)."""
+        self.token_version += 1

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-20 20:44+0000\n"
+"POT-Creation-Date: 2026-12-21 10:58+0000\n"
 "PO-Revision-Date: 2026-12-20 21:00+0100\n"
 "Last-Translator: LK System\n"
 "Language-Team: French\n"
@@ -29,9 +29,27 @@ msgstr "Vous n'avez pas la permission de gérer les promotions."
 msgid "Analytics access restricted."
 msgstr "Accès aux statistiques restreint."
 
+#: serializers.py
+#, python-format
+msgid "These products do not belong to the selected brand: %(products)s"
+msgstr "Ces produits n'appartiennent pas à la marque choisie : %(products)s"
+
+#: serializers.py
+msgid "One or more sales channels do not exist."
+msgstr "Un ou plusieurs canaux de vente n'existent pas."
+
+#: serializers.py
+#, python-format
+msgid ""
+"Promotions only apply to POS or WooCommerce channels. Invalid: %(channels)s"
+msgstr ""
+"Les promotions ne s'appliquent qu'aux canaux Caisse ou WooCommerce. Canaux "
+"non valides : %(channels)s"
+
 #: serializers.py views.py
 msgid "Promotions can only be applied to POS or WooCommerce sales channels."
-msgstr "Les promotions ne s'appliquent qu'aux canaux de vente Caisse ou WooCommerce."
+msgstr ""
+"Les promotions ne s'appliquent qu'aux canaux de vente Caisse ou WooCommerce."
 
 #: serializers.py
 msgid "End date must be after start date."
@@ -48,16 +66,6 @@ msgstr "Un même canal de vente ne peut pas figurer deux fois."
 #: serializers.py
 msgid "Duplicate products are not allowed."
 msgstr "Un même produit ne peut pas figurer deux fois."
-
-#: serializers.py
-msgid "One or more sales channels do not exist."
-msgstr "Un ou plusieurs canaux de vente n'existent pas."
-
-#: serializers.py
-#, python-format
-msgid ""
-"Promotions only apply to POS or WooCommerce channels. Invalid: %(channels)s"
-msgstr "Les promotions ne s'appliquent qu'aux canaux Caisse ou WooCommerce. Canaux non valides : %(channels)s"
 
 #: serializers.py
 msgid "Duplicate products are not allowed in the same group."
@@ -85,7 +93,9 @@ msgstr "Produit ou canal de vente introuvable."
 
 #: views.py
 msgid "Promotions are only available for POS or WooCommerce sales channels."
-msgstr "Les promotions ne sont disponibles que pour les canaux de vente Caisse ou WooCommerce."
+msgstr ""
+"Les promotions ne sont disponibles que pour les canaux de vente Caisse ou "
+"WooCommerce."
 
 #: views.py
 msgid "No active promotions found for this product on this channel."

@@ -3,15 +3,23 @@ LkSystem Brands App - Serializers
 """
 
 from rest_framework import serializers
+
+from apps.products.images import validate_uploaded_image
+from apps.rbac.scoping import COMPANY, TenantScopedFieldsMixin
 from .models import Brand
 
 
-class BrandSerializer(serializers.ModelSerializer):
+class BrandSerializer(TenantScopedFieldsMixin, serializers.ModelSerializer):
     """
     Full serializer for Brand model.
     Includes nested sales channels.
     """
-    
+
+    # A brand can only be created in / moved to the caller's own company.
+    tenant_scoped_fields = {'company': (COMPANY, 'id')}
+
+    # Same size / pixel / format limits as product and category pictures.
+    logo = serializers.ImageField(required=False, allow_null=True, validators=[validate_uploaded_image])
     sales_channels = serializers.SerializerMethodField(read_only=True)
     company_name = serializers.CharField(source='company.name', read_only=True)
     company_abbreviation = serializers.CharField(source='company.abbreviation', read_only=True)

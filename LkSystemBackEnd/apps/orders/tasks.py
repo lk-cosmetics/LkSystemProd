@@ -95,11 +95,13 @@ def sync_orders_for_channel(
       - 5-minute time overlap to catch edge-case updates
       - Celery retry integration with graceful fallback
     """
-    from woocommerce import API as WooCommerceAPI
     from requests import exceptions as req_exc
 
     from apps.orders.models import Order, OrderSyncEvent
     from apps.orders.service import OrderIngestionService
+    from apps.orders.wc_client import (
+        UnsafeURLError, WooCommerceHTTPError, build_wc_client, wc_error_message,
+    )
     from apps.sales_channels.models import SalesChannel
 
     try:
@@ -207,13 +209,25 @@ def sync_orders_for_channel(
             'wc_statuses_synced',
         ])
 
-    wc_api = WooCommerceAPI(
-        url=channel.wc_store_url,
-        consumer_key=channel.wc_consumer_key,
-        consumer_secret=channel.wc_consumer_secret,
-        version='wc/v3',
-        timeout=15,
-    )
+    # Messages shown in the sync history: in the language of the user who
+    # started the sync (none for a scheduled run → the default language).
+    language = getattr(triggered_by, 'language', None) or settings.LANGUAGE_CODE
+
+    try:
+        with translation.override(language):
+            wc_api = build_wc_client(channel, timeout=15)
+    except UnsafeURLError as exc:
+        # Like a missing / misconfigured channel: record why, never connect.
+        message = str(exc)
+        logger.error("sync_orders_for_channel: channel %s — %s", channel.id, message)
+        event.finish(
+            created=0,
+            updated=0,
+            errors=1,
+            error_detail=[{'wc_id': None, 'error': message}],
+            status=OrderSyncEvent.SyncStatus.FAILED,
+        )
+        return {'error': message}
 
     all_wc_orders = []
     seen_wc_ids = set()
@@ -242,18 +256,15 @@ def sync_orders_for_channel(
             except req_exc.Timeout:
                 raise
             except req_exc.RequestException as exc:
-                # Shown in the sync history: in the language of the user who
-                # started the sync (none for a scheduled run → English).
-                with translation.override(
-                    getattr(triggered_by, 'language', None) or settings.LANGUAGE_CODE
-                ):
+                with translation.override(language):
                     message = _('WooCommerce request failed at page %(page)s: %(error)s') % {
-                        'page': page, 'error': exc,
+                        'page': page, 'error': wc_error_message(exc, channel),
                     }
                 raise ConnectionError(message) from exc
 
             if resp.status_code >= 400:
-                raise Exception(f"WC API error {resp.status_code}: {resp.text[:300]}")
+                with translation.override(language):
+                    raise WooCommerceHTTPError(resp.status_code)
 
             batch = resp.json()
             if not batch:
@@ -289,12 +300,13 @@ def sync_orders_for_channel(
             page += 1
 
     except Exception as exc:
-        logger.error("Failed to fetch processing orders for channel %s: %s", channel.name, exc)
+        message = wc_error_message(exc, channel)
+        logger.error("Failed to fetch processing orders for channel %s: %s", channel.name, message)
         event.finish(
             created=0,
             updated=0,
             errors=1,
-            error_detail=[{'wc_id': None, 'error': str(exc)}],
+            error_detail=[{'wc_id': None, 'error': message}],
             status=OrderSyncEvent.SyncStatus.FAILED,
         )
         if celery_app is not None:
@@ -302,7 +314,7 @@ def sync_orders_for_channel(
                 raise self.retry(exc=exc)
             except Exception:
                 pass
-        return {'error': str(exc)}
+        return {'error': message}
 
     event.fetched_count = len(all_wc_orders)
     event.save(update_fields=['fetched_count'])
@@ -328,10 +340,11 @@ def sync_orders_for_channel(
     try:
         terminal = _sync_wc_terminal_updates(wc_api, channel, since=terminal_since)
     except Exception as exc:  # noqa: BLE001
+        message = wc_error_message(exc, channel)
         logger.warning(
-            "Cancelled/refunded orders sync failed for channel %s: %s", channel.name, exc,
+            "Cancelled/refunded orders sync failed for channel %s: %s", channel.name, message,
         )
-        terminal = {'error': str(exc)}
+        terminal = {'error': message}
 
     logger.info(
         "Processing orders sync done for channel=%s fetched=%d created=%d updated=%d errors=%d "
@@ -361,6 +374,7 @@ def _sync_wc_terminal_updates(wc_api, channel, *, since) -> dict:
     order (same channel + WC id). Unknown orders are skipped — this never
     imports anything. Bounded to ``WC_TERMINAL_MAX_PAGES`` pages."""
     from apps.orders.handlers import _local_order_exists, apply_wc_terminal_update
+    from apps.orders.wc_client import WooCommerceHTTPError
 
     params = {
         'per_page': WC_PAGE_SIZE,
@@ -375,7 +389,7 @@ def _sync_wc_terminal_updates(wc_api, channel, *, since) -> dict:
     while page <= WC_TERMINAL_MAX_PAGES:
         resp = wc_api.get('orders', params={**params, 'page': page})
         if resp.status_code >= 400:
-            raise Exception(f"WC API error {resp.status_code}: {resp.text[:300]}")
+            raise WooCommerceHTTPError(resp.status_code)
         batch = resp.json() or []
         for wc_order in batch:
             wc_id = wc_order.get('id')

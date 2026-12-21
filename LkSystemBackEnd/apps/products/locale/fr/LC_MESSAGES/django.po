@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-20 20:46+0000\n"
+"POT-Creation-Date: 2026-12-21 10:57+0000\n"
 "PO-Revision-Date: 2026-12-20 21:00+0100\n"
 "Last-Translator: LK System\n"
 "Language-Team: French\n"
@@ -17,9 +17,23 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
+#: images.py
+msgid "An image must be 15 MB or less."
+msgstr "Une image ne doit pas dépasser 15 Mo."
+
+#: images.py
+msgid "Only JPEG, PNG, WebP or GIF images are accepted."
+msgstr "Seules les images JPEG, PNG, WebP ou GIF sont acceptées."
+
+#: images.py
+msgid "This image has too many pixels. Use a smaller picture."
+msgstr "Cette image est trop grande. Utilisez une image plus petite."
+
 #: models.py serializers.py
 msgid "pack_items must be empty when is_pack is False."
-msgstr "Les articles du pack (pack_items) doivent être vides si le produit n'est pas un pack."
+msgstr ""
+"Les articles du pack (pack_items) doivent être vides si le produit n'est pas "
+"un pack."
 
 #: models.py serializers.py
 msgid "A pack must have at least one item."
@@ -49,7 +63,7 @@ msgstr "Un pack ne peut pas se contenir lui-même."
 msgid "Duplicate product_id %(product_id)s in pack items."
 msgstr "Produit %(product_id)s en double dans les articles du pack."
 
-#: models.py
+#: models.py serializers.py
 #, python-format
 msgid "Product IDs not found: %(ids)s"
 msgstr "Produits introuvables (ID) : %(ids)s"
@@ -75,11 +89,14 @@ msgstr "Ces catégories appartiennent à une autre marque : %(categories)s"
 
 #: views.py
 msgid "You cannot create a product under a brand outside your scope."
-msgstr "Vous ne pouvez pas créer un produit dans une marque hors de votre périmètre."
+msgstr ""
+"Vous ne pouvez pas créer un produit dans une marque hors de votre périmètre."
 
 #: views.py
 msgid "Hard delete is only allowed for products already marked as deleted."
-msgstr "La suppression définitive n'est possible que pour les produits déjà supprimés."
+msgstr ""
+"La suppression définitive n'est possible que pour les produits déjà "
+"supprimés."
 
 #: views.py
 msgid "Product not found."
@@ -158,7 +175,9 @@ msgstr "Veuillez envoyer un fichier CSV dans le champ « file »."
 
 #: views.py
 msgid "File is not valid UTF-8. Save the CSV as UTF-8 and retry."
-msgstr "Le fichier n'est pas en UTF-8 valide. Enregistrez le CSV en UTF-8 puis réessayez."
+msgstr ""
+"Le fichier n'est pas en UTF-8 valide. Enregistrez le CSV en UTF-8 puis "
+"réessayez."
 
 #: views.py
 msgid "CSV is empty or has no header row."
@@ -176,12 +195,19 @@ msgstr "code-barres manquant"
 #: views.py
 #, python-format
 msgid "product_type must be one of %(choices)s"
-msgstr "le type de produit (product_type) doit être l'une des valeurs suivantes : %(choices)s"
+msgstr ""
+"le type de produit (product_type) doit être l'une des valeurs suivantes : "
+"%(choices)s"
 
 #: views.py
 #, python-format
 msgid "status must be one of %(choices)s"
 msgstr "le statut doit être l'une des valeurs suivantes : %(choices)s"
+
+#: views.py
+#, python-format
+msgid "brand_id %(id)s is outside your scope"
+msgstr "la marque brand_id %(id)s est hors de votre périmètre"
 
 #: views.py
 msgid "name is required to create a new product"
