@@ -45,13 +45,6 @@ export function hasAnyRole(user: User | null, roles: string[]): boolean {
 }
 
 /**
- * Check if user has all specified roles
- */
-export function hasAllRoles(user: User | null, roles: string[]): boolean {
-  return roles.every(role => hasRole(user, role));
-}
-
-/**
  * Check if user has a specific permission
  */
 export function hasPermission(user: User | null, permission: string): boolean {
@@ -109,14 +102,6 @@ export function isPosOnlyUser(user: User | null): boolean {
 }
 
 /**
- * Hook to check user roles
- */
-export function useRole(role: string): boolean {
-  const user = useAuthStore(state => state.user);
-  return hasRole(user, role);
-}
-
-/**
  * Hook to check user permissions
  */
 export function usePermission(permission: string): boolean {
@@ -130,46 +115,3 @@ export function usePermission(permission: string): boolean {
 export function useCurrentUser(): User | null {
   return useAuthStore(state => state.user);
 }
-
-/**
- * Hook for complex authorization checks
- */
-export function useAuth() {
-  const user = useAuthStore(state => state.user);
-  const isAuthenticated = useAuthStore(state => state.isAuthenticated);
-
-  return {
-    user,
-    isAuthenticated,
-    hasRole: (role: string) => hasRole(user, role),
-    hasAnyRole: (roles: string[]) => hasAnyRole(user, roles),
-    hasAllRoles: (roles: string[]) => hasAllRoles(user, roles),
-    hasPermission: (permission: string) => hasPermission(user, permission),
-    hasAnyPermission: (permissions: string[]) =>
-      hasAnyPermission(user, permissions),
-    hasAllPermissions: (permissions: string[]) =>
-      hasAllPermissions(user, permissions),
-  };
-}
-
-/**
- * Example Usage:
- *
- * // Simple role check
- * const isAdmin = useRole('admin');
- *
- * // Simple permission check
- * const canEdit = usePermission('write:users');
- *
- * // Complex checks
- * const { hasAnyRole, hasPermission } = useAuth();
- * const canManageUsers = hasAnyRole(['admin', 'manager']) && hasPermission('write:users');
- *
- * // Conditional rendering
- * return (
- *   <div>
- *     {isAdmin && <AdminPanel />}
- *     {canEdit && <EditButton />}
- *   </div>
- * );
- */

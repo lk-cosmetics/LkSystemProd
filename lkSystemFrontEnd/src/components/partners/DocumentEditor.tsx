@@ -11,33 +11,18 @@ import { Trans } from '@/i18n/Trans';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, Loader2, PackageSearch, Plus, Settings2, X } from 'lucide-react';
 import { toast } from 'sonner';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+import { ConfirmDialog } from '@/components/common/ConfirmDialog';
+import { ChoiceSelect } from '@/components/common/ChoiceSelect';
+import { FormField } from '@/components/common/FormField';
+import { Section } from '@/components/common/Section';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { SearchSelect } from '@/components/ui/search-select';
 import { Textarea } from '@/components/ui/textarea';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import i18n from '@/i18n';
 import { cn } from '@/lib/utils';
 import { productService } from '@/services/product.service';
 import {
-  formatDt,
-  partnerApiError,
   partnerService,
   type DocumentInput,
   type Partner,
@@ -48,11 +33,13 @@ import {
 } from '@/services/partner.service';
 import { useAuthStore } from '@/store/authStore';
 import type { ProductListItem } from '@/types';
+import { apiErrorMessage } from '@/utils/apiError';
+import { formatMoney } from '@/utils/money';
 import { Attachments, QueuedFiles, uploadFiles } from './Attachments';
 import { DOCUMENT_COPY, copyKind, validationNotice } from './documentCopy';
 import { amountLabel, dateLabel, num, rateLabel, round3, rsRuleLabel, suggestedRsRate, today } from './format';
-import { AmountRow, Field, Section } from './partner-ui';
-import { TVA_RATES } from './TaxSettingsSheet';
+import { AmountRow } from './partner-ui';
+import { TVA_RATES } from './TaxSettingsDialog';
 import { clearUnsaved, readUnsaved, unsavedKey, writeUnsaved } from './unsavedDocument';
 
 export interface LineDraft {
@@ -326,7 +313,7 @@ export function DocumentEditor({
             ? t(`copy.${kind}.numberValidatedStock`, { number: doc.number })
             : t(`copy.${kind}.numberValidated`, { number: doc.number }));
         } catch (error) {
-          toast.error(partnerApiError(error, t('editor.validateFailed')));
+          toast.error(apiErrorMessage(error, { fallback: t('editor.validateFailed'), label: false }));
         }
       } else {
         toast.success(t('editor.draftSaved'));
@@ -334,7 +321,7 @@ export function DocumentEditor({
       clearUnsaved(storageKey);
       onSaved(doc);
     } catch (error) {
-      toast.error(partnerApiError(error, t('editor.saveFailed')));
+      toast.error(apiErrorMessage(error, { fallback: t('editor.saveFailed'), label: false }));
     } finally {
       setSaving(null);
     }
@@ -390,7 +377,7 @@ export function DocumentEditor({
           {/* globals.css clips every <section>; here the search results must open over the next one. */}
           <section className="overflow-visible! rounded-xl border bg-card p-4 sm:p-6">
             <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-              <Field
+              <FormField
                 id="document-partner"
                 label={copy.partner}
                 hint={errors.partner
@@ -414,15 +401,17 @@ export function DocumentEditor({
                       )
                       : undefined}
               >
-                <SearchSelect
-                  value={editor.partner}
-                  onChange={value => patch({ partner: value })}
-                  options={partners.map(p => ({ label: p.city ? `${p.name} · ${p.city}` : p.name, value: String(p.id) }))}
-                  placeholder={t(`copy.${kind}.choosePartnerPlaceholder`)}
-                  className={cn(errors.partner && 'ring-2 ring-destructive/40')}
-                />
-              </Field>
-              <Field
+                {id => (
+                  <SearchSelect id={id}
+                    value={editor.partner}
+                    onChange={value => patch({ partner: value })}
+                    options={partners.map(p => ({ value: String(p.id), label: p.name, hint: [p.city, p.phone].filter(Boolean).join(' · ') }))}
+                    placeholder={t(`copy.${kind}.choosePartnerPlaceholder`)}
+                    aria-invalid={Boolean(errors.partner)}
+                  />
+                )}
+              </FormField>
+              <FormField
                 id="document-channel"
                 label={t('common:fields.warehouse')}
                 hint={errors.channel
@@ -431,37 +420,35 @@ export function DocumentEditor({
                     ? t(`copy.${kind}.validatingMoves`)
                     : editor.sales_channel === 'none' ? t('editor.nothingMoves') : undefined}
               >
-                <Select value={editor.sales_channel} onValueChange={value => { patch({ sales_channel: value }); setErrors(e => ({ ...e, channel: undefined })); }}>
-                  <SelectTrigger className={cn('w-full', errors.channel && 'ring-2 ring-destructive/40')}>
-                    <SelectValue placeholder={t('editor.chooseWarehouse')} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {channels.map(channel => (
-                      <SelectItem key={channel.id} value={String(channel.id)}>
-                        {channel.name}{channel.brand_name ? ` · ${channel.brand_name}` : ''}
-                      </SelectItem>
-                    ))}
-                    <SelectItem value="none">{t('ui.noStockMovement')}</SelectItem>
-                  </SelectContent>
-                </Select>
-              </Field>
+                {id => (
+                  <SearchSelect id={id}
+                    value={editor.sales_channel}
+                    onChange={value => { patch({ sales_channel: value }); setErrors(e => ({ ...e, channel: undefined })); }}
+                    options={[
+                      ...channels.map(channel => ({ value: String(channel.id), label: channel.name, hint: channel.brand_name })),
+                      { value: 'none', label: t('ui.noStockMovement') },
+                    ]}
+                    placeholder={t('editor.chooseWarehouse')}
+                    aria-invalid={Boolean(errors.channel)}
+                  />
+                )}
+              </FormField>
               <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-                <Field label={t('common:fields.date')} htmlFor="doc-date">
-                  <Input id="doc-date" type="date" value={editor.date} onChange={event => patch({ date: event.target.value })} />
-                </Field>
-                <Field
+                <FormField label={t('common:fields.date')}>
+                  {id => <Input id={id} type="date" value={editor.date} onChange={event => patch({ date: event.target.value })} />}
+                </FormField>
+                <FormField
                   label={t('editor.dueDate')}
-                  htmlFor="doc-due"
                   hint={automaticDue
                     ? t('editor.automaticValue', { value: dateLabel(automaticDue) })
                     : editor.due_date ? undefined : t('editor.dueDateHint')}
                 >
-                  <Input id="doc-due" type="date" value={editor.due_date} onChange={event => patch({ due_date: event.target.value })} />
-                </Field>
+                  {id => <Input id={id} type="date" value={editor.due_date} onChange={event => patch({ due_date: event.target.value })} />}
+                </FormField>
               </div>
-              <Field label={copy.partnerReference} htmlFor="doc-ref">
-                <Input id="doc-ref" value={editor.partner_reference} onChange={event => patch({ partner_reference: event.target.value })} />
-              </Field>
+              <FormField label={copy.partnerReference}>
+                {id => <Input id={id} value={editor.partner_reference} onChange={event => patch({ partner_reference: event.target.value })} />}
+              </FormField>
             </div>
           </section>
 
@@ -521,16 +508,17 @@ export function DocumentEditor({
                     onChange={value => updateLine(line.key, { discount_percent: value })} />
                   <div className="grid gap-1">
                     <span className="text-xs text-muted-foreground @4xl:sr-only">TVA</span>
-                    <Select value={line.tva_rate} onValueChange={value => updateLine(line.key, { tva_rate: value })}>
-                      <SelectTrigger className="h-9 w-full" aria-label="TVA"><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        {TVA_RATES.map(rate => <SelectItem key={rate} value={rate}>{rate} %</SelectItem>)}
-                      </SelectContent>
-                    </Select>
+                    <ChoiceSelect
+                      label="TVA"
+                      value={line.tva_rate}
+                      onChange={value => updateLine(line.key, { tva_rate: value })}
+                      options={TVA_RATES.map(rate => ({ value: rate, label: `${rate} %` }))}
+                      className="h-9"
+                    />
                   </div>
                   <div className="flex h-9 items-center justify-between gap-2 @lg:justify-end @4xl:block @4xl:h-auto @4xl:pt-2 @4xl:text-right">
                     <span className="text-xs text-muted-foreground @lg:sr-only">Total HT</span>
-                    <span className="text-sm font-medium tabular-nums">{formatDt(lineHt(line))}</span>
+                    <span className="text-sm font-medium tabular-nums">{formatMoney(lineHt(line))}</span>
                   </div>
                   <div className="flex h-9 items-center justify-end @4xl:block">
                     <Button
@@ -556,7 +544,7 @@ export function DocumentEditor({
           </section>
 
           <section className="grid grid-cols-1 gap-6 rounded-xl border bg-card p-4 sm:p-6 2xl:grid-cols-2">
-            <Section title={t('ui.justificatifs')} description={t('editor.justificatifsHint')}>
+            <Section title={t('ui.justificatifs')} hint={t('editor.justificatifsHint')}>
               {editor.id ? (
                 <Attachments
                   target={{ kind: 'document', id: editor.id }}
@@ -568,7 +556,7 @@ export function DocumentEditor({
                 <QueuedFiles files={queued} onChange={setQueued} label={copy.attachHint} />
               )}
             </Section>
-            <Section title={t('common:fields.notes')} description={t('editor.notesHint')}>
+            <Section title={t('common:fields.notes')} hint={t('editor.notesHint')}>
               <Textarea
                 value={editor.notes}
                 onChange={event => patch({ notes: event.target.value })}
@@ -584,7 +572,7 @@ export function DocumentEditor({
           <div className="rounded-xl border bg-card">
             <div className="px-5 pb-4 pt-5">
               <p className="text-xs font-medium text-muted-foreground">Net à payer</p>
-              <p className="mt-1 text-3xl font-semibold tabular-nums tracking-tight">{formatDt(totals.net)}</p>
+              <p className="mt-1 text-3xl font-semibold tabular-nums tracking-tight">{formatMoney(totals.net)}</p>
             </div>
             <div className="border-t px-5 py-3 text-sm">
               <AmountRow label="Total HT" value={totals.ht} />
@@ -606,18 +594,21 @@ export function DocumentEditor({
                 )}
               </div>
               <div className="grid grid-cols-2 gap-3">
-                <Field label="Timbre (DT)" htmlFor="doc-timbre">
-                  <Input id="doc-timbre" className="h-8" type="number" inputMode="decimal" min={0} step="0.001"
-                    value={editor.timbre} onChange={event => patch({ timbre: event.target.value })} />
-                </Field>
-                <Field label="FODEC (%)" htmlFor="doc-fodec">
-                  <Input id="doc-fodec" className="h-8" type="number" inputMode="decimal" min={0} max={100} step="0.01"
-                    value={editor.fodec_rate} onChange={event => patch({ fodec_rate: event.target.value })} />
-                </Field>
+                <FormField label="Timbre (DT)">
+                  {id => (
+                    <Input id={id} className="h-8" type="number" inputMode="decimal" min={0} step="0.001"
+                      value={editor.timbre} onChange={event => patch({ timbre: event.target.value })} />
+                  )}
+                </FormField>
+                <FormField label="FODEC (%)">
+                  {id => (
+                    <Input id={id} className="h-8" type="number" inputMode="decimal" min={0} max={100} step="0.01"
+                      value={editor.fodec_rate} onChange={event => patch({ fodec_rate: event.target.value })} />
+                  )}
+                </FormField>
               </div>
-              <Field
+              <FormField
                 label="Retenue à la source (%)"
-                htmlFor="doc-rs"
                 hint={totals.automatic
                   ? partner?.rs_rate != null
                     ? t(`copy.${kind}.partnerRateHint`, {
@@ -627,10 +618,12 @@ export function DocumentEditor({
                     : t('editor.automaticValue', { value: rsRuleLabel(settings, isPurchase) })
                   : t('editor.rsTyped')}
               >
-                <Input id="doc-rs" className="h-8" type="number" inputMode="decimal" min={0} max={100} step="0.01"
-                  value={editor.rs_rate} placeholder={t('editor.rsPlaceholder', { rate: rateLabel(totals.rsRate) })}
-                  onChange={event => patch({ rs_rate: event.target.value })} />
-              </Field>
+                {id => (
+                  <Input id={id} className="h-8" type="number" inputMode="decimal" min={0} max={100} step="0.01"
+                    value={editor.rs_rate} placeholder={t('editor.rsPlaceholder', { rate: rateLabel(totals.rsRate) })}
+                    onChange={event => patch({ rs_rate: event.target.value })} />
+                )}
+              </FormField>
             </div>
           </div>
           <p className="px-1 text-xs leading-relaxed text-muted-foreground">
@@ -643,42 +636,38 @@ export function DocumentEditor({
       <div className="fixed inset-x-0 bottom-0 z-20 flex items-center justify-between gap-3 border-t bg-background px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:hidden">
         <div className="min-w-0">
           <p className="text-xs text-muted-foreground">Net à payer</p>
-          <p className="truncate font-semibold tabular-nums">{formatDt(totals.net)}</p>
+          <p className="truncate font-semibold tabular-nums">{formatMoney(totals.net)}</p>
         </div>
         <div className="flex shrink-0 gap-2">{actions}</div>
       </div>
 
-      <AlertDialog open={confirmValidate} onOpenChange={setConfirmValidate}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t(`copy.${kind}.validateTitle`)}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {validationNotice(docType, {
-                warehouse: channels.find(channel => String(channel.id) === editor.sales_channel)?.name ?? null,
-                net: totals.net,
-                partner: partner?.name ?? '',
-              })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t('ui.notYet')}</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void save(true)}>{t('ui.validate')}</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={confirmValidate}
+        onOpenChange={setConfirmValidate}
+        title={t(`copy.${kind}.validateTitle`)}
+        description={validationNotice(docType, {
+          warehouse: channels.find(channel => String(channel.id) === editor.sales_channel)?.name ?? null,
+          net: totals.net,
+          partner: partner?.name ?? '',
+        })}
+        cancelLabel={t('ui.notYet')}
+        confirmLabel={t('ui.validate')}
+        onConfirm={() => {
+          setConfirmValidate(false);
+          void save(true);
+        }}
+      />
 
-      <AlertDialog open={confirmLeave} onOpenChange={setConfirmLeave}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('editor.leaveTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>{t(`copy.${kind}.leaveDescription`)}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t('editor.keepEditing')}</AlertDialogCancel>
-            <AlertDialogAction onClick={giveUp}>{t('editor.leave')}</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={confirmLeave}
+        onOpenChange={setConfirmLeave}
+        title={t('editor.leaveTitle')}
+        description={t(`copy.${kind}.leaveDescription`)}
+        cancelLabel={t('editor.keepEditing')}
+        confirmLabel={t('editor.leave')}
+        destructive
+        onConfirm={giveUp}
+      />
     </div>
   );
 }
@@ -838,7 +827,7 @@ function ProductPicker({ label, isPurchase, autoFocus, onPick }: {
               </span>
               <span className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
                 {isPurchase
-                  ? t('editor.boughtAt', { price: formatDt(product.purchase_price) })
+                  ? t('editor.boughtAt', { price: formatMoney(product.purchase_price) })
                   : t('editor.inStock', { count: product.stock_total ?? 0 })}
               </span>
             </button>

@@ -54,6 +54,9 @@ export interface InvoiceListParams {
 }
 
 export interface InvoiceListItem {
+  /** Issued from an order, or written by hand. */
+  kind: 'ORDER' | 'MANUAL';
+  /** The order for `ORDER`, the manual invoice for `MANUAL`: unique only together with `kind`. */
   id: number;
   invoice_number: string;
   invoice_date: string;

@@ -1,107 +1,41 @@
 import { memo } from 'react';
-import { IconTrendingDown, IconTrendingUp } from '@tabler/icons-react';
-import { useTranslation } from 'react-i18next';
-import type { TFunction } from 'i18next';
-
-import { Badge } from '@/components/ui/badge';
 import {
-  Card,
-  CardAction,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
-import { Skeleton } from '@/components/ui/skeleton';
+  IconCash,
+  IconReceipt,
+  IconShoppingCart,
+  IconUsers,
+} from '@tabler/icons-react';
+import { useTranslation } from 'react-i18next';
 
+import { StatCard } from '@/components/common/StatCard';
+import { Skeleton } from '@/components/ui/skeleton';
 import type { BISummary } from '@/services/bi.service';
 
-import { fmtMoneyCompact, fmtNumber, fmtPercent } from './utils';
-
-interface KpiCardProps {
-  label: string;
-  value: string;
-  delta: number;
-  hint: string;
-}
-
-function trendBadge(delta: number) {
-  const variant = delta >= 0 ? 'default' : 'destructive';
-  const Icon = delta >= 0 ? IconTrendingUp : IconTrendingDown;
-  return (
-    <Badge variant={variant === 'default' ? 'outline' : 'destructive'} className="gap-1">
-      <Icon className="size-3.5" />
-      {fmtPercent(delta)}
-    </Badge>
-  );
-}
-
-function trendText(t: TFunction<'dashboard'>, delta: number, kind: string) {
-  if (delta > 0) return t('kpi.trendUp', { kind });
-  if (delta < 0) return t('kpi.trendDown', { kind });
-  return t('kpi.trendFlat', { kind });
-}
-
-function KpiCard({ label, value, delta, hint }: KpiCardProps) {
-  const { t } = useTranslation('dashboard');
-  const Icon = delta >= 0 ? IconTrendingUp : IconTrendingDown;
-  return (
-    <Card className="@container/card">
-      <CardHeader>
-        <CardDescription>{label}</CardDescription>
-        <CardTitle className="text-2xl font-semibold tabular-nums @[200px]/card:text-3xl">
-          {value}
-        </CardTitle>
-        <CardAction>{trendBadge(delta)}</CardAction>
-      </CardHeader>
-      <CardFooter className="flex-col items-start gap-1.5 text-sm">
-        <div className="line-clamp-1 flex gap-2 font-medium">
-          {trendText(t, delta, label)} <Icon className="size-4" />
-        </div>
-        <div className="text-muted-foreground">{hint}</div>
-      </CardFooter>
-    </Card>
-  );
-}
-
-function KpiSkeleton() {
-  return (
-    <Card className="@container/card">
-      <CardHeader>
-        <Skeleton className="h-4 w-24" />
-        <Skeleton className="mt-2 h-8 w-32" />
-      </CardHeader>
-      <CardFooter className="flex-col items-start gap-1.5">
-        <Skeleton className="h-4 w-40" />
-        <Skeleton className="h-3 w-32" />
-      </CardFooter>
-    </Card>
-  );
-}
+import { BIDelta } from './BIDelta';
+import { fmtMoneyCompact, fmtNumber } from './utils';
 
 interface Props {
   summary: BISummary | undefined;
   isLoading: boolean;
 }
 
+const GRID = 'grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 lg:grid-cols-4 lg:gap-4';
+
 function BIKpiCardsImpl({ summary, isLoading }: Props) {
   const { t } = useTranslation('dashboard');
-  const baseGrid =
-    'grid grid-cols-1 gap-4 px-4 sm:grid-cols-2 lg:px-6 @xl/main:grid-cols-2 @5xl/main:grid-cols-4';
 
-  if (!summary && isLoading) {
-    return (
-      <div className={baseGrid}>
-        <KpiSkeleton /><KpiSkeleton /><KpiSkeleton /><KpiSkeleton />
+  if (!summary) {
+    return isLoading ? (
+      <div className={GRID}>
+        {Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-[7.5rem] rounded-xl" />)}
       </div>
-    );
+    ) : null;
   }
 
-  if (!summary) return null;
-
-  const cards: KpiCardProps[] = [
+  const cards = [
     {
       label: t('kpi.totalRevenue'),
+      icon: IconCash,
       value: fmtMoneyCompact(summary.total_revenue),
       delta: summary.growth.revenue,
       hint: t('kpi.revenueSplit', {
@@ -111,28 +45,42 @@ function BIKpiCardsImpl({ summary, isLoading }: Props) {
     },
     {
       label: t('kpi.orders'),
+      icon: IconShoppingCart,
       value: fmtNumber(summary.orders_count),
       delta: summary.growth.orders,
       hint: t('kpi.previousPeriod', { value: fmtNumber(summary.previous.orders_count) }),
     },
     {
       label: t('kpi.customers'),
+      icon: IconUsers,
       value: fmtNumber(summary.customers_count),
       delta: summary.growth.customers,
       hint: t('kpi.previousPeriod', { value: fmtNumber(summary.previous.customers_count) }),
     },
     {
       label: t('kpi.averageOrderValue'),
+      icon: IconReceipt,
       value: fmtMoneyCompact(summary.average_order_value),
       delta: summary.growth.average_order_value,
-      hint: t('kpi.previous', { value: fmtMoneyCompact(summary.previous.average_order_value) }),
+      hint: t('kpi.previousPeriod', { value: fmtMoneyCompact(summary.previous.average_order_value) }),
     },
   ];
 
   return (
-    <div className={baseGrid}>
-      {cards.map(c => (
-        <KpiCard key={c.label} {...c} />
+    <div className={GRID}>
+      {cards.map(card => (
+        <StatCard
+          key={card.label}
+          label={card.label}
+          icon={card.icon}
+          value={card.value}
+          hint={(
+            <>
+              <span className="block"><BIDelta value={card.delta} /> {t('kpi.vsPrevious')}</span>
+              <span className="mt-0.5 block">{card.hint}</span>
+            </>
+          )}
+        />
       ))}
     </div>
   );

@@ -8,9 +8,7 @@ const notifications = {
     newCount_one: '{{count}} nouvelle',
     newCount_other: '{{count}} nouvelles',
     markAllRead: 'Tout marquer comme lu',
-    filterByType: 'Filtrer par type :',
-    count_one: '{{count}} notification',
-    count_other: '{{count}} notifications',
+    filterByType: 'Filtrer par type',
   },
   categories: {
     all: 'Tous les types',

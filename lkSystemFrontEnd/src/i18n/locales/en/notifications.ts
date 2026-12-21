@@ -6,9 +6,7 @@ const notifications = {
     newCount_one: '{{count}} new',
     newCount_other: '{{count}} new',
     markAllRead: 'Mark all read',
-    filterByType: 'Filter by type:',
-    count_one: '{{count}} notification',
-    count_other: '{{count}} notifications',
+    filterByType: 'Filter by type',
   },
   categories: {
     all: 'All Types',

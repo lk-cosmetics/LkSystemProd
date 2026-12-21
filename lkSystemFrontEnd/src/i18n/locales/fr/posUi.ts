@@ -39,15 +39,6 @@ const posUi = {
       createFailed: 'Impossible d’ajouter ce client.',
     },
   },
-  calculator: {
-    amountReceived: 'Montant reçu',
-    clearAmount: 'Effacer le montant',
-    exact: 'Exact',
-    enterAmount: 'Saisissez le montant reçu',
-    exactAmount: 'Montant exact',
-    missing: 'Manque : {{amount}} TND',
-    change: 'Monnaie (Be9i) : {{amount}} TND',
-  },
   scanner: {
     title: 'Scanner un code-barres',
     cameraHint: 'Placez le code-barres du produit devant la caméra.',

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { ComponentType, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type {
@@ -24,18 +24,13 @@ import {
   X,
   ExternalLink,
 } from 'lucide-react';
+import { SearchInput } from '@/components/common/SearchInput';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { SearchSelect } from '@/components/ui/search-select';
 import { POSProductCard } from './POSProductCard';
 import { POSPromotionsPanel } from './POSPromotionsPanel';
 import { fmtTND } from './types';
@@ -93,6 +88,9 @@ interface POSProductGridProps {
 }
 
 type ActiveTab = 'products' | 'waiting_pos' | 'promotions' | 'history';
+
+/** Cards visible without scrolling on a counter tablet: their pictures load first. */
+const FIRST_SCREEN_CARDS = 12;
 
 /**
  * One catalog quick-filter chip.
@@ -221,7 +219,18 @@ export function POSProductGrid({
   onRefreshHistoryOrders,
 }: POSProductGridProps) {
   const { t } = useTranslation(['posUi', 'common']);
+  const channelFieldId = useId();
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+  // `onAddToCart` is a new function each time the cart changes. The cards get
+  // one that never changes, so adding a product only renders its own card.
+  const addToCartRef = useRef(onAddToCart);
+  useEffect(() => {
+    addToCartRef.current = onAddToCart;
+  });
+  const addToCart = useCallback(
+    (product: ProductListItem) => addToCartRef.current(product),
+    []
+  );
   const [activeTab, setActiveTab] = useState<ActiveTab>('products');
   const hasHistoryFilters = Boolean(historySearch || historyDateFrom || historyDateTo);
   const openPublicVitrine = () => {
@@ -260,7 +269,7 @@ export function POSProductGrid({
       {/* Controls Row */}
       <div className="flex shrink-0 flex-col gap-2 sm:flex-row sm:items-end">
         <div className="w-full sm:w-64 lg:w-60 xl:w-72">
-          <Label className="mb-1 block text-xs">
+          <Label htmlFor={channelFieldId} className="mb-1 block text-xs">
             {t('common:fields.salesChannel')}
           </Label>
           {/* Vitrine sits directly beside the channel select because it opens
@@ -268,31 +277,30 @@ export function POSProductGrid({
               explicit, and it reclaims the full row the stacked button used to
               cost — that row now belongs to the product grid. */}
           <div className="flex gap-1.5">
-            <Select value={channelId} onValueChange={onChannelChange}>
-              <SelectTrigger className="h-10 min-w-0 flex-1">
-                <SelectValue placeholder={t('grid.channelPlaceholder')} />
-              </SelectTrigger>
-              <SelectContent>
-                {channels.map(ch => (
-                  <SelectItem key={ch.id} value={String(ch.id)}>
-                    <div className="flex items-center gap-2">
-                      <Store className="size-3.5 text-muted-foreground" />
-                      {ch.name}
-                    </div>
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <SearchSelect
+              id={channelFieldId}
+              className="h-10 flex-1"
+              value={channelId}
+              // Changing the channel empties the cart: choosing the same one again must not.
+              onChange={value => {
+                if (value !== channelId) onChannelChange(value);
+              }}
+              options={channels.map(channel => ({
+                value: String(channel.id),
+                label: channel.name,
+              }))}
+              placeholder={t('grid.channelPlaceholder')}
+            />
             <Button
               type="button"
               variant="outline"
+              icon={ExternalLink}
               className="h-10 shrink-0 gap-1.5 px-3"
               onClick={openPublicVitrine}
               disabled={!channelId}
               aria-label={t('grid.openVitrine')}
               title={t('grid.openVitrineTitle')}
             >
-              <ExternalLink className="size-4" />
               <span className="hidden text-sm sm:inline">
                 {t('grid.vitrine')}
               </span>
@@ -306,28 +314,24 @@ export function POSProductGrid({
               {t('grid.productSearch')}
             </Label>
             <div className="flex gap-1.5">
-              <div className="relative flex-1">
-                <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  data-pos-product-search
-                  placeholder={t('grid.productSearchPlaceholder')}
-                  className="h-10 pl-9"
-                  value={productSearch}
-                  onChange={e => onSearchChange(e.target.value)}
-                  disabled={!channelId}
-                />
-              </div>
+              <SearchInput
+                data-pos-product-search
+                className="flex-1"
+                inputClassName="h-10"
+                placeholder={t('grid.productSearchPlaceholder')}
+                value={productSearch}
+                onChange={onSearchChange}
+                disabled={!channelId}
+              />
               <Button
                 variant="outline"
-                size="icon"
-                className="size-10 shrink-0"
+                size="icon-lg"
+                icon={Camera}
                 onClick={onCameraScan}
                 disabled={!channelId}
                 aria-label={t('grid.scanWithCamera')}
                 title={t('grid.scanWithCameraTitle')}
-              >
-                <Camera className="size-4" />
-              </Button>
+              />
             </div>
           </div>
         )}
@@ -403,12 +407,10 @@ export function POSProductGrid({
               </div>
               <Button
                 variant="outline"
-                size="sm"
-                className="gap-2"
+                icon={RefreshCw}
+                loading={waitingOrdersLoading}
                 onClick={onRefreshWaitingOrders}
-                disabled={waitingOrdersLoading}
               >
-                <RefreshCw className={`size-3.5 ${waitingOrdersLoading ? 'animate-spin' : ''}`} />
                 {t('common:actions.refresh')}
               </Button>
             </div>
@@ -508,8 +510,7 @@ export function POSProductGrid({
                   {hasHistoryFilters && (
                     <Button
                       variant="ghost"
-                      size="sm"
-                      className="h-8 gap-1.5"
+                      icon={X}
                       onClick={() => {
                         onHistorySearchChange?.('');
                         onHistoryDateFromChange?.('');
@@ -517,18 +518,15 @@ export function POSProductGrid({
                       }}
                       disabled={historyOrdersLoading}
                     >
-                      <X className="size-3.5" />
                       {t('grid.history.clear')}
                     </Button>
                   )}
                   <Button
                     variant="outline"
-                    size="sm"
-                    className="h-8 gap-2"
+                    icon={RefreshCw}
+                    loading={historyOrdersLoading}
                     onClick={onRefreshHistoryOrders}
-                    disabled={historyOrdersLoading}
                   >
-                    <RefreshCw className={`size-3.5 ${historyOrdersLoading ? 'animate-spin' : ''}`} />
                     {t('common:actions.refresh')}
                   </Button>
                 </div>
@@ -539,16 +537,12 @@ export function POSProductGrid({
                   <Label className="mb-1 block text-xs">
                     {t('grid.history.searchLabel')}
                   </Label>
-                  <div className="relative">
-                    <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                    <Input
-                      className="pl-9"
-                      placeholder={t('grid.history.searchPlaceholder')}
-                      value={historySearch}
-                      onChange={event => onHistorySearchChange?.(event.target.value)}
-                      disabled={!channelId}
-                    />
-                  </div>
+                  <SearchInput
+                    placeholder={t('grid.history.searchPlaceholder')}
+                    value={historySearch}
+                    onChange={value => onHistorySearchChange?.(value)}
+                    disabled={!channelId}
+                  />
                 </div>
                 <div>
                   <Label className="mb-1 block text-xs">{t('grid.history.from')}</Label>
@@ -651,10 +645,10 @@ export function POSProductGrid({
                               type="button"
                               variant="outline"
                               size="sm"
-                              className="h-7 gap-1.5 px-2 text-xs text-amber-700 hover:text-amber-800"
+                              icon={RotateCcw}
+                              className="h-9 text-xs text-amber-700 hover:text-amber-800"
                               onClick={() => onReturnHistoryOrder(order)}
                             >
-                              <RotateCcw className="size-3.5" />
                               {t('grid.history.return')}
                             </Button>
                           )}
@@ -662,11 +656,11 @@ export function POSProductGrid({
                             type="button"
                             variant={isSelected ? 'default' : 'ghost'}
                             size="sm"
-                            className="h-7 gap-1.5 px-2 text-xs"
+                            icon={Pencil}
+                            className="h-9 text-xs"
                             onClick={() => onSelectHistoryOrder?.(order)}
                             disabled={isReturned}
                           >
-                            <Pencil className="size-3.5" />
                             {isSelected ? t('grid.history.editing') : t('grid.history.edit')}
                           </Button>
                         </div>
@@ -777,14 +771,15 @@ export function POSProductGrid({
             ) : (
               <div className="flex flex-col gap-4 px-2 pb-4 sm:px-3 lg:px-4">
                 <div className="grid grid-cols-[repeat(auto-fill,minmax(132px,1fr))] gap-2.5 sm:grid-cols-[repeat(auto-fill,minmax(150px,1fr))] xl:grid-cols-[repeat(auto-fill,minmax(170px,1fr))]">
-                  {products.map(p => {
+                  {products.map((p, index) => {
                     const availableQuantity = getAvailableQuantity?.(p) ?? null;
                     return (
                       <POSProductCard
                         key={p.id}
                         product={p}
                         cartQuantity={cartQuantities.get(p.id) ?? 0}
-                        onAdd={() => onAddToCart(p)}
+                        onAdd={addToCart}
+                        priority={index < FIRST_SCREEN_CARDS}
                         price={getPrice ? getPrice(p) : undefined}
                         availableQuantity={availableQuantity}
                         disabled={isOfflineMode && availableQuantity !== null && availableQuantity <= 0}
@@ -799,11 +794,9 @@ export function POSProductGrid({
                     <div className="flex justify-center">
                       <Button
                         variant="outline"
-                        size="sm"
+                        loading={isFetchingNextPage}
                         onClick={() => fetchNextPage?.()}
-                        disabled={isFetchingNextPage}
                       >
-                        {isFetchingNextPage && <Loader2 className="mr-2 size-4 animate-spin" />}
                         {t('grid.products.loadMore')}
                       </Button>
                     </div>

@@ -25,18 +25,12 @@ import {
   Check,
 } from 'lucide-react';
 import type { Html5Qrcode as Html5QrcodeType } from 'html5-qrcode';
+import { AppDialog } from '@/components/common/AppDialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Dialog } from '@/components/ui/dialog';
+import { useIsMobile } from '@/hooks/use-mobile';
 import i18n from '@/i18n';
-import {
-  POSDialogBody,
-  POSDialogContent,
-  POSDialogFooter,
-  POSDialogHeader,
-  POSPrimaryButton,
-  POSSecondaryButton,
-} from './POSDialog';
+import { POSPrimaryButton, POSSecondaryButton } from './POSDialog';
 
 /* ── Constants ────────────────────────────────────────────────────────── */
 
@@ -90,6 +84,7 @@ export function POSCameraScanner({
   feedbackType,
 }: POSCameraScannerProps) {
   const { t } = useTranslation(['posUi', 'common']);
+  const isMobile = useIsMobile();
   const scannerRef = useRef<Html5QrcodeType | null>(null);
   const lastDetectedRef = useRef<string>('');
   const cooldownRef = useRef<number>(0);
@@ -209,12 +204,16 @@ export function POSCameraScanner({
       ) {
         setCameraError(i18n.t('posUi:scanner.errors.notSupported'));
       } else {
-        setCameraError(i18n.t('posUi:scanner.errors.generic', { message: msg }));
+        setCameraError(
+          i18n.t('posUi:scanner.errors.generic', { message: msg })
+        );
       }
     }
   }, [stopScanner]);
 
   // ── Start/stop based on dialog open state + mode ──
+  // Turning the tablet can swap the popup for its phone version, which draws a
+  // new, empty camera box: `isMobile` starts the camera again in it.
   useEffect(() => {
     if (open && mode === 'camera') {
       void startScanner();
@@ -223,7 +222,7 @@ export function POSCameraScanner({
     return () => {
       void stopScanner();
     };
-  }, [open, mode, startScanner, stopScanner]);
+  }, [open, mode, isMobile, startScanner, stopScanner]);
 
   // ── Reset state when dialog closes ──
   useEffect(() => {
@@ -290,154 +289,140 @@ export function POSCameraScanner({
   }, [copyState]);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <POSDialogContent size="default">
-        <POSDialogHeader
-          title={t('scanner.title')}
-          description={
-            mode === 'camera'
-              ? t('scanner.cameraHint')
-              : t('scanner.manualHint')
-          }
-          aside={<Camera className="size-6" />}
-        />
-
-        <POSDialogBody className="space-y-5">
-          {/* ── Camera view ── */}
-          {mode === 'camera' && (
-            <div className="relative">
-              {/* Scanner renders into this div */}
-              <div
-                id={SCANNER_ELEMENT_ID}
-                className="rounded-lg overflow-hidden bg-black min-h-[220px]"
-              />
-
-              {/* Loading overlay */}
-              {!scanning && !cameraError && (
-                <div className="absolute inset-0 flex items-center justify-center bg-black/60 rounded-lg">
-                  <div className="flex flex-col items-center gap-2 text-white">
-                    <Loader2 className="size-8 animate-spin" />
-                    <p className="text-sm">{t('scanner.starting')}</p>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* ── Camera error ── */}
-          {cameraError && mode === 'camera' && (
-            <div className="rounded-md border border-destructive/30 bg-destructive/10 p-4 text-destructive">
-              <div className="flex items-start gap-2">
-                <AlertTriangle className="size-4 shrink-0 mt-0.5" />
-                <div className="min-w-0 flex-1">
-                  <p className="font-medium">{t('scanner.unavailable')}</p>
-                  <p className="mt-1 text-sm leading-5 break-words whitespace-pre-wrap">
-                    {cameraError}
-                  </p>
-                </div>
-              </div>
-              <div className="mt-3 flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
-                <div className="min-h-5 text-xs">
-                  {copyState === 'copied' && (
-                    <span className="text-emerald-700">
-                      {t('scanner.errorCopied')}
-                    </span>
-                  )}
-                  {copyState === 'failed' && (
-                    <span className="text-destructive">
-                      {t('scanner.copyFailed')}
-                    </span>
-                  )}
-                </div>
-                <div className="flex w-full gap-2 sm:w-auto">
-                  <Button
-                    variant="outline"
-                    className="h-11 flex-1 sm:flex-none"
-                    onClick={handleCopyError}
-                  >
-                    {copyState === 'copied' ? (
-                      <>
-                        <Check className="mr-1 size-3.5" />
-                        {t('common:actions.copied')}
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="mr-1 size-3.5" />
-                        {t('scanner.copyError')}
-                      </>
-                    )}
-                  </Button>
-                  <Button
-                    variant="default"
-                    className="h-11 flex-1 sm:flex-none"
-                    onClick={() => startScanner()}
-                  >
-                    {t('common:actions.retry')}
-                  </Button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* ── Manual entry ── */}
-          {mode === 'manual' && (
-            <div className="space-y-3">
-              <div className="flex gap-2">
-                <Input
-                  placeholder={t('scanner.manualPlaceholder')}
-                  value={manualBarcode}
-                  onChange={e => setManualBarcode(e.target.value)}
-                  className="flex-1"
-                  autoFocus
-                  onKeyDown={e => {
-                    if (e.key === 'Enter') handleManualSubmit();
-                  }}
-                />
-                <Button
-                  onClick={handleManualSubmit}
-                  disabled={manualBarcode.trim().length < 3}
-                >
-                  {t('common:actions.search')}
-                </Button>
-              </div>
-            </div>
-          )}
-
-          {/* ── Feedback message ── */}
-          {safeFeedbackMessage && (
-            <div
-              className={`rounded-md p-3 text-center text-sm font-medium ${
-                feedbackType === 'success'
-                  ? 'bg-green-50 text-green-700 dark:bg-green-950 dark:text-green-400'
-                  : 'bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-400'
-              }`}
-            >
-              <p className="break-words whitespace-pre-wrap leading-5">
-                {safeFeedbackMessage}
-              </p>
-            </div>
-          )}
-        </POSDialogBody>
-
-        <POSDialogFooter>
-          <POSSecondaryButton onClick={handleSwitchMode}>
-            {mode === 'camera' ? (
-              <>
-                <Keyboard className="size-4" />
-                {t('scanner.manualEntry')}
-              </>
-            ) : (
-              <>
-                <Camera className="size-4" />
-                {t('scanner.useCamera')}
-              </>
-            )}
+    <AppDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      size="lg"
+      title={t('scanner.title')}
+      description={
+        mode === 'camera' ? t('scanner.cameraHint') : t('scanner.manualHint')
+      }
+      footer={
+        <>
+          <POSSecondaryButton
+            icon={mode === 'camera' ? Keyboard : Camera}
+            onClick={handleSwitchMode}
+          >
+            {mode === 'camera'
+              ? t('scanner.manualEntry')
+              : t('scanner.useCamera')}
           </POSSecondaryButton>
           <POSPrimaryButton onClick={() => onOpenChange(false)}>
             {t('common:actions.close')}
           </POSPrimaryButton>
-        </POSDialogFooter>
-      </POSDialogContent>
-    </Dialog>
+        </>
+      }
+    >
+      <div className="space-y-5">
+        {/* ── Camera view ── */}
+        {mode === 'camera' && (
+          <div className="relative">
+            {/* Scanner renders into this div */}
+            <div
+              id={SCANNER_ELEMENT_ID}
+              className="rounded-lg overflow-hidden bg-black min-h-[220px]"
+            />
+
+            {/* Loading overlay */}
+            {!scanning && !cameraError && (
+              <div className="absolute inset-0 flex items-center justify-center bg-black/60 rounded-lg">
+                <div className="flex flex-col items-center gap-2 text-white">
+                  <Loader2 className="size-8 animate-spin" />
+                  <p className="text-sm">{t('scanner.starting')}</p>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ── Camera error ── */}
+        {cameraError && mode === 'camera' && (
+          <div className="rounded-md border border-destructive/30 bg-destructive/10 p-4 text-destructive">
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="size-4 shrink-0 mt-0.5" />
+              <div className="min-w-0 flex-1">
+                <p className="font-medium">{t('scanner.unavailable')}</p>
+                <p className="mt-1 text-sm leading-5 break-words whitespace-pre-wrap">
+                  {cameraError}
+                </p>
+              </div>
+            </div>
+            <div className="mt-3 flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-h-5 text-xs">
+                {copyState === 'copied' && (
+                  <span className="text-emerald-700">
+                    {t('scanner.errorCopied')}
+                  </span>
+                )}
+                {copyState === 'failed' && (
+                  <span className="text-destructive">
+                    {t('scanner.copyFailed')}
+                  </span>
+                )}
+              </div>
+              <div className="flex w-full gap-2 sm:w-auto">
+                <Button
+                  variant="outline"
+                  icon={copyState === 'copied' ? Check : Copy}
+                  className="h-11 flex-1 sm:flex-none"
+                  onClick={handleCopyError}
+                >
+                  {copyState === 'copied'
+                    ? t('common:actions.copied')
+                    : t('scanner.copyError')}
+                </Button>
+                <Button
+                  variant="default"
+                  className="h-11 flex-1 sm:flex-none"
+                  onClick={() => startScanner()}
+                >
+                  {t('common:actions.retry')}
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ── Manual entry ── */}
+        {mode === 'manual' && (
+          <div className="space-y-3">
+            <div className="flex gap-2">
+              <Input
+                placeholder={t('scanner.manualPlaceholder')}
+                value={manualBarcode}
+                onChange={e => setManualBarcode(e.target.value)}
+                className="h-11 flex-1"
+                autoFocus
+                onKeyDown={e => {
+                  if (e.key === 'Enter') handleManualSubmit();
+                }}
+              />
+              <Button
+                className="h-11"
+                onClick={handleManualSubmit}
+                disabled={manualBarcode.trim().length < 3}
+              >
+                {t('common:actions.search')}
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {/* ── Feedback message ── */}
+        {safeFeedbackMessage && (
+          <div
+            className={`rounded-md p-3 text-center text-sm font-medium ${
+              feedbackType === 'success'
+                ? 'bg-green-50 text-green-700 dark:bg-green-950 dark:text-green-400'
+                : 'bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-400'
+            }`}
+          >
+            <p className="break-words whitespace-pre-wrap leading-5">
+              {safeFeedbackMessage}
+            </p>
+          </div>
+        )}
+      </div>
+    </AppDialog>
   );
 }

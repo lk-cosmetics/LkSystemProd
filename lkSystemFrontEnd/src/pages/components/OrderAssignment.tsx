@@ -6,23 +6,18 @@
  *   • AssignEmployeeDialog         — pick / change / clear an order's employee.
  *   • AutoAssignmentSettingsDialog — toggle which employees are in the
  *                                    auto-assignment pool.
- *
- * All dialogs use ResponsiveSheet → full Dialog on desktop, bottom Drawer on
- * phones, so a manager can assign from any device.
  */
 
-import { useEffect, useMemo, useState } from 'react';
-import {
-  Loader2, Search, UserCheck, UserPlus, UserX, Wand2,
-} from 'lucide-react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Loader2, UserCheck, UserPlus, Users, UserX, Wand2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
+import { AppDialog } from '@/components/common/AppDialog';
+import { ListLoading, ListMessage } from '@/components/common/ListMessage';
+import { SearchInput } from '@/components/common/SearchInput';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
-import { ScrollArea } from '@/components/ui/scroll-area';
-import { ResponsiveSheet } from '@/components/dialogs/ResponsiveSheet';
 import { orderService } from '@/services/order.service';
 import type { AssignableEmployee, OrderDetail, OrderListItem } from '@/types';
 
@@ -32,7 +27,7 @@ function initials(name: string): string {
   return (parts[0][0] + (parts[1]?.[0] ?? '')).toUpperCase();
 }
 
-export function EmployeeAvatar({ name, className }: { name: string; className?: string }) {
+function EmployeeAvatar({ name, className }: { name: string; className?: string }) {
   return (
     <span
       className={`inline-flex items-center justify-center rounded-full bg-primary/10 font-semibold text-primary ${className ?? 'size-7 text-[11px]'}`}
@@ -85,32 +80,47 @@ export function AssignmentBadge({
   );
 }
 
-function EmployeeSearch({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+/** Who the employee is and how many orders they are working on. */
+function EmployeeSummary({ employee }: { employee: AssignableEmployee }) {
   const { t } = useTranslation('orders');
   return (
-    <div className="relative">
-      <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-      <Input
-        value={value}
-        onChange={e => onChange(e.target.value)}
-        placeholder={t('assignment.searchEmployees')}
-        className="h-10 pl-9"
-      />
-    </div>
+    <>
+      <EmployeeAvatar name={employee.name} />
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-sm font-medium">{employee.name}</div>
+        <div className="truncate text-xs text-muted-foreground">
+          {t('assignment.employeeMeta', { role: employee.role || employee.matricule, count: employee.open_orders })}
+        </div>
+      </div>
+    </>
   );
 }
 
-function useEmployeeFilter(employees: AssignableEmployee[], search: string) {
-  return useMemo(() => {
+/** Searchable list of employees; the caller draws each row. */
+function EmployeeList({ employees, loading, children }: {
+  employees: AssignableEmployee[];
+  loading?: boolean;
+  children: (employee: AssignableEmployee) => ReactNode;
+}) {
+  const { t } = useTranslation('orders');
+  const [search, setSearch] = useState('');
+  const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return employees;
-    return employees.filter(
-      e =>
-        e.name.toLowerCase().includes(q) ||
-        e.matricule.toLowerCase().includes(q) ||
-        (e.email ?? '').toLowerCase().includes(q),
-    );
+    return employees.filter(e =>
+      [e.name, e.matricule, e.email ?? ''].some(text => text.toLowerCase().includes(q)));
   }, [employees, search]);
+
+  return (
+    <div className="space-y-3">
+      <SearchInput value={search} onChange={setSearch} placeholder={t('assignment.searchEmployees')} />
+      {loading ? <ListLoading title={t('assignment.loadingEmployees')} /> : filtered.length === 0 ? (
+        <ListMessage icon={Users} title={t('assignment.noEmployees')} />
+      ) : (
+        <div className="space-y-1.5">{filtered.map(children)}</div>
+      )}
+    </div>
+  );
 }
 
 /** Pick / change / clear the employee responsible for an order. */
@@ -125,14 +135,7 @@ export function AssignEmployeeDialog({
   onAssigned: (updated: OrderDetail) => void;
 }) {
   const { t } = useTranslation('orders');
-  const [search, setSearch] = useState('');
   const [saving, setSaving] = useState<number | 'clear' | null>(null);
-
-  useEffect(() => {
-    if (open) setSearch('');
-  }, [open, order?.id]);
-
-  const filtered = useEmployeeFilter(employees, search);
 
   async function doAssign(employeeId: number | null) {
     if (!order) return;
@@ -150,70 +153,47 @@ export function AssignEmployeeDialog({
   }
 
   return (
-    <ResponsiveSheet
+    <AppDialog
       open={open}
       onOpenChange={onOpenChange}
+      size="sm"
+      busy={saving !== null}
       title={order ? t('assignment.dialogTitleFor', { number: order.order_number }) : t('assignment.dialogTitle')}
       description={t('assignment.dialogDescription')}
-    >
-      <div className="space-y-3">
-        <EmployeeSearch value={search} onChange={setSearch} />
-
-        {order?.assigned_agent && (
-          <Button
-            variant="outline"
-            className="w-full justify-start gap-2 text-muted-foreground"
-            disabled={saving !== null}
-            onClick={() => doAssign(null)}
-          >
-            {saving === 'clear' ? <Loader2 className="size-4 animate-spin" /> : <UserX className="size-4" />}
+      footer={order?.assigned_agent && (
+        <Button variant="outline" icon={UserX} loading={saving === 'clear'} disabled={saving !== null} onClick={() => doAssign(null)}>
+          <span className="truncate">
             {order.assigned_agent_name
               ? t('assignment.unassignCurrent', { name: order.assigned_agent_name })
               : t('assignment.unassign')}
-          </Button>
-        )}
-
-        <ScrollArea className="max-h-[50vh] pr-2">
-          <div className="space-y-1.5">
-            {loadingEmployees ? (
-              <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
-                <Loader2 className="size-4 animate-spin" /> {t('assignment.loadingEmployees')}
-              </div>
-            ) : filtered.length === 0 ? (
-              <p className="py-8 text-center text-sm text-muted-foreground">{t('assignment.noEmployees')}</p>
-            ) : (
-              filtered.map(emp => {
-                const current = emp.id === order?.assigned_agent;
-                return (
-                  <button
-                    key={emp.id}
-                    type="button"
-                    disabled={saving !== null}
-                    onClick={() => doAssign(emp.id)}
-                    className={`flex w-full items-center gap-3 rounded-lg border p-2.5 text-left transition disabled:opacity-60 ${
-                      current ? 'border-primary bg-primary/5' : 'hover:bg-muted/50'
-                    }`}
-                  >
-                    <EmployeeAvatar name={emp.name} />
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-medium">{emp.name}</div>
-                      <div className="truncate text-xs text-muted-foreground">
-                        {t('assignment.employeeMeta', { role: emp.role || emp.matricule, count: emp.open_orders })}
-                      </div>
-                    </div>
-                    {saving === emp.id ? (
-                      <Loader2 className="size-4 shrink-0 animate-spin text-primary" />
-                    ) : current ? (
-                      <UserCheck className="size-4 shrink-0 text-primary" />
-                    ) : null}
-                  </button>
-                );
-              })
-            )}
-          </div>
-        </ScrollArea>
-      </div>
-    </ResponsiveSheet>
+          </span>
+        </Button>
+      )}
+    >
+      <EmployeeList employees={employees} loading={loadingEmployees}>
+        {emp => {
+          const current = emp.id === order?.assigned_agent;
+          return (
+            <button
+              key={emp.id}
+              type="button"
+              disabled={saving !== null}
+              onClick={() => doAssign(emp.id)}
+              className={`flex w-full items-center gap-3 rounded-lg border p-2.5 text-left transition-colors disabled:opacity-60 ${
+                current ? 'border-primary bg-primary/5' : 'hover:bg-muted/50'
+              }`}
+            >
+              <EmployeeSummary employee={emp} />
+              {saving === emp.id ? (
+                <Loader2 className="size-4 shrink-0 animate-spin text-primary" />
+              ) : current ? (
+                <UserCheck className="size-4 shrink-0 text-primary" />
+              ) : null}
+            </button>
+          );
+        }}
+      </EmployeeList>
+    </AppDialog>
   );
 }
 
@@ -229,18 +209,11 @@ export function AutoAssignmentSettingsDialog({
 }) {
   const { t } = useTranslation(['orders', 'common']);
   const [enabled, setEnabled] = useState<Set<number>>(new Set());
-  const [search, setSearch] = useState('');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (open) {
-      setEnabled(new Set(employees.filter(e => e.enabled).map(e => e.id)));
-      setSearch('');
-    }
+    if (open) setEnabled(new Set(employees.filter(e => e.enabled).map(e => e.id)));
   }, [open, employees]);
-
-  const filtered = useEmployeeFilter(employees, search);
-  const count = enabled.size;
 
   function toggle(id: number, on: boolean) {
     setEnabled(prev => {
@@ -266,61 +239,37 @@ export function AutoAssignmentSettingsDialog({
   }
 
   return (
-    <ResponsiveSheet
+    <AppDialog
       open={open}
       onOpenChange={onOpenChange}
+      busy={saving}
       title={t('assignment.settingsTitle')}
       description={t('assignment.settingsDescription')}
       footer={
-        <div className="flex w-full items-center justify-between gap-2">
-          <span className="text-xs text-muted-foreground">
-            {t('assignment.poolCount', { count })}
+        <>
+          <span className="text-sm text-muted-foreground tabular-nums max-sm:w-full sm:mr-auto">
+            {t('assignment.poolCount', { count: enabled.size })}
           </span>
-          <div className="flex gap-2">
-            <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
-              {t('common:actions.cancel')}
-            </Button>
-            <Button onClick={save} disabled={saving || loading}>
-              {saving && <Loader2 className="mr-1.5 size-4 animate-spin" />}
-              {t('common:actions.save')}
-            </Button>
-          </div>
-        </div>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
+            {t('common:actions.cancel')}
+          </Button>
+          <Button onClick={save} loading={saving} disabled={saving || loading}>
+            {t('common:actions.save')}
+          </Button>
+        </>
       }
     >
-      <div className="space-y-3">
-        <EmployeeSearch value={search} onChange={setSearch} />
-        <ScrollArea className="max-h-[55vh] pr-2">
-          <div className="space-y-1.5">
-            {loading ? (
-              <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
-                <Loader2 className="size-4 animate-spin" /> {t('assignment.loadingEmployees')}
-              </div>
-            ) : filtered.length === 0 ? (
-              <p className="py-8 text-center text-sm text-muted-foreground">{t('assignment.noEmployees')}</p>
-            ) : (
-              filtered.map(emp => (
-                <label
-                  key={emp.id}
-                  className="flex cursor-pointer items-center gap-3 rounded-lg border p-2.5 hover:bg-muted/40"
-                >
-                  <EmployeeAvatar name={emp.name} />
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-sm font-medium">{emp.name}</div>
-                    <div className="truncate text-xs text-muted-foreground">
-                      {t('assignment.employeeMeta', { role: emp.role || emp.matricule, count: emp.open_orders })}
-                    </div>
-                  </div>
-                  <Switch
-                    checked={enabled.has(emp.id)}
-                    onCheckedChange={v => toggle(emp.id, Boolean(v))}
-                  />
-                </label>
-              ))
-            )}
-          </div>
-        </ScrollArea>
-      </div>
-    </ResponsiveSheet>
+      <EmployeeList employees={employees} loading={loading}>
+        {emp => (
+          <label
+            key={emp.id}
+            className="flex cursor-pointer items-center gap-3 rounded-lg border p-2.5 hover:bg-muted/40"
+          >
+            <EmployeeSummary employee={emp} />
+            <Switch checked={enabled.has(emp.id)} onCheckedChange={v => toggle(emp.id, Boolean(v))} />
+          </label>
+        )}
+      </EmployeeList>
+    </AppDialog>
   );
 }

@@ -1,8 +1,9 @@
 import { memo } from 'react';
-import { Minus, Package, Plus, Trash2 } from 'lucide-react';
+import { Minus, Plus, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
-import { useThumbnail } from '@/hooks/useThumbnail';
+import { cn } from '@/lib/utils';
+import { POSPicture } from './POSPicture';
 import { getEffectivePrice, fmtTND } from './types';
 import type { CartLine } from './types';
 
@@ -13,6 +14,9 @@ interface POSCartItemProps {
   getPrice?: (product: CartLine['product']) => number;
   readOnly?: boolean;
 }
+
+/** Lets a finger miss these small round buttons by a few pixels. */
+const WIDE_TAP_AREA = 'relative after:absolute after:-inset-1.5';
 
 export const POSCartItem = memo(function POSCartItem({
   line,
@@ -26,26 +30,16 @@ export const POSCartItem = memo(function POSCartItem({
   const unitPrice = getPrice ? getPrice(line.product) : originalPrice;
   const hasDiscount = unitPrice < originalPrice - 0.001;
   const lineTotal = fmtTND(line.quantity * unitPrice);
-  const image = useThumbnail(line.product.image || line.product.image_url, 56);
 
   return (
     <div className="group py-2.5 transition-colors hover:bg-muted/20">
       <div className="flex items-start gap-2.5">
-        <div className="flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-sm bg-muted">
-          {image.src ? (
-            <img
-              src={image.src}
-              alt=""
-              className="h-full w-full object-cover"
-              loading="lazy"
-              onError={image.onError}
-            />
-          ) : (
-            <Package
-              className="size-5 text-muted-foreground/40"
-              aria-hidden="true"
-            />
-          )}
+        <div className="relative size-14 shrink-0 overflow-hidden rounded-sm bg-muted">
+          <POSPicture
+            src={line.product.image || line.product.image_url}
+            priority
+            iconClassName="size-5"
+          />
         </div>
 
         <div className="min-w-0 flex-1">
@@ -70,12 +64,14 @@ export const POSCartItem = memo(function POSCartItem({
           <Button
             variant="ghost"
             size="icon-xs"
-            className="size-6 shrink-0 text-muted-foreground/60 transition-colors hover:text-destructive group-hover:text-destructive"
+            icon={Trash2}
+            className={cn(
+              WIDE_TAP_AREA,
+              'text-muted-foreground/60 transition-colors hover:text-destructive group-hover:text-destructive'
+            )}
             onClick={() => onRemove(line.product.id)}
             aria-label={t('cartItem.remove', { name: line.product.name })}
-          >
-            <Trash2 className="size-3.5" />
-          </Button>
+          />
         )}
       </div>
 
@@ -89,24 +85,22 @@ export const POSCartItem = memo(function POSCartItem({
             <Button
               variant="ghost"
               size="icon-xs"
-              className="size-7 rounded-full"
+              icon={Minus}
+              className={cn(WIDE_TAP_AREA, 'size-7 rounded-full')}
               onClick={() => onQty(line.product.id, -1)}
               aria-label={t('cartItem.decrease', { name: line.product.name })}
-            >
-              <Minus className="size-3" />
-            </Button>
+            />
             <span className="w-8 text-center text-sm font-semibold tabular-nums">
               {line.quantity}
             </span>
             <Button
               variant="ghost"
               size="icon-xs"
-              className="size-7 rounded-full"
+              icon={Plus}
+              className={cn(WIDE_TAP_AREA, 'size-7 rounded-full')}
               onClick={() => onQty(line.product.id, 1)}
               aria-label={t('cartItem.increase', { name: line.product.name })}
-            >
-              <Plus className="size-3" />
-            </Button>
+            />
           </div>
         )}
 

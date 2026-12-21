@@ -15,7 +15,6 @@
  * browser (or server) clock is set.
  */
 
-import { intlLocale } from '@/i18n/format';
 
 export const TUNIS_TZ = 'Africa/Tunis';
 
@@ -91,29 +90,3 @@ export function nowTunisLocal(): string {
   return shifted.toISOString().slice(0, 16);
 }
 
-/** Format a UTC ISO instant as a Tunisia-local date, in the interface
- *  language (e.g. "13 Jun 2026" / "13 juin 2026"). */
-export function formatTunisDate(
-  iso: string | null | undefined,
-  opts: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', year: 'numeric' },
-): string | null {
-  if (!iso) return null;
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleDateString(intlLocale(), { timeZone: TUNIS_TZ, ...opts });
-}
-
-/** Format a UTC ISO instant as a Tunisia-local date + time. */
-export function formatTunisDateTime(iso: string | null | undefined): string | null {
-  if (!iso) return null;
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString(intlLocale(), {
-    timeZone: TUNIS_TZ,
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}

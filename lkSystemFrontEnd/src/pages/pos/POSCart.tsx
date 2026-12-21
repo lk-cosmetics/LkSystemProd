@@ -1,6 +1,5 @@
 import {
   ShoppingCart,
-  Loader2,
   Receipt,
   Trash2,
   Tag,
@@ -14,6 +13,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Separator } from '@/components/ui/separator';
+import { cn } from '@/lib/utils';
 import { POSCartItem } from './POSCartItem';
 import { fmtTND } from './types';
 import type { CartLine } from './types';
@@ -47,6 +47,10 @@ interface POSCartProps {
   submittingLabel?: string;
   compact?: boolean;
 }
+
+/** Small buttons in a tight row: a finger can land a little above or below. */
+const TALL_TAP_AREA =
+  'relative after:absolute after:inset-x-0 after:-inset-y-2';
 
 /* ── Component ─────────────────────────────────────────────────────────── */
 
@@ -108,10 +112,10 @@ export function POSCart({
           <Button
             variant="ghost"
             size="xs"
-            className="gap-1"
+            icon={X}
+            className={TALL_TAP_AREA}
             onClick={onReleaseLockedOrder}
           >
-            <X className="size-3" />
             {t('cart.release')}
           </Button>
         )}
@@ -119,10 +123,13 @@ export function POSCart({
           <Button
             variant="ghost"
             size="xs"
-            className="text-destructive hover:text-destructive gap-1"
+            icon={Trash2}
+            className={cn(
+              TALL_TAP_AREA,
+              'text-destructive hover:text-destructive'
+            )}
             onClick={onClearCart}
           >
-            <Trash2 className="size-3" />
             {t('cart.clear')}
           </Button>
         )}
@@ -140,15 +147,14 @@ export function POSCart({
                 <Button
                   variant="outline"
                   size="xs"
-                  className="h-6 gap-1 text-amber-700 hover:text-amber-800"
-                  onClick={onReturnLockedOrder}
-                  disabled={returningLockedOrder}
-                >
-                  {returningLockedOrder ? (
-                    <Loader2 className="size-3 animate-spin" />
-                  ) : (
-                    <RotateCcw className="size-3" />
+                  icon={RotateCcw}
+                  loading={returningLockedOrder}
+                  className={cn(
+                    TALL_TAP_AREA,
+                    'text-amber-700 hover:text-amber-800'
                   )}
+                  onClick={onReturnLockedOrder}
+                >
                   {t('cart.return')}
                 </Button>
               )}
@@ -156,10 +162,10 @@ export function POSCart({
                 <Button
                   variant="ghost"
                   size="xs"
-                  className="h-6 gap-1"
+                  icon={X}
+                  className={TALL_TAP_AREA}
                   onClick={onReleaseLockedOrder}
                 >
-                  <X className="size-3" />
                   {t('cart.release')}
                 </Button>
               )}
@@ -220,7 +226,7 @@ export function POSCart({
                         manualDiscountType === 'fixed' ? 'default' : 'ghost'
                       }
                       size="xs"
-                      className="h-6 px-2 text-[11px]"
+                      className={cn(TALL_TAP_AREA, 'px-2 text-[11px]')}
                       onClick={() => onManualDiscountTypeChange('fixed')}
                     >
                       TND
@@ -233,7 +239,7 @@ export function POSCart({
                           : 'ghost'
                       }
                       size="xs"
-                      className="h-6 px-2 text-[11px]"
+                      className={cn(TALL_TAP_AREA, 'px-2 text-[11px]')}
                       onClick={() => onManualDiscountTypeChange('percentage')}
                     >
                       %
@@ -319,22 +325,16 @@ export function POSCart({
               </div>
 
               <Button
-                className="w-full h-11 text-sm font-semibold gap-2 mt-1"
+                className="w-full h-11 text-sm font-semibold mt-1"
                 size="lg"
-                disabled={disabled || submitting}
+                icon={Receipt}
+                loading={submitting}
+                disabled={disabled}
                 onClick={onSubmit}
               >
-                {submitting ? (
-                  <>
-                    <Loader2 className="size-4 animate-spin" />
-                    {submittingLabel ?? t('cart.applyingPromotions')}
-                  </>
-                ) : (
-                  <>
-                    <Receipt className="size-4" />
-                    {submitLabel ?? t('cart.checkout')} — {fmtTND(cartTotal)} TND
-                  </>
-                )}
+                {submitting
+                  ? (submittingLabel ?? t('cart.applyingPromotions'))
+                  : `${submitLabel ?? t('cart.checkout')} — ${fmtTND(cartTotal)} TND`}
               </Button>
             </div>
           </div>

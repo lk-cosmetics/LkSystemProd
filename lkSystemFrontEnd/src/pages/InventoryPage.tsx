@@ -1,734 +1,524 @@
-import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
+/** Inventory: stock per sales channel, movements, transfers, and what the open orders need. */
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ComponentType, KeyboardEvent, ReactNode, RefObject } from 'react';
 import {
-  Eye,
-  Search,
-  Filter,
-  MoreVertical,
-  Package,
-  ArrowUpDown,
   AlertTriangle,
-  Plus,
-  RefreshCw,
   ArrowRightLeft,
-  Loader2,
-  Minus,
-  TrendingUp,
-  TrendingDown,
+  ArrowUpDown,
   BarChart3,
-  XCircle,
+  Camera,
   CheckCircle2,
   Clock,
-  Pencil,
-  Trash2,
-  PackagePlus,
-  PackageMinus,
+  Eye,
   Factory,
-  PackageCheck,
-  Camera,
   Lock,
+  Minus,
+  MoreVertical,
+  Package,
+  PackageCheck,
+  PackagePlus,
+  Pencil,
+  Plus,
+  RefreshCw,
+  SearchX,
+  Trash2,
+  TrendingDown,
+  TrendingUp,
   Unlock,
+  X,
+  XCircle,
 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Badge } from '@/components/ui/badge';
-import { Thumbnail } from '@/components/ui/thumbnail';
-import { Card } from '@/components/ui/card';
-import { Textarea } from '@/components/ui/textarea';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { POSCameraScanner } from './pos/POSCameraScanner';
-import {
-  storeInventoryService,
-  inventoryMovementService,
-} from '@/services/inventory.service';
-import { salesChannelService } from '@/services/salesChannel.service';
-import { toast } from 'sonner';
-import { productService } from '@/services/product.service';
-import { useDebounce } from '@/hooks/useDebounce';
 import { useTranslation } from 'react-i18next';
-import { Trans } from '@/i18n/Trans';
-import i18n from '@/i18n';
+import { toast } from 'sonner';
+
+import { ChoiceSelect } from '@/components/common/ChoiceSelect';
+import { InfoItem, TwoLines } from '@/components/common/InfoItem';
+import { Page } from '@/components/common/Page';
+import { AppDialog } from '@/components/common/AppDialog';
+import { ConfirmDialog } from '@/components/common/ConfirmDialog';
+import { ListError, ListLoading, ListMessage } from '@/components/common/ListMessage';
+import { PageHeader } from '@/components/common/PageHeader';
+import { Picture } from '@/components/common/Picture';
+import { PageCheckbox, RowCheckbox } from '@/components/common/RowCheckbox';
+import { SearchInput } from '@/components/common/SearchInput';
+import { SelectionBar } from '@/components/common/SelectionBar';
+import { StatCard } from '@/components/common/StatCard';
+import { TablePagination } from '@/components/common/TablePagination';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { Input } from '@/components/ui/input';
+import { SearchSelect, type SearchSelectOption } from '@/components/ui/search-select';
+import { Skeleton } from '@/components/ui/skeleton';
+import {
+  Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
+} from '@/components/ui/table';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Textarea } from '@/components/ui/textarea';
+import { useDebounce } from '@/hooks/useDebounce';
+import { useDialog, type DialogProps } from '@/hooks/useDialog';
+import { PAGE_SIZES, usePagedRows, type Pagination } from '@/hooks/usePagination';
+import { useRowSelection } from '@/hooks/useRowSelection';
 import { formatDate, formatDateTime } from '@/i18n/format';
+import { Trans } from '@/i18n/Trans';
+import { cn } from '@/lib/utils';
+import { FormField } from '@/components/common/FormField';
+import { Notice } from '@/components/common/Notice';
+import { POSCameraScanner } from '@/pages/pos/POSCameraScanner';
+import { inventoryMovementService, storeInventoryService } from '@/services/inventory.service';
+import { productService } from '@/services/product.service';
+import { salesChannelService } from '@/services/salesChannel.service';
 import type {
-  SalesChannelInventory,
   InventoryMovement,
-  SalesChannel,
+  MovementStatus,
   MovementSummary,
+  MovementType,
   ProductListItem,
   ProductType,
-  MovementType,
+  SalesChannel,
+  SalesChannelInventory,
 } from '@/types';
+import { apiErrorMessage } from '@/utils/apiError';
+import { formatMoney } from '@/utils/money';
 
-// ─── Helper ─────────────────────────────────────────────────────────────────
-const extractErrorMessage = (error: unknown): string => {
-  const defaultMsg = i18n.t('inventory:errors.generic');
-  if (!error || typeof error !== 'object') return defaultMsg;
-  const err = error as { response?: { data?: unknown }; message?: string };
-  if (err.response?.data) {
-    const data = err.response.data;
-    if (typeof data === 'object' && data !== null && !Array.isArray(data)) {
-      const fieldErrors = Object.entries(
-        data as Record<string, unknown>
-      ).flatMap(([field, messages]) => {
-        const name = field
-          .split('_')
-          .map(w => w.charAt(0).toUpperCase() + w.slice(1))
-          .join(' ');
-        if (Array.isArray(messages)) return messages.map(m => `${name}: ${m}`);
-        return typeof messages === 'string' ? [`${name}: ${messages}`] : [];
-      });
-      if (fieldErrors.length > 0)
-        return i18n.t('inventory:errors.validation', {
-          errors: fieldErrors.join('\n'),
-        });
-      const d = data as { detail?: string; message?: string };
-      return d.detail ?? d.message ?? defaultMsg;
-    }
-    if (typeof data === 'string') return data;
-  }
-  if (err.message?.includes('Network Error'))
-    return i18n.t('inventory:errors.network');
-  if (err.message?.includes('timeout'))
-    return i18n.t('inventory:errors.timeout');
-  return err.message ?? defaultMsg;
+type Icon = ComponentType<{ className?: string }>;
+
+type InventoryTab =
+  | 'inventory'
+  | 'packs'
+  | 'movements'
+  | 'low-stock'
+  | 'daily-out'
+  | 'demand';
+
+const LOOKS = {
+  success: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
+  warning: 'bg-amber-500/10 text-amber-700 dark:text-amber-400',
+  danger: 'bg-red-500/10 text-red-700 dark:text-red-400',
+  neutral: 'bg-muted text-muted-foreground',
 };
 
-// ─── Movement type badges ───────────────────────────────────────────────────
-// Translation keys per movement type (translated when rendered, so the label
-// follows a language switch). Unknown types fall back to the raw code.
-const MOVEMENT_TYPE_LABEL_KEYS = {
-  PURCHASE: 'inventory:movementTypes.PURCHASE',
-  SALE: 'inventory:movementTypes.SALE',
-  TRANSFER_IN: 'inventory:movementTypes.TRANSFER_IN',
-  TRANSFER_OUT: 'inventory:movementTypes.TRANSFER_OUT',
-  ADJUSTMENT_IN: 'inventory:movementTypes.ADJUSTMENT_IN',
-  ADJUSTMENT_OUT: 'inventory:movementTypes.ADJUSTMENT_OUT',
-  RETURN_IN: 'inventory:movementTypes.RETURN_IN',
-  RETURN_OUT: 'inventory:movementTypes.RETURN_OUT',
-  DAMAGE: 'inventory:movementTypes.DAMAGE',
-  INITIAL: 'inventory:movementTypes.INITIAL',
-  SENT_TO_FACTORY: 'inventory:movementTypes.SENT_TO_FACTORY',
-  PRODUCTION_IN: 'inventory:movementTypes.PRODUCTION_IN',
-  RESERVATION: 'inventory:movementTypes.RESERVATION',
-  RELEASE: 'inventory:movementTypes.RELEASE',
-} as const satisfies Record<MovementType, string>;
+type Look = { icon: Icon; look: keyof typeof LOOKS };
 
-function movementTypeLabel(type: string): string {
-  if (Object.prototype.hasOwnProperty.call(MOVEMENT_TYPE_LABEL_KEYS, type)) {
-    return i18n.t(MOVEMENT_TYPE_LABEL_KEYS[type as MovementType]);
-  }
-  return type.split('_').join(' ');
+/** In the order of the filter. */
+const MOVEMENT_TYPES = {
+  PURCHASE: { icon: TrendingUp, look: 'success' },
+  SALE: { icon: TrendingDown, look: 'neutral' },
+  TRANSFER_IN: { icon: ArrowRightLeft, look: 'success' },
+  TRANSFER_OUT: { icon: ArrowRightLeft, look: 'neutral' },
+  ADJUSTMENT_IN: { icon: Plus, look: 'success' },
+  ADJUSTMENT_OUT: { icon: Minus, look: 'neutral' },
+  RETURN_IN: { icon: TrendingUp, look: 'success' },
+  RETURN_OUT: { icon: TrendingDown, look: 'neutral' },
+  DAMAGE: { icon: AlertTriangle, look: 'danger' },
+  INITIAL: { icon: Package, look: 'neutral' },
+  SENT_TO_FACTORY: { icon: Factory, look: 'neutral' },
+  PRODUCTION_IN: { icon: PackageCheck, look: 'success' },
+  RESERVATION: { icon: Lock, look: 'warning' },
+  RELEASE: { icon: Unlock, look: 'warning' },
+} as const satisfies Record<MovementType, Look>;
+
+const MOVEMENT_STATUSES = {
+  COMPLETED: { icon: CheckCircle2, look: 'success' },
+  PENDING: { icon: Clock, look: 'warning' },
+  CANCELLED: { icon: XCircle, look: 'danger' },
+} as const satisfies Record<MovementStatus, Look>;
+
+/** Movements that can be typed by hand. The others are written by a transfer, an order or the factory. */
+const MANUAL_MOVEMENTS = [
+  'PURCHASE', 'SALE', 'RETURN_IN', 'RETURN_OUT', 'ADJUSTMENT_IN', 'ADJUSTMENT_OUT', 'DAMAGE', 'INITIAL',
+] as const satisfies readonly MovementType[];
+
+const keysOf = <T extends object>(record: T) => Object.keys(record) as (keyof T)[];
+
+const formatQty = (value: number) => value.toLocaleString('fr-FR');
+
+const todayISO = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+    d.getDate(),
+  ).padStart(2, '0')}`;
+};
+
+const NO_FILTERS = {
+  search: '',
+  channel: 'all',
+  stock: 'all',
+  movementType: 'all',
+  movementStatus: 'all',
+  from: '',
+  to: '',
+};
+
+type Filters = typeof NO_FILTERS;
+
+/** Filters that narrow each list. The other tabs have their own fields. */
+const TAB_FILTERS: Partial<Record<InventoryTab, (keyof Filters)[]>> = {
+  inventory: ['search', 'channel', 'stock'],
+  packs: ['search', 'channel'],
+  movements: ['search', 'channel', 'movementType', 'movementStatus', 'from', 'to'],
+  'low-stock': ['search', 'channel'],
+};
+
+/** Whether one of the texts holds what is searched. */
+function matches(search: string, texts: (string | null | undefined)[]) {
+  const query = search.trim().toLowerCase();
+  return !query || texts.some(text => text?.toLowerCase().includes(query));
 }
 
-function movementBadge(type: string) {
-  const map: Record<
-    string,
-    {
-      variant: 'default' | 'secondary' | 'destructive' | 'outline';
-      icon: React.ReactNode;
-    }
-  > = {
-    PURCHASE: {
-      variant: 'default',
-      icon: <TrendingUp className="h-3 w-3 mr-1" />,
-    },
-    RETURN_IN: {
-      variant: 'default',
-      icon: <TrendingUp className="h-3 w-3 mr-1" />,
-    },
-    TRANSFER_IN: {
-      variant: 'default',
-      icon: <ArrowRightLeft className="h-3 w-3 mr-1" />,
-    },
-    ADJUSTMENT_IN: {
-      variant: 'default',
-      icon: <Plus className="h-3 w-3 mr-1" />,
-    },
-    INITIAL: {
-      variant: 'secondary',
-      icon: <Package className="h-3 w-3 mr-1" />,
-    },
-    SALE: {
-      variant: 'destructive',
-      icon: <TrendingDown className="h-3 w-3 mr-1" />,
-    },
-    RETURN_OUT: {
-      variant: 'destructive',
-      icon: <TrendingDown className="h-3 w-3 mr-1" />,
-    },
-    TRANSFER_OUT: {
-      variant: 'outline',
-      icon: <ArrowRightLeft className="h-3 w-3 mr-1" />,
-    },
-    ADJUSTMENT_OUT: {
-      variant: 'outline',
-      icon: <Minus className="h-3 w-3 mr-1" />,
-    },
-    DAMAGE: {
-      variant: 'destructive',
-      icon: <AlertTriangle className="h-3 w-3 mr-1" />,
-    },
-    SENT_TO_FACTORY: {
-      variant: 'outline',
-      icon: <Factory className="h-3 w-3 mr-1" />,
-    },
-    PRODUCTION_IN: {
-      variant: 'default',
-      icon: <PackageCheck className="h-3 w-3 mr-1" />,
-    },
-    RESERVATION: {
-      variant: 'outline',
-      icon: <Lock className="h-3 w-3 mr-1" />,
-    },
-    RELEASE: {
-      variant: 'outline',
-      icon: <Unlock className="h-3 w-3 mr-1" />,
-    },
-  };
-  const m = map[type] ?? { variant: 'secondary' as const, icon: null };
+function filterInventory(rows: SalesChannelInventory[], { search, channel, stock }: Filters) {
+  return rows.filter(row =>
+    (channel === 'all' || row.sales_channel === Number(channel)) &&
+    (stock !== 'low' || row.is_low_stock) &&
+    (stock !== 'out' || row.is_out_of_stock) &&
+    (stock !== 'ok' || (!row.is_low_stock && !row.is_out_of_stock)) &&
+    matches(search, [row.product_name, row.sales_channel_name, row.product_barcode, row.bin_location]));
+}
+
+function filterMovements(rows: InventoryMovement[], filters: Filters) {
+  const { search, channel, movementType, movementStatus, from, to } = filters;
+  return rows.filter(row => {
+    const day = (row.created_at || '').slice(0, 10);
+    return (channel === 'all' || row.sales_channel === Number(channel)) &&
+      (movementType === 'all' || row.movement_type === movementType) &&
+      (movementStatus === 'all' || row.status === movementStatus) &&
+      (!from || day >= from) &&
+      (!to || day <= to) &&
+      matches(search, [
+        row.product_name, row.product_barcode, row.sales_channel_name,
+        row.reference_number, row.external_reference,
+      ]);
+  });
+}
+
+const findByBarcode = (products: ProductListItem[], barcode: string) => {
+  const code = barcode.trim().toLowerCase();
+  return (code && products.find(product => product.barcode?.toLowerCase() === code)) || null;
+};
+
+function Chip({ icon: ChipIcon, look, children }: {
+  icon?: Icon;
+  look: keyof typeof LOOKS;
+  children: ReactNode;
+}) {
   return (
-    <Badge variant={m.variant} className="flex items-center w-fit text-xs">
-      {m.icon}
-      {movementTypeLabel(type)}
+    <Badge variant="outline" className={cn('border-transparent', LOOKS[look])}>
+      {ChipIcon && <ChipIcon />}
+      {children}
     </Badge>
   );
 }
 
-// Quantity cell for a movement row. On-hand movements read as +in (green) /
-// -out (red). A RESERVATION/RELEASE moves only `reserved_quantity` — on-hand is
-// unchanged (quantity_before == quantity_after) — so it is shown neutrally
-// (amber, with a lock icon) and never as a red stock-out.
-function MovementQuantity({ mov }: Readonly<{ mov: InventoryMovement }>) {
+function MovementTypeChip({ movement }: { movement: InventoryMovement }) {
   const { t } = useTranslation('inventory');
-  if (mov.is_stock_in) {
-    return <span className="font-semibold text-green-600">+{mov.quantity}</span>;
+  const type = movement.movement_type;
+  return type in MOVEMENT_TYPES
+    ? <Chip {...MOVEMENT_TYPES[type]}>{t(`movementTypes.${type}`)}</Chip>
+    : <Chip look="neutral">{movement.movement_type_display}</Chip>;
+}
+
+function MovementStatusChip({ movement }: { movement: InventoryMovement }) {
+  const { t } = useTranslation('inventory');
+  const status = movement.status;
+  return status in MOVEMENT_STATUSES
+    ? <Chip {...MOVEMENT_STATUSES[status]}>{t(`movementStatus.${status}`)}</Chip>
+    : <Chip look="neutral">{movement.status_display}</Chip>;
+}
+
+function StockChip({ row }: { row: SalesChannelInventory }) {
+  const { t } = useTranslation('inventory');
+  if (row.is_out_of_stock) return <Chip look="danger">{t('stockStatus.out')}</Chip>;
+  if (row.is_low_stock) return <Chip look="warning">{t('stockStatus.low')}</Chip>;
+  return <Chip look="success">{t('stockStatus.inStock')}</Chip>;
+}
+
+/**
+ * What a movement did to the stock: +in, −out. A reservation or a release only
+ * moves the reserved quantity, the stock on hand stays the same: it gets a lock,
+ * never the red of a stock-out.
+ */
+function MovementQuantity({ movement }: { movement: InventoryMovement }) {
+  const { t } = useTranslation('inventory');
+  if (movement.is_stock_in) {
+    return <span className="font-semibold text-emerald-700 dark:text-emerald-400">+{formatQty(movement.quantity)}</span>;
   }
-  if (mov.is_stock_out) {
-    return <span className="font-semibold text-red-600">-{mov.quantity}</span>;
+  if (movement.is_stock_out) {
+    return <span className="font-semibold text-red-700 dark:text-red-400">−{formatQty(movement.quantity)}</span>;
   }
-  const reserved = mov.movement_type === 'RESERVATION';
+  const reserved = movement.movement_type === 'RESERVATION';
+  const LockIcon = reserved ? Lock : Unlock;
   return (
     <span
-      className="inline-flex items-center gap-1 font-semibold text-amber-600"
-      title={
-        reserved
-          ? t('quantityHint.reserved')
-          : t('quantityHint.released')
-      }
+      className="inline-flex items-center gap-1 font-semibold text-amber-700 dark:text-amber-400"
+      title={reserved ? t('quantityHint.reserved') : t('quantityHint.released')}
     >
-      {reserved ? <Lock className="h-3 w-3" /> : <Unlock className="h-3 w-3" />}
-      {mov.quantity}
+      <LockIcon className="size-3" />
+      {formatQty(movement.quantity)}
     </span>
   );
 }
 
-function statusBadge(status: string) {
-  switch (status) {
-    case 'COMPLETED':
-      return (
-        <Badge variant="default" className="flex items-center gap-1 w-fit">
-          <CheckCircle2 className="h-3 w-3" /> {i18n.t('inventory:movementStatus.COMPLETED')}
-        </Badge>
-      );
-    case 'PENDING':
-      return (
-        <Badge variant="secondary" className="flex items-center gap-1 w-fit">
-          <Clock className="h-3 w-3" /> {i18n.t('inventory:movementStatus.PENDING')}
-        </Badge>
-      );
-    case 'CANCELLED':
-      return (
-        <Badge variant="destructive" className="flex items-center gap-1 w-fit">
-          <XCircle className="h-3 w-3" /> {i18n.t('inventory:movementStatus.CANCELLED')}
-        </Badge>
-      );
-    default:
-      return <Badge variant="outline">{status}</Badge>;
-  }
+type RowAction = { icon: Icon; label: string; run: () => void; destructive?: boolean };
+
+function RowMenu({ name, actions }: { name: string; actions: RowAction[] }) {
+  const { t } = useTranslation('inventory');
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          icon={MoreVertical}
+          className="shrink-0 max-lg:-mt-1.5 max-lg:-mr-1.5 max-lg:size-10"
+          aria-label={t('rowActions.actionsFor', { name })}
+        />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {actions.map(action => (
+          <Fragment key={action.label}>
+            {action.destructive && <DropdownMenuSeparator />}
+            <DropdownMenuItem variant={action.destructive ? 'destructive' : 'default'} onClick={action.run}>
+              <action.icon /> {action.label}
+            </DropdownMenuItem>
+          </Fragment>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
 }
 
-// ─── Stock status badge ─────────────────────────────────────────────────────
-function stockStatusBadge(inv: {
-  is_out_of_stock: boolean;
-  is_low_stock: boolean;
+const PANEL = 'overflow-hidden rounded-xl border bg-card shadow-xs';
+
+/** The list of a tab: cards on a phone or a tablet, a table on a computer, then the pages. */
+function ListPanel({ paging, empty, onClearFilters, cards, children }: {
+  paging: Pagination & { count: number };
+  empty: ReactNode;
+  /** Given while a filter hides rows. */
+  onClearFilters?: () => void;
+  cards: ReactNode;
+  children: ReactNode;
 }) {
-  if (inv.is_out_of_stock) {
+  const { t } = useTranslation('common');
+  if (paging.count === 0) {
     return (
-      <Badge variant="destructive" className="text-xs">
-        {i18n.t('inventory:stockStatus.out')}
-      </Badge>
-    );
-  }
-  if (inv.is_low_stock) {
-    return (
-      <Badge
-        variant="secondary"
-        className="text-xs bg-amber-100 text-amber-800"
-      >
-        {i18n.t('inventory:stockStatus.low')}
-      </Badge>
+      <div className={PANEL}>
+        {onClearFilters ? (
+          <ListMessage icon={SearchX} title={t('states.noResults')}>
+            <Button variant="outline" onClick={onClearFilters}>{t('actions.clearFilters')}</Button>
+          </ListMessage>
+        ) : empty}
+      </div>
     );
   }
   return (
-    <Badge
-      variant="outline"
-      className="text-xs text-green-700 border-green-300"
-    >
-      {i18n.t('inventory:stockStatus.inStock')}
-    </Badge>
+    <div className={PANEL}>
+      <ul className="divide-y lg:hidden">{cards}</ul>
+      <div className="hidden lg:block">{children}</div>
+      <TablePagination {...paging} />
+    </div>
   );
 }
 
-// ─── Filter helpers (outside component to reduce cognitive complexity) ───────
-function filterInventoryItems(
-  items: SalesChannelInventory[],
-  query: string,
-  channelId: string,
-  stock: string
-): SalesChannelInventory[] {
-  let result = items;
-  if (query) {
-    const q = query.toLowerCase();
-    result = result.filter(
-      i =>
-        i.product_name.toLowerCase().includes(q) ||
-        i.sales_channel_name.toLowerCase().includes(q) ||
-        i.product_barcode?.toLowerCase().includes(q) ||
-        i.bin_location?.toLowerCase().includes(q)
-    );
-  }
-  if (channelId !== 'all') {
-    result = result.filter(i => i.sales_channel === Number(channelId));
-  }
-  if (stock === 'low') result = result.filter(i => i.is_low_stock);
-  else if (stock === 'out') result = result.filter(i => i.is_out_of_stock);
-  else if (stock === 'ok')
-    result = result.filter(i => !i.is_low_stock && !i.is_out_of_stock);
-  return result;
-}
-
-function filterMovementItems(
-  items: InventoryMovement[],
-  query: string,
-  channelId: string,
-  typeFilter: string,
-  statusFilter: string,
-  dateFrom: string,
-  dateTo: string
-): InventoryMovement[] {
-  let result = items;
-  if (query) {
-    const q = query.toLowerCase();
-    result = result.filter(
-      m =>
-        m.product_name.toLowerCase().includes(q) ||
-        m.sales_channel_name.toLowerCase().includes(q) ||
-        m.reference_number.toLowerCase().includes(q)
-    );
-  }
-  if (channelId !== 'all')
-    result = result.filter(m => m.sales_channel === Number(channelId));
-  if (typeFilter !== 'all')
-    result = result.filter(m => m.movement_type === typeFilter);
-  if (statusFilter !== 'all')
-    result = result.filter(m => m.status === statusFilter);
-  if (dateFrom)
-    result = result.filter(m => (m.created_at || '').slice(0, 10) >= dateFrom);
-  if (dateTo)
-    result = result.filter(m => (m.created_at || '').slice(0, 10) <= dateTo);
-  return result;
-}
-
-// ─── Tab-specific filter controls (extracted to reduce complexity) ───────────
-function TabFilters({
-  activeTab,
-  stockFilter,
-  setStockFilter,
-  movementTypeFilter,
-  setMovementTypeFilter,
-  movementStatusFilter,
-  setMovementStatusFilter,
-  movementDateFrom,
-  setMovementDateFrom,
-  movementDateTo,
-  setMovementDateTo,
-}: Readonly<{
-  activeTab: string;
-  stockFilter: string;
-  setStockFilter: (v: string) => void;
-  movementTypeFilter: string;
-  setMovementTypeFilter: (v: string) => void;
-  movementStatusFilter: string;
-  setMovementStatusFilter: (v: string) => void;
-  movementDateFrom: string;
-  setMovementDateFrom: (v: string) => void;
-  movementDateTo: string;
-  setMovementDateTo: (v: string) => void;
-}>) {
-  const { t } = useTranslation(['inventory', 'common']);
-  if (activeTab === 'inventory') {
-    return (
-      <div className="w-[160px]">
-        <Label className="text-xs text-muted-foreground mb-1 block">
-          {t('filters.stockStatus')}
-        </Label>
-        <Select value={stockFilter} onValueChange={setStockFilter}>
-          <SelectTrigger>
-            <SelectValue placeholder={t('common:states.all')} />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">{t('common:states.all')}</SelectItem>
-            <SelectItem value="ok">{t('stockStatus.inStock')}</SelectItem>
-            <SelectItem value="low">{t('stockStatus.low')}</SelectItem>
-            <SelectItem value="out">{t('stockStatus.out')}</SelectItem>
-          </SelectContent>
-        </Select>
-      </div>
-    );
-  }
-  if (activeTab === 'movements') {
-    return (
-      <>
-        <div className="w-[160px]">
-          <Label className="text-xs text-muted-foreground mb-1 block">
-            {t('common:fields.type')}
-          </Label>
-          <Select
-            value={movementTypeFilter}
-            onValueChange={setMovementTypeFilter}
-          >
-            <SelectTrigger>
-              <SelectValue placeholder={t('filters.allTypes')} />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">{t('filters.allTypes')}</SelectItem>
-              <SelectItem value="PURCHASE">{t('movementTypes.PURCHASE')}</SelectItem>
-              <SelectItem value="SALE">{t('movementTypes.SALE')}</SelectItem>
-              <SelectItem value="TRANSFER_IN">{t('movementTypes.TRANSFER_IN')}</SelectItem>
-              <SelectItem value="TRANSFER_OUT">{t('movementTypes.TRANSFER_OUT')}</SelectItem>
-              <SelectItem value="ADJUSTMENT_IN">{t('movementTypes.ADJUSTMENT_IN')}</SelectItem>
-              <SelectItem value="ADJUSTMENT_OUT">{t('movementTypes.ADJUSTMENT_OUT')}</SelectItem>
-              <SelectItem value="RETURN_IN">{t('movementTypes.RETURN_IN')}</SelectItem>
-              <SelectItem value="RETURN_OUT">{t('movementTypes.RETURN_OUT')}</SelectItem>
-              <SelectItem value="DAMAGE">{t('movementTypes.DAMAGE')}</SelectItem>
-              <SelectItem value="INITIAL">{t('movementTypes.INITIAL')}</SelectItem>
-              <SelectItem value="RESERVATION">{t('movementTypes.RESERVATION')}</SelectItem>
-              <SelectItem value="RELEASE">{t('movementTypes.RELEASE')}</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="w-[150px]">
-          <Label className="text-xs text-muted-foreground mb-1 block">
-            {t('common:fields.status')}
-          </Label>
-          <Select
-            value={movementStatusFilter}
-            onValueChange={setMovementStatusFilter}
-          >
-            <SelectTrigger>
-              <SelectValue placeholder={t('common:states.all')} />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">{t('common:states.all')}</SelectItem>
-              <SelectItem value="COMPLETED">{t('movementStatus.COMPLETED')}</SelectItem>
-              <SelectItem value="PENDING">{t('movementStatus.PENDING')}</SelectItem>
-              <SelectItem value="CANCELLED">{t('movementStatus.CANCELLED')}</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="w-[150px]">
-          <Label className="text-xs text-muted-foreground mb-1 block">
-            {t('filters.fromDate')}
-          </Label>
-          <Input
-            type="date"
-            value={movementDateFrom}
-            onChange={e => setMovementDateFrom(e.target.value)}
-          />
-        </div>
-        <div className="w-[150px]">
-          <Label className="text-xs text-muted-foreground mb-1 block">
-            {t('filters.toDate')}
-          </Label>
-          <Input
-            type="date"
-            value={movementDateTo}
-            onChange={e => setMovementDateTo(e.target.value)}
-          />
-        </div>
-      </>
-    );
-  }
-  return null;
-}
-
-// ─── Inventory detail content (extracted to reduce complexity) ───────────────
-function InventoryDetailContent({
-  inv,
-  onAdjust,
-  onTransfer,
-  onEdit,
-}: Readonly<{
-  inv: SalesChannelInventory;
-  onAdjust: (i: SalesChannelInventory) => void;
-  onTransfer: (i: SalesChannelInventory) => void;
-  onEdit: (i: SalesChannelInventory) => void;
-}>) {
-  const { t } = useTranslation(['inventory', 'common']);
+function QuantityField({ label, value, onChange, min = 0, required, placeholder, error, hint }: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  min?: number;
+  required?: boolean;
+  placeholder?: string;
+  error?: ReactNode;
+  hint?: ReactNode;
+}) {
   return (
-    <>
-      <div className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm mt-2">
-        <div>
-          <span className="text-muted-foreground block text-xs">{t('fields.product')}</span>
-          <p className="font-medium">{inv.product_name}</p>
-        </div>
-        <div>
-          <span className="text-muted-foreground block text-xs">{t('fields.barcode')}</span>
-          <p className="font-mono">{inv.product_barcode}</p>
-        </div>
-        <div>
-          <span className="text-muted-foreground block text-xs">{t('fields.channel')}</span>
-          <p className="font-medium">{inv.sales_channel_name}</p>
-        </div>
-        <div>
-          <span className="text-muted-foreground block text-xs">
-            {t('fields.channelCode')}
-          </span>
-          <p className="font-mono">{inv.sales_channel_code || '\u2014'}</p>
-        </div>
-        <div>
-          <span className="text-muted-foreground block text-xs">{t('common:fields.quantity')}</span>
-          <p className="font-semibold text-lg">{inv.quantity}</p>
-        </div>
-        <div>
-          <span className="text-muted-foreground block text-xs">{t('fields.reserved')}</span>
-          <p>{inv.reserved_quantity}</p>
-        </div>
-        <div>
-          <span className="text-muted-foreground block text-xs">{t('fields.available')}</span>
-          <p className="text-green-600 font-semibold">
-            {inv.available_quantity}
-          </p>
-        </div>
-        <div>
-          <span className="text-muted-foreground block text-xs">{t('fields.minQty')}</span>
-          <p>{inv.minimum_quantity}</p>
-        </div>
-        <div>
-          <span className="text-muted-foreground block text-xs">{t('fields.maxQty')}</span>
-          <p>{inv.maximum_quantity ?? '\u2014'}</p>
-        </div>
-        <div>
-          <span className="text-muted-foreground block text-xs">
-            {t('fields.binLocation')}
-          </span>
-          <p>{inv.bin_location || '\u2014'}</p>
-        </div>
-        <div>
-          <span className="text-muted-foreground block text-xs">{t('common:fields.company')}</span>
-          <p>{inv.company_name}</p>
-        </div>
-        <div>
-          <span className="text-muted-foreground block text-xs">
-            {t('fields.lastCounted')}
-          </span>
-          <p>
-            {inv.last_counted_at
-              ? formatDateTime(inv.last_counted_at)
-              : '\u2014'}
-          </p>
-        </div>
-      </div>
-      <DialogFooter className="mt-4 gap-2">
-        <Button size="sm" variant="outline" onClick={() => onAdjust(inv)}>
-          <PackagePlus className="h-4 w-4 mr-1" /> {t('detail.adjust')}
-        </Button>
-        <Button size="sm" variant="outline" onClick={() => onTransfer(inv)}>
-          <ArrowRightLeft className="h-4 w-4 mr-1" /> {t('detail.transfer')}
-        </Button>
-        <Button size="sm" variant="outline" onClick={() => onEdit(inv)}>
-          <Pencil className="h-4 w-4 mr-1" /> {t('common:actions.edit')}
-        </Button>
-      </DialogFooter>
-    </>
-  );
-}
-
-// ─── Movement detail content (extracted to reduce complexity) ────────────────
-function MovementDetailContent({
-  mov,
-  onComplete,
-}: Readonly<{
-  mov: InventoryMovement;
-  onComplete: (m: InventoryMovement) => void;
-}>) {
-  const { t } = useTranslation(['inventory', 'common']);
-  return (
-    <>
-      <div className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm mt-2">
-        <div>
-          <span className="text-muted-foreground block text-xs">{t('common:fields.reference')}</span>
-          <p className="font-mono">{mov.reference_number}</p>
-        </div>
-        <div>
-          <span className="text-muted-foreground block text-xs">{t('common:fields.type')}</span>
-          <div className="mt-1">{movementBadge(mov.movement_type)}</div>
-        </div>
-        <div>
-          <span className="text-muted-foreground block text-xs">{t('fields.product')}</span>
-          <p className="font-medium">{mov.product_name}</p>
-        </div>
-        <div>
-          <span className="text-muted-foreground block text-xs">{t('fields.barcode')}</span>
-          <p className="font-mono">{mov.product_barcode}</p>
-        </div>
-        <div>
-          <span className="text-muted-foreground block text-xs">{t('fields.channel')}</span>
-          <p>{mov.sales_channel_name}</p>
-        </div>
-        {mov.destination_channel_name && (
-          <div>
-            <span className="text-muted-foreground block text-xs">
-              {t('fields.destination')}
-            </span>
-            <p>{mov.destination_channel_name}</p>
-          </div>
-        )}
-        <div>
-          <span className="text-muted-foreground block text-xs">{t('common:fields.quantity')}</span>
-          <p>
-            <MovementQuantity mov={mov} />
-          </p>
-        </div>
-        <div>
-          <span className="text-muted-foreground block text-xs">{t('common:fields.status')}</span>
-          <div className="mt-1">{statusBadge(mov.status)}</div>
-        </div>
-        <div>
-          <span className="text-muted-foreground block text-xs">{t('fields.before')}</span>
-          <p className="font-mono">{mov.quantity_before}</p>
-        </div>
-        <div>
-          <span className="text-muted-foreground block text-xs">{t('fields.after')}</span>
-          <p className="font-mono">{mov.quantity_after}</p>
-        </div>
-        {mov.unit_cost && (
-          <div>
-            <span className="text-muted-foreground block text-xs">
-              {t('fields.unitCost')}
-            </span>
-            <p>{mov.unit_cost}</p>
-          </div>
-        )}
-        {mov.total_cost && (
-          <div>
-            <span className="text-muted-foreground block text-xs">
-              {t('fields.totalCost')}
-            </span>
-            <p>{mov.total_cost}</p>
-          </div>
-        )}
-        <div>
-          <span className="text-muted-foreground block text-xs">{t('common:fields.createdAt')}</span>
-          <p>{formatDateTime(mov.created_at)}</p>
-        </div>
-        {mov.completed_at && (
-          <div>
-            <span className="text-muted-foreground block text-xs">
-              {t('fields.completedAt')}
-            </span>
-            <p>{formatDateTime(mov.completed_at)}</p>
-          </div>
-        )}
-        {mov.created_by_name && (
-          <div>
-            <span className="text-muted-foreground block text-xs">
-              {t('fields.createdBy')}
-            </span>
-            <p>{mov.created_by_name}</p>
-          </div>
-        )}
-        {mov.notes && (
-          <div className="col-span-2">
-            <span className="text-muted-foreground block text-xs">{t('common:fields.notes')}</span>
-            <p className="mt-1 bg-muted p-2 rounded text-xs">{mov.notes}</p>
-          </div>
-        )}
-      </div>
-      {mov.status === 'PENDING' && (
-        <DialogFooter className="mt-4">
-          <Button size="sm" onClick={() => onComplete(mov)}>
-            <CheckCircle2 className="h-4 w-4 mr-1" /> {t('detail.completeMovement')}
-          </Button>
-        </DialogFooter>
+    <FormField label={label} required={required} error={error} hint={hint}>
+      {id => (
+        <Input
+          id={id}
+          type="number"
+          inputMode="numeric"
+          min={min}
+          value={value}
+          onChange={event => onChange(event.target.value)}
+          placeholder={placeholder}
+          aria-invalid={Boolean(error)}
+        />
       )}
+    </FormField>
+  );
+}
+
+function NotesField({ label, value, onChange, placeholder }: {
+  label?: string;
+  value: string;
+  onChange: (value: string) => void;
+  placeholder?: string;
+}) {
+  const { t } = useTranslation(['inventory', 'common']);
+  return (
+    <FormField label={label ?? t('common:fields.notes')}>
+      {id => (
+        <Textarea
+          id={id}
+          rows={2}
+          value={value}
+          onChange={event => onChange(event.target.value)}
+          placeholder={placeholder ?? t('fields.notesPlaceholder')}
+        />
+      )}
+    </FormField>
+  );
+}
+
+function BinField({ value, onChange, hint }: {
+  value: string;
+  onChange: (value: string) => void;
+  hint?: ReactNode;
+}) {
+  const { t } = useTranslation('inventory');
+  return (
+    <FormField label={t('fields.binLocation')} hint={hint}>
+      {id => (
+        <Input id={id} value={value} onChange={event => onChange(event.target.value)} placeholder={t('fields.binPlaceholder')} />
+      )}
+    </FormField>
+  );
+}
+
+function ChannelField({ label, value, onChange, options, required, placeholder, className }: {
+  label?: string;
+  value: string;
+  onChange: (value: string) => void;
+  options: SearchSelectOption[];
+  required?: boolean;
+  placeholder?: string;
+  className?: string;
+}) {
+  const { t } = useTranslation(['inventory', 'common']);
+  return (
+    <FormField label={label ?? t('common:fields.salesChannel')} required={required} className={className}>
+      {id => (
+        <SearchSelect
+          id={id}
+          value={value}
+          onChange={onChange}
+          options={options}
+          placeholder={placeholder ?? t('fields.selectChannel')}
+        />
+      )}
+    </FormField>
+  );
+}
+
+function ProductLine({ product, children }: { product: ProductListItem; children?: ReactNode }) {
+  const { t } = useTranslation('inventory');
+  return (
+    <>
+      <Picture src={product.image || product.image_url} size={36} />
+      <span className="min-w-0 flex-1">
+        <TwoLines
+          title={product.name}
+          note={[product.barcode || t('fields.noBarcode'), product.brand_name].filter(Boolean).join(' · ')}
+        />
+      </span>
+      {children}
     </>
   );
 }
 
-// ─── Check if filters are active (outside component) ────────────────────────
-function hasActiveFilters(
-  sq: string,
-  ch: string,
-  st: string,
-  mt: string,
-  ms: string
-): boolean {
+function ProductResults({ products, emptyMessage, onPick }: {
+  products: ProductListItem[];
+  emptyMessage: string;
+  onPick: (product: ProductListItem) => void;
+}) {
   return (
-    sq !== '' || ch !== 'all' || st !== 'all' || mt !== 'all' || ms !== 'all'
+    <div className="max-h-56 divide-y overflow-y-auto rounded-md border">
+      {products.length === 0 && (
+        <p className="px-3 py-6 text-center text-sm text-muted-foreground">{emptyMessage}</p>
+      )}
+      {products.map(product => (
+        <button
+          key={product.id}
+          type="button"
+          onClick={() => onPick(product)}
+          className="flex w-full items-center gap-3 p-2 text-left hover:bg-muted/50"
+        >
+          <ProductLine product={product} />
+        </button>
+      ))}
+    </div>
   );
 }
 
-function SearchableProductSelect({
-  products,
-  value,
-  onChange,
-  placeholder,
-  disabled = false,
-  emptyMessage,
-  autoFocus = false,
+const onEnterKey = (run: () => void) => (event: KeyboardEvent) => {
+  if (event.key !== 'Enter') return;
+  event.preventDefault();
+  run();
+};
+
+/**
+ * Choose one product. The box stays open in the form instead of hiding in a
+ * dropdown: a barcode scanner types straight into it.
+ */
+function ProductPicker({
+  id, inputRef, search, onSearch, onEnter, placeholder, disabled = false, action, message,
+  results, emptyMessage, selected, selectedNote, onSelect,
 }: {
+  id: string;
+  inputRef: RefObject<HTMLInputElement | null>;
+  search: string;
+  onSearch: (search: string) => void;
+  onEnter: () => void;
+  placeholder: string;
+  disabled?: boolean;
+  /** Next to the box: the camera. */
+  action?: ReactNode;
+  message?: ReactNode;
+  results: ProductListItem[];
+  emptyMessage: string;
+  selected: ProductListItem | null;
+  selectedNote?: ReactNode;
+  onSelect: (product: ProductListItem | null) => void;
+}) {
+  const { t } = useTranslation('inventory');
+  const change = () => {
+    onSelect(null);
+    inputRef.current?.focus();
+  };
+  return (
+    <div className="space-y-2">
+      <div className="flex gap-2">
+        <SearchInput
+          id={id}
+          ref={inputRef}
+          value={search}
+          onChange={onSearch}
+          onKeyDown={onEnterKey(onEnter)}
+          placeholder={placeholder}
+          disabled={disabled}
+        />
+        {action}
+      </div>
+      {message}
+      {selected && (
+        <div className="flex items-center gap-3 rounded-md border bg-muted/40 p-2">
+          <ProductLine product={selected}>{selectedNote}</ProductLine>
+          <Button variant="ghost" size="sm" className="max-sm:h-10" onClick={change}>{t('productSelect.change')}</Button>
+        </div>
+      )}
+      {!disabled && (!selected || search.trim() !== '') && (
+        <ProductResults products={results} emptyMessage={emptyMessage} onPick={onSelect} />
+      )}
+    </div>
+  );
+}
+
+/** The same among products already loaded: a full barcode is chosen without a key press. */
+function LoadedProductPicker({
+  id, products, value, onChange, placeholder, disabled = false, emptyMessage, autoFocus = false,
+}: {
+  id: string;
   products: ProductListItem[];
   value: string;
   onChange: (value: string) => void;
@@ -738,179 +528,303 @@ function SearchableProductSelect({
   autoFocus?: boolean;
 }) {
   const { t } = useTranslation('inventory');
-  const [query, setQuery] = useState('');
-  const [focused, setFocused] = useState(false);
+  const [search, setSearch] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
-  const selected = products.find(p => String(p.id) === value) || null;
-  const showResults = !disabled && (focused || !selected || query.trim().length > 0);
-  const selectProduct = useCallback(
-    (product: ProductListItem) => {
-      onChange(String(product.id));
-      setQuery('');
-      inputRef.current?.focus();
-    },
-    [onChange]
+
+  const found = useMemo(
+    () => products
+      .filter(product => matches(search, [product.name, product.barcode, product.brand_name]))
+      .slice(0, 40),
+    [products, search],
   );
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const rows = q
-      ? products.filter(
-          p =>
-            p.name.toLowerCase().includes(q) ||
-            (p.barcode || '').toLowerCase().includes(q) ||
-            (p.brand_name || '').toLowerCase().includes(q)
-        )
-      : products;
-    return rows.slice(0, 40);
-  }, [products, query]);
-  const exactBarcodeMatch = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (q.length < 3) return null;
-    return (
-      products.find(p => (p.barcode || '').toLowerCase() === q) || null
-    );
-  }, [products, query]);
+  const scanned = useMemo(
+    () => (search.trim().length < 3 ? null : findByBarcode(products, search)),
+    [products, search],
+  );
+
+  const select = useCallback((product: ProductListItem | null) => {
+    onChange(product ? String(product.id) : '');
+    setSearch('');
+  }, [onChange]);
 
   useEffect(() => {
-    if (disabled || !exactBarcodeMatch) return;
-    const timer = window.setTimeout(() => {
-      selectProduct(exactBarcodeMatch);
-    }, 80);
+    if (disabled || !scanned) return undefined;
+    // One barcode can be the start of another: let the scanner finish typing.
+    const timer = window.setTimeout(() => select(scanned), 80);
     return () => window.clearTimeout(timer);
-  }, [disabled, exactBarcodeMatch, selectProduct]);
+  }, [disabled, scanned, select]);
 
   useEffect(() => {
-    if (!autoFocus || disabled) return;
-    const timer = window.setTimeout(() => {
-      inputRef.current?.focus();
-      inputRef.current?.select();
-    }, 140);
+    if (!autoFocus || disabled) return undefined;
+    // After the closing dropdown has given the focus back to its own button.
+    const timer = window.setTimeout(() => inputRef.current?.focus(), 140);
     return () => window.clearTimeout(timer);
   }, [autoFocus, disabled, products.length]);
 
-  const handleSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (event.key !== 'Enter') return;
-    event.preventDefault();
+  const pickOnEnter = () => {
+    if (scanned) select(scanned);
+    else if (found.length === 1) select(found[0]);
+  };
 
-    if (exactBarcodeMatch) {
-      selectProduct(exactBarcodeMatch);
-      return;
-    }
+  return (
+    <ProductPicker
+      id={id}
+      inputRef={inputRef}
+      search={search}
+      onSearch={setSearch}
+      onEnter={pickOnEnter}
+      placeholder={placeholder ?? t('productSelect.placeholder')}
+      disabled={disabled}
+      message={!disabled && !value && <p className="text-xs text-muted-foreground">{t('productSelect.hint')}</p>}
+      results={found}
+      emptyMessage={emptyMessage ?? t('productSelect.empty')}
+      selected={products.find(product => String(product.id) === value) ?? null}
+      onSelect={select}
+    />
+  );
+}
 
-    if (filtered.length === 1) {
-      selectProduct(filtered[0]);
+type FormDialogProps = DialogProps & {
+  /** Called once the server has accepted, with the sentence to show. */
+  onSaved: (message: string) => void;
+};
+
+/**
+ * A popup that sends a form. It closes when the server accepts; an error leaves
+ * it open with what was typed.
+ */
+function FormDialog({
+  open, onOpenChange, onSaved, title, description, size, icon, submitLabel, disabled, onSubmit, children,
+}: FormDialogProps & {
+  title: string;
+  description?: ReactNode;
+  size?: 'sm' | 'md' | 'lg' | 'xl';
+  icon: Icon;
+  submitLabel: string;
+  disabled?: boolean;
+  /** Answers what to tell the user, or nothing when it did not send. */
+  onSubmit: () => Promise<string | undefined>;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation('common');
+  const [saving, setSaving] = useState(false);
+
+  const submit = async () => {
+    setSaving(true);
+    try {
+      const message = await onSubmit();
+      if (message === undefined) return;
+      onOpenChange(false);
+      onSaved(message);
+    } catch (error) {
+      toast.error(apiErrorMessage(error));
+    } finally {
+      setSaving(false);
     }
   };
 
   return (
-    <div className="space-y-2">
-      <div className="relative">
-        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-        <Input
-          ref={inputRef}
-          className="pl-9"
-          value={query}
-          onChange={e => setQuery(e.target.value)}
-          onFocus={() => setFocused(true)}
-          onKeyDown={handleSearchKeyDown}
-          placeholder={placeholder ?? t('productSelect.placeholder')}
-          disabled={disabled}
-        />
-      </div>
-      {!disabled && (
-        <p className="text-[11px] text-muted-foreground">
-          {t('productSelect.hint')}
-        </p>
+    <AppDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      size={size}
+      busy={saving}
+      title={title}
+      description={description}
+      footer={(
+        <>
+          <Button variant="outline" disabled={saving} onClick={() => onOpenChange(false)}>{t('actions.cancel')}</Button>
+          <Button icon={icon} loading={saving} disabled={disabled} onClick={() => void submit()}>{submitLabel}</Button>
+        </>
       )}
-
-      {selected && (
-        <div className="flex items-start justify-between gap-3 rounded-md border bg-muted/40 px-3 py-2">
-          <div className="min-w-0">
-            <p className="truncate text-sm font-medium">{selected.name}</p>
-            <p className="mt-0.5 truncate text-xs text-muted-foreground">
-              <span className="font-mono">{selected.barcode || t('fields.noBarcode')}</span>
-              {selected.brand_name ? ` · ${selected.brand_name}` : ''}
-            </p>
-          </div>
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            className="h-7 shrink-0 px-2 text-xs"
-            onClick={() => {
-              onChange('');
-              setQuery('');
-              setFocused(true);
-              window.setTimeout(() => inputRef.current?.focus(), 0);
-            }}
-          >
-            {t('productSelect.change')}
-          </Button>
-        </div>
-      )}
-
-      {showResults && (
-      <div className="max-h-48 overflow-y-auto rounded-md border bg-background">
-        {filtered.length === 0 ? (
-          <div className="px-3 py-6 text-center text-sm text-muted-foreground">
-            {emptyMessage ?? t('productSelect.empty')}
-          </div>
-        ) : (
-          filtered.map(product => {
-            const isSelected = String(product.id) === value;
-            return (
-              <button
-                key={product.id}
-                type="button"
-                onClick={() => selectProduct(product)}
-                className={`flex w-full items-center justify-between gap-3 border-b px-3 py-2 text-left last:border-b-0 hover:bg-muted/50 ${
-                  isSelected ? 'bg-primary/5' : ''
-                }`}
-              >
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium">{product.name}</p>
-                  <p className="truncate text-xs text-muted-foreground">
-                    <span className="font-mono">{product.barcode || t('fields.noBarcode')}</span>
-                    {product.brand_name ? ` · ${product.brand_name}` : ''}
-                  </p>
-                </div>
-                {isSelected && (
-                  <Badge variant="secondary" className="shrink-0">
-                    {t('productSelect.selected')}
-                  </Badge>
-                )}
-              </button>
-            );
-          })
-        )}
-      </div>
-      )}
-    </div>
+    >
+      <div className="space-y-4">{children}</div>
+    </AppDialog>
   );
 }
 
-// ─── Main page ──────────────────────────────────────────────────────────────
-type InventoryTab =
-  | 'inventory'
-  | 'packs'
-  | 'movements'
-  | 'low-stock'
-  | 'daily-out'
-  | 'demand';
+function AddStockDialog({ start, channels, inventories, findProduct, ...dialog }: FormDialogProps & {
+  /** What is already chosen when it opens. */
+  start: { channel: string; product: ProductListItem | null };
+  channels: SearchSelectOption[];
+  inventories: SalesChannelInventory[];
+  findProduct: (barcode: string) => Promise<ProductListItem | null>;
+}) {
+  const { t } = useTranslation(['inventory', 'common']);
+  const [form, setForm] = useState({
+    sales_channel: start.channel,
+    quantity: '',
+    minimum_quantity: '0',
+    maximum_quantity: '',
+    bin_location: '',
+  });
+  const [product, setProduct] = useState(start.product);
+  const [search, setSearch] = useState('');
+  const [scanOpen, setScanOpen] = useState(false);
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [results, setResults] = useState<ProductListItem[]>([]);
+  const [searching, setSearching] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const term = useDebounce(search.trim(), 250);
+  const { open } = dialog;
 
-const todayISO = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
-    d.getDate(),
-  ).padStart(2, '0')}`;
-};
+  // Searched on the server, which holds every product this account may see.
+  // Without a search it answers with the first ones, so the list is never blank.
+  useEffect(() => {
+    if (!open) return undefined;
+    let cancelled = false;
+    setSearching(true);
+    productService
+      .getProductsPaginated({ search: term || undefined, page_size: 50 })
+      .then(page => {
+        if (!cancelled) setResults(page.results);
+      })
+      .catch(() => {
+        if (!cancelled) setResults([]);
+      })
+      .finally(() => {
+        if (!cancelled) setSearching(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, term]);
 
-// A row in the bulk add/update editor.
+  const existing = product && inventories.find(row =>
+    row.sales_channel === Number(form.sales_channel) && row.product === product.id);
+
+  const select = (next: ProductListItem | null) => {
+    setProduct(next);
+    setSearch('');
+    setFeedback(null);
+  };
+
+  const selectByBarcode = async (barcode: string) => {
+    const clean = barcode.trim();
+    if (!clean) return;
+    const found = await findProduct(clean);
+    if (!found) {
+      setFeedback({ type: 'error', message: t('barcodeLookup.notFound', { barcode: clean }) });
+      return;
+    }
+    select(found);
+    setFeedback({ type: 'success', message: t('add.selectedFeedback', { name: found.name }) });
+  };
+
+  const submit = async () => {
+    if (!product) return undefined;
+    const quantity = Number(form.quantity);
+    if (existing) {
+      const result = await storeInventoryService.adjustStock(existing.id, {
+        quantity_change: quantity,
+        movement_type: 'ADJUSTMENT_IN',
+        notes:
+          form.bin_location || form.minimum_quantity !== '0'
+            ? `Stock added from quick add. Bin: ${form.bin_location || 'unchanged'}`
+            : 'Stock added from quick add.',
+      });
+      return t('add.addedToExisting', { qty: result.new_quantity });
+    }
+    await storeInventoryService.createStoreInventory({
+      sales_channel: Number(form.sales_channel),
+      product: product.id,
+      quantity,
+      minimum_quantity: Number(form.minimum_quantity) || 0,
+      maximum_quantity: form.maximum_quantity ? Number(form.maximum_quantity) : null,
+      bin_location: form.bin_location,
+    });
+    return t('add.created');
+  };
+
+  return (
+    <>
+      <FormDialog
+        {...dialog}
+        size="lg"
+        title={t('add.title')}
+        description={t('add.description')}
+        icon={PackagePlus}
+        submitLabel={existing ? t('add.addToStock') : t('add.createStock')}
+        disabled={!form.sales_channel || !product || !(Number(form.quantity) > 0)}
+        onSubmit={submit}
+      >
+        <ChannelField
+          required
+          value={form.sales_channel}
+          onChange={value => setForm({ ...form, sales_channel: value })}
+          options={channels}
+        />
+        <FormField label={t('fields.product')} required>
+          {id => (
+            <ProductPicker
+              id={id}
+              inputRef={inputRef}
+              search={search}
+              onSearch={value => { setSearch(value); setFeedback(null); }}
+              onEnter={() => void selectByBarcode(search)}
+              placeholder={t('add.searchPlaceholder')}
+              action={(
+                <Button variant="outline" icon={Camera} onClick={() => setScanOpen(true)}>{t('add.scan')}</Button>
+              )}
+              message={feedback?.type === 'error' && (
+                <p className="text-xs text-destructive">{feedback.message}</p>
+              )}
+              results={results}
+              emptyMessage={searching ? t('add.searching') : t('add.noProduct')}
+              selected={product}
+              selectedNote={(
+                <Badge variant="secondary">
+                  {existing ? t('add.currentStock', { qty: formatQty(existing.quantity) }) : t('add.newRecord')}
+                </Badge>
+              )}
+              onSelect={select}
+            />
+          )}
+        </FormField>
+        <div className="grid gap-4 sm:grid-cols-3">
+          <QuantityField
+            label={t('add.quantityToAdd')}
+            required
+            min={1}
+            value={form.quantity}
+            onChange={value => setForm({ ...form, quantity: value })}
+            placeholder={t('add.quantityPlaceholder')}
+          />
+          <QuantityField
+            label={t('fields.minQty')}
+            value={form.minimum_quantity}
+            onChange={value => setForm({ ...form, minimum_quantity: value })}
+          />
+          <QuantityField
+            label={t('fields.maxQty')}
+            value={form.maximum_quantity}
+            onChange={value => setForm({ ...form, maximum_quantity: value })}
+            placeholder={t('common:states.optional')}
+          />
+        </div>
+        <BinField
+          value={form.bin_location}
+          onChange={value => setForm({ ...form, bin_location: value })}
+          hint={existing && form.bin_location ? t('add.binHint') : undefined}
+        />
+      </FormDialog>
+
+      <POSCameraScanner
+        open={scanOpen}
+        onOpenChange={setScanOpen}
+        onBarcodeDetected={barcode => {
+          void selectByBarcode(barcode);
+          setScanOpen(false);
+        }}
+        feedbackMessage={feedback?.message ?? null}
+        feedbackType={feedback?.type ?? null}
+      />
+    </>
+  );
+}
+
 type BulkRow = {
-  product: number;
-  product_name: string;
-  product_barcode: string;
-  product_image: string | null;
+  product: ProductListItem;
   mode: 'set' | 'add' | 'subtract';
   quantity: string;
   minimum_quantity: string;
@@ -918,1472 +832,1682 @@ type BulkRow = {
   bin_location: string;
 };
 
-// Small square product thumbnail (36 px) with a graceful icon fallback.
-function ProductThumb({ src }: Readonly<{ src?: string | null }>) {
+const newBulkRow = (product: ProductListItem): BulkRow => ({
+  product,
+  mode: 'add',
+  quantity: '',
+  minimum_quantity: '',
+  maximum_quantity: '',
+  bin_location: '',
+});
+
+/** Quantity on hand once the row is applied. */
+function bulkRowResult(row: BulkRow, current: number) {
+  const quantity = Number(row.quantity) || 0;
+  if (row.mode === 'add') return current + quantity;
+  if (row.mode === 'subtract') return Math.max(0, current - quantity);
+  return quantity;
+}
+
+function BulkRowEditor({ row, current, onChange, onRemove }: {
+  row: BulkRow;
+  /** On hand in the chosen channel: null when it has no stock row yet, undefined before a channel is chosen. */
+  current: number | null | undefined;
+  onChange: (patch: Partial<BulkRow>) => void;
+  onRemove: () => void;
+}) {
+  const { t } = useTranslation(['inventory', 'common']);
   return (
-    <Thumbnail
-      src={src}
-      width={36}
-      className="h-9 w-9 flex-shrink-0 rounded border object-cover"
-      fallback={
-        <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded border bg-muted">
-          <Package className="h-4 w-4 text-muted-foreground/50" />
-        </div>
-      }
-    />
+    <li className="space-y-3 p-3">
+      <div className="flex items-center gap-3">
+        <ProductLine product={row.product}>
+          {current !== undefined && (
+            <Badge variant={current === null ? 'outline' : 'secondary'}>
+              {current === null ? t('bulk.newRow') : t('bulk.inStock', { qty: formatQty(current) })}
+            </Badge>
+          )}
+          <Button
+            variant="ghost"
+            size="icon"
+            icon={X}
+            className="max-sm:size-10"
+            aria-label={t('bulk.removeRow', { name: row.product.name })}
+            onClick={onRemove}
+          />
+        </ProductLine>
+      </div>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+        <FormField label={t('bulk.operation')}>
+          {id => (
+            <ChoiceSelect
+              id={id}
+              value={row.mode}
+              onChange={mode => onChange({ mode })}
+              options={[
+                { value: 'add', label: t('bulk.modeAdd') },
+                { value: 'subtract', label: t('bulk.modeSubtract') },
+                { value: 'set', label: t('bulk.modeSet') },
+              ]}
+            />
+          )}
+        </FormField>
+        <QuantityField
+          label={t('fields.qty')}
+          required
+          value={row.quantity}
+          onChange={quantity => onChange({ quantity })}
+          placeholder="0"
+        />
+        <QuantityField
+          label={t('fields.min')}
+          value={row.minimum_quantity}
+          onChange={value => onChange({ minimum_quantity: value })}
+          placeholder="—"
+        />
+        <QuantityField
+          label={t('fields.max')}
+          value={row.maximum_quantity}
+          onChange={value => onChange({ maximum_quantity: value })}
+          placeholder="—"
+        />
+        <FormField label={t('fields.bin')} className="max-sm:col-span-2">
+          {id => (
+            <Input
+              id={id}
+              value={row.bin_location}
+              onChange={event => onChange({ bin_location: event.target.value })}
+              placeholder="—"
+            />
+          )}
+        </FormField>
+      </div>
+      {current !== undefined && row.quantity !== '' && (
+        <p className="text-xs text-muted-foreground">
+          <Trans
+            t={t}
+            i18nKey="bulk.newOnHand"
+            values={{ qty: formatQty(bulkRowResult(row, current ?? 0)) }}
+            components={{ b: <span className="font-semibold text-foreground tabular-nums" /> }}
+          />
+          {row.mode !== 'set' && current !== null && <> {t('bulk.was', { qty: formatQty(current) })}</>}
+        </p>
+      )}
+    </li>
   );
 }
 
-// Canonical product taxonomy (matches Product.ProductType on the backend), used
-// by the inventory report tabs.
-const PRODUCT_TYPE_META = [
-  { key: 'resell_product', labelKey: 'productTypes.resell_product' },
-  { key: 'pack', labelKey: 'productTypes.pack' },
-  { key: 'component', labelKey: 'productTypes.component' },
-  { key: 'packaging_item', labelKey: 'productTypes.packaging_item' },
-] as const satisfies readonly { key: ProductType; labelKey: string }[];
-
-export default function InventoryPage() {
+function BulkStockDialog({ startChannel, channels, products, inventories, ...dialog }: FormDialogProps & {
+  startChannel: string;
+  channels: SearchSelectOption[];
+  products: ProductListItem[];
+  inventories: SalesChannelInventory[];
+}) {
   const { t } = useTranslation(['inventory', 'common']);
-  // ── Data ────────────────────────────────────────────────────────────────
-  const [inventories, setInventories] = useState<SalesChannelInventory[]>([]);
-  const [movements, setMovements] = useState<InventoryMovement[]>([]);
-  const [channels, setChannels] = useState<SalesChannel[]>([]);
-  const [products, setProducts] = useState<ProductListItem[]>([]);
-  const [lowStock, setLowStock] = useState<SalesChannelInventory[]>([]);
-  const [summary, setSummary] = useState<MovementSummary | null>(null);
+  const [channel, setChannel] = useState(startChannel);
+  const [rows, setRows] = useState<BulkRow[]>([]);
+  const [search, setSearch] = useState('');
+  const [quantityForAll, setQuantityForAll] = useState('');
+  const { pageRows, paging } = usePagedRows(rows, 'inventory-bulk', 10);
 
-  // ── Page UI ─────────────────────────────────────────────────────────────
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  // Inventory-tab pagination. Client-side over the (now-complete) list — the
-  // summary cards still see every row, only the table is sliced.
-  const [inventoryPage, setInventoryPage] = useState(1);
-  const [inventoryPageSize, setInventoryPageSize] = useState(25);
-  // Movements-tab pagination (client-side over the filtered set).
-  const [movementPage, setMovementPage] = useState(1);
-  const [movementPageSize, setMovementPageSize] = useState(25);
-  // Daily Stock Out: outgoing units on a chosen day, by product type + channel.
-  const [stockOutDate, setStockOutDate] = useState<string>(() => todayISO());
-  const [stockOutChannelId, setStockOutChannelId] = useState('all');
-  // Order Demand: consolidated stock needed across all open orders (backend agg).
-  const [demandChannelId, setDemandChannelId] = useState('all');
-  const [demand, setDemand] = useState<
-    Awaited<ReturnType<typeof storeInventoryService.getOrderDemand>> | null
-  >(null);
-  const [demandLoading, setDemandLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState<InventoryTab>('inventory');
-  const [actionLoading, setActionLoading] = useState(false);
-
-  // Filters
-  const [searchQuery, setSearchQuery] = useState('');
-  const [inventoryBarcodeQuery, setInventoryBarcodeQuery] = useState('');
-  const [inventoryBarcodeFeedback, setInventoryBarcodeFeedback] = useState('');
-  const [inventoryBarcodeLoading, setInventoryBarcodeLoading] = useState(false);
-  const [channelFilter, setChannelFilter] = useState('all');
-  const [stockFilter, setStockFilter] = useState('all');
-  const [movementTypeFilter, setMovementTypeFilter] = useState('all');
-  const [movementStatusFilter, setMovementStatusFilter] = useState('all');
-  const [movementDateFrom, setMovementDateFrom] = useState('');
-  const [movementDateTo, setMovementDateTo] = useState('');
-  const inventoryBarcodeInputRef = useRef<HTMLInputElement>(null);
-
-  // ── Dialog state ────────────────────────────────────────────────────────
-  const [viewInventory, setViewInventory] =
-    useState<SalesChannelInventory | null>(null);
-  const [viewProductInventory, setViewProductInventory] =
-    useState<ProductListItem | null>(null);
-  const [viewMovement, setViewMovement] = useState<InventoryMovement | null>(
-    null
+  const resaleProducts = useMemo(
+    () => products
+      .filter(product => product.product_type === 'resell_product' && !product.is_deleted)
+      .sort((a, b) => a.name.localeCompare(b.name)),
+    [products],
   );
 
-  // Bulk add / update stock (multi-row editor) + multi-select delete.
-  const [bulkDialog, setBulkDialog] = useState(false);
-  const [bulkChannel, setBulkChannel] = useState('');
-  const [bulkRows, setBulkRows] = useState<BulkRow[]>([]);
-  const [bulkSearch, setBulkSearch] = useState('');
-  const [bulkAllQuantity, setBulkAllQuantity] = useState('');
-  const [bulkSaving, setBulkSaving] = useState(false);
-  const [selectedInvIds, setSelectedInvIds] = useState<Set<number>>(new Set());
-  const [bulkDeleting, setBulkDeleting] = useState(false);
+  const onHand = useMemo(
+    () => new Map(inventories
+      .filter(row => row.sales_channel === Number(channel))
+      .map(row => [row.product, row.quantity])),
+    [inventories, channel],
+  );
 
-  // Add Inventory
-  const [addDialog, setAddDialog] = useState(false);
-  const [addForm, setAddForm] = useState({
-    sales_channel: '',
-    product: '',
-    quantity: '',
-    minimum_quantity: '0',
-    maximum_quantity: '',
-    bin_location: '',
-  });
-  const [addProductSearch, setAddProductSearch] = useState('');
-  const [addScanOpen, setAddScanOpen] = useState(false);
-  const [addScanFeedback, setAddScanFeedback] = useState('');
-  const [addScanError, setAddScanError] = useState(false);
-  // Server-side picker results for the Add-Stock dialog. Filtering a
-  // client-side ``products`` array missed anything past the first page;
-  // hitting the paginated search endpoint always reflects what the user's
-  // role can actually see.
-  const [addPickerResults, setAddPickerResults] = useState<ProductListItem[]>([]);
-  const [addPickerLoading, setAddPickerLoading] = useState(false);
-  const debouncedAddSearch = useDebounce(addProductSearch, 250);
+  const found = useMemo(() => {
+    if (!search.trim()) return [];
+    const added = new Set(rows.map(row => row.product.id));
+    return products
+      .filter(product => !added.has(product.id) && matches(search, [product.name, product.barcode]))
+      .slice(0, 25);
+  }, [search, products, rows]);
 
-  // Adjust Stock
-  const [adjustDialog, setAdjustDialog] = useState(false);
-  const [adjustTarget, setAdjustTarget] =
-    useState<SalesChannelInventory | null>(null);
-  const [adjustForm, setAdjustForm] = useState({
+  // The product just scanned comes first, where its quantity can be typed at once.
+  const addProduct = (product: ProductListItem) => {
+    setRows(current => [
+      current.find(row => row.product.id === product.id) ?? newBulkRow(product),
+      ...current.filter(row => row.product.id !== product.id),
+    ]);
+    setSearch('');
+    paging.setPage(1);
+  };
+
+  const addOnEnter = () => {
+    const exact = findByBarcode(products, search);
+    if (exact) addProduct(exact);
+    else if (found.length === 1) addProduct(found[0]);
+  };
+
+  const changeRow = (productId: number, patch: Partial<BulkRow>) =>
+    setRows(current => current.map(row => (row.product.id === productId ? { ...row, ...patch } : row)));
+
+  const addAllResaleProducts = () => {
+    const quantity = Number(quantityForAll);
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      toast.error(t('bulk.positiveQty'));
+      return;
+    }
+    const resaleIds = new Set(resaleProducts.map(product => product.id));
+    setRows(current => {
+      const existing = new Map(current.map(row => [row.product.id, row]));
+      return [
+        ...resaleProducts.map(product => ({
+          ...(existing.get(product.id) ?? newBulkRow(product)),
+          mode: 'add' as const,
+          quantity: String(quantity),
+        })),
+        ...current.filter(row => !resaleIds.has(row.product.id)),
+      ];
+    });
+    toast.success(t('bulk.prepared', { count: resaleProducts.length }));
+  };
+
+  const submit = async () => {
+    if (!channel) {
+      toast.error(t('bulk.pickChannel'));
+      return undefined;
+    }
+    const items = rows
+      .filter(row => row.quantity !== '' && !Number.isNaN(Number(row.quantity)))
+      .map(row => ({
+        sales_channel: Number(channel),
+        product: row.product.id,
+        mode: row.mode,
+        quantity: Number(row.quantity),
+        ...(row.minimum_quantity !== '' && !Number.isNaN(Number(row.minimum_quantity))
+          ? { minimum_quantity: Number(row.minimum_quantity) }
+          : {}),
+        ...(row.maximum_quantity !== '' && !Number.isNaN(Number(row.maximum_quantity))
+          ? { maximum_quantity: Number(row.maximum_quantity) }
+          : {}),
+        ...(row.bin_location.trim() ? { bin_location: row.bin_location.trim() } : {}),
+      }));
+    if (items.length === 0) {
+      toast.error(t('bulk.addAtLeastOne'));
+      return undefined;
+    }
+    const result = await storeInventoryService.bulkUpsert(items);
+    return t('bulk.saved', { count: result.total, created: result.created, updated: result.updated });
+  };
+
+  return (
+    <FormDialog
+      {...dialog}
+      size="xl"
+      title={t('bulk.title')}
+      description={t('bulk.description')}
+      icon={PackagePlus}
+      submitLabel={t('bulk.save', { count: rows.length })}
+      disabled={rows.length === 0}
+      onSubmit={submit}
+    >
+      <div className="grid gap-4 sm:grid-cols-2">
+        <ChannelField required value={channel} onChange={setChannel} options={channels} />
+        <FormField label={t('bulk.scanOrSearch')}>
+          {id => (
+            <SearchInput
+              id={id}
+              value={search}
+              onChange={setSearch}
+              onKeyDown={onEnterKey(addOnEnter)}
+              placeholder={t('bulk.searchPlaceholder')}
+              autoFocus
+            />
+          )}
+        </FormField>
+      </div>
+
+      {search.trim() && (
+        <ProductResults
+          products={found}
+          emptyMessage={t('bulk.noMatch', { query: search.trim() })}
+          onPick={addProduct}
+        />
+      )}
+
+      <div className="flex flex-col gap-3 rounded-lg bg-muted/40 p-3 sm:flex-row sm:items-end">
+        <div className="min-w-0 flex-1 space-y-1">
+          <p className="text-sm font-medium">
+            {t('bulk.fastAddTitle')}
+            <span className="ml-2 font-normal text-muted-foreground">
+              {t('bulk.productsCount', { count: resaleProducts.length })}
+            </span>
+          </p>
+          <p className="text-xs text-muted-foreground">{t('bulk.fastAddHint')}</p>
+        </div>
+        <div className="flex items-end gap-2">
+          <FormField label={t('bulk.qtyEach')} className="flex-1 sm:w-40">
+            {id => (
+              <Input
+                id={id}
+                type="number"
+                inputMode="numeric"
+                min={1}
+                value={quantityForAll}
+                onChange={event => setQuantityForAll(event.target.value)}
+                onKeyDown={onEnterKey(addAllResaleProducts)}
+                placeholder={t('bulk.qtyEachPlaceholder')}
+              />
+            )}
+          </FormField>
+          <Button variant="outline" disabled={resaleProducts.length === 0} onClick={addAllResaleProducts}>
+            {t('bulk.addToAll')}
+          </Button>
+        </div>
+      </div>
+
+      {rows.length === 0 ? (
+        <p className="py-6 text-center text-sm text-muted-foreground">{t('bulk.emptyRows')}</p>
+      ) : (
+        <div className="rounded-lg border">
+          <ul className="divide-y">
+            {pageRows.map(row => (
+              <BulkRowEditor
+                key={row.product.id}
+                row={row}
+                current={channel ? onHand.get(row.product.id) ?? null : undefined}
+                onChange={patch => changeRow(row.product.id, patch)}
+                onRemove={() => setRows(current => current.filter(other => other !== row))}
+              />
+            ))}
+          </ul>
+          <TablePagination {...paging} />
+        </div>
+      )}
+    </FormDialog>
+  );
+}
+
+const rowTitle = (row: SalesChannelInventory) => `${row.product_name} · ${row.sales_channel_name}`;
+
+function AdjustStockDialog({ row, ...dialog }: FormDialogProps & { row: SalesChannelInventory }) {
+  const { t } = useTranslation(['inventory', 'common']);
+  const [form, setForm] = useState({
     quantity_change: '',
     movement_type: 'ADJUSTMENT_IN' as 'ADJUSTMENT_IN' | 'ADJUSTMENT_OUT',
     notes: '',
   });
+  const change = Number(form.quantity_change);
 
-  // Edit Inventory
-  const [editDialog, setEditDialog] = useState(false);
-  const [editTarget, setEditTarget] = useState<SalesChannelInventory | null>(
-    null
+  const submit = async () => {
+    const result = await storeInventoryService.adjustStock(row.id, { ...form, quantity_change: change });
+    return t('adjust.success', { qty: result.new_quantity, reference: result.movement_reference });
+  };
+
+  return (
+    <FormDialog
+      {...dialog}
+      size="sm"
+      title={t('adjust.title')}
+      description={rowTitle(row)}
+      icon={CheckCircle2}
+      submitLabel={t('adjust.apply')}
+      disabled={!(change > 0)}
+      onSubmit={submit}
+    >
+      <InfoItem label={t('adjust.currentQuantity')}>{formatQty(row.quantity)}</InfoItem>
+      <FormField label={t('adjust.type')}>
+        {id => (
+          <ChoiceSelect
+            id={id}
+            value={form.movement_type}
+            onChange={movement_type => setForm({ ...form, movement_type })}
+            options={[
+              { value: 'ADJUSTMENT_IN', label: t('adjust.in') },
+              { value: 'ADJUSTMENT_OUT', label: t('adjust.out') },
+            ]}
+          />
+        )}
+      </FormField>
+      <QuantityField
+        label={t('common:fields.quantity')}
+        required
+        min={1}
+        value={form.quantity_change}
+        onChange={value => setForm({ ...form, quantity_change: value })}
+        placeholder={t('adjust.placeholder')}
+        hint={form.quantity_change && (
+          <Trans
+            t={t}
+            i18nKey="adjust.newQuantity"
+            values={{
+              qty: formatQty(form.movement_type === 'ADJUSTMENT_IN'
+                ? row.quantity + change
+                : Math.max(0, row.quantity - change)),
+            }}
+            components={{ b: <span className="font-semibold text-foreground" /> }}
+          />
+        )}
+      />
+      <NotesField
+        value={form.notes}
+        onChange={notes => setForm({ ...form, notes })}
+        placeholder={t('adjust.notesPlaceholder')}
+      />
+    </FormDialog>
   );
-  const [editForm, setEditForm] = useState({
-    minimum_quantity: '',
-    maximum_quantity: '',
-    bin_location: '',
+}
+
+function StockSettingsDialog({ row, ...dialog }: FormDialogProps & { row: SalesChannelInventory }) {
+  const { t } = useTranslation(['inventory', 'common']);
+  const [form, setForm] = useState({
+    minimum_quantity: String(row.minimum_quantity),
+    maximum_quantity: String(row.maximum_quantity ?? ''),
+    bin_location: row.bin_location || '',
   });
 
-  // Delete Inventory
-  const [deleteDialog, setDeleteDialog] = useState(false);
-  const [deleteTarget, setDeleteTarget] =
-    useState<SalesChannelInventory | null>(null);
+  const submit = async () => {
+    await storeInventoryService.updateStoreInventory(row.id, {
+      minimum_quantity: Number(form.minimum_quantity) || 0,
+      maximum_quantity: form.maximum_quantity ? Number(form.maximum_quantity) : null,
+      bin_location: form.bin_location,
+    });
+    return t('edit.success');
+  };
 
-  // Transfer
-  const [transferDialog, setTransferDialog] = useState(false);
-  const [transferForm, setTransferForm] = useState({
-    source_channel: '',
-    destination_channel: '',
-    product: '',
+  return (
+    <FormDialog
+      {...dialog}
+      size="sm"
+      title={t('edit.title')}
+      description={rowTitle(row)}
+      icon={CheckCircle2}
+      submitLabel={t('common:actions.saveChanges')}
+      onSubmit={submit}
+    >
+      <QuantityField
+        label={t('edit.minQuantity')}
+        value={form.minimum_quantity}
+        onChange={value => setForm({ ...form, minimum_quantity: value })}
+      />
+      <QuantityField
+        label={t('fields.maxQty')}
+        value={form.maximum_quantity}
+        onChange={value => setForm({ ...form, maximum_quantity: value })}
+        placeholder={t('common:states.optional')}
+      />
+      <BinField value={form.bin_location} onChange={value => setForm({ ...form, bin_location: value })} />
+    </FormDialog>
+  );
+}
+
+function TransferDialog({ row, channels, products, inventories, ...dialog }: FormDialogProps & {
+  /** The stock to move, when it is opened from its row. */
+  row: SalesChannelInventory | null;
+  channels: SearchSelectOption[];
+  products: ProductListItem[];
+  inventories: SalesChannelInventory[];
+}) {
+  const { t } = useTranslation(['inventory', 'common']);
+  const [form, setForm] = useState({
+    source: row ? String(row.sales_channel) : '',
+    destination: '',
+    product: row ? String(row.product) : '',
     quantity: '',
     notes: '',
   });
 
-  // Record Movement
-  const [movementDialog, setMovementDialog] = useState(false);
-  const [movementForm, setMovementForm] = useState({
+  const sourceStock = useMemo(
+    () => new Map(inventories
+      .filter(stock => stock.sales_channel === Number(form.source) && stock.available_quantity > 0)
+      .map(stock => [stock.product, stock])),
+    [inventories, form.source],
+  );
+  const sourceProducts = useMemo(
+    () => products.filter(product => sourceStock.has(product.id)),
+    [products, sourceStock],
+  );
+  const stock = sourceStock.get(Number(form.product));
+  const quantity = Number(form.quantity);
+  const tooMuch = stock !== undefined && quantity > stock.available_quantity;
+
+  const changeSource = (source: string) => setForm({
+    ...form,
+    source,
+    destination: form.destination === source ? '' : form.destination,
+    product: '',
+    quantity: '',
+  });
+
+  const swap = () => {
+    const keepsProduct = inventories.some(other =>
+      other.sales_channel === Number(form.destination) &&
+      other.product === Number(form.product) &&
+      other.available_quantity > 0);
+    setForm({
+      ...form,
+      source: form.destination,
+      destination: form.source,
+      product: keepsProduct ? form.product : '',
+      quantity: keepsProduct ? form.quantity : '',
+    });
+  };
+
+  const submit = async () => {
+    const result = await inventoryMovementService.createTransfer({
+      source_channel: Number(form.source),
+      destination_channel: Number(form.destination),
+      product: Number(form.product),
+      quantity,
+      notes: form.notes,
+    });
+    return result.transfer_in_reference
+      ? t('transfer.createdWithIn', { outRef: result.transfer_out_reference, inRef: result.transfer_in_reference })
+      : t('transfer.created', { outRef: result.transfer_out_reference });
+  };
+
+  return (
+    <FormDialog
+      {...dialog}
+      size="lg"
+      title={t('transfer.title')}
+      description={t('transfer.description')}
+      icon={ArrowRightLeft}
+      submitLabel={t('transfer.submit')}
+      disabled={!form.destination || !stock || !(quantity > 0) || tooMuch}
+      onSubmit={submit}
+    >
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-3 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+        <ChannelField
+          className="max-sm:col-span-2"
+          label={t('transfer.source')}
+          required
+          value={form.source}
+          onChange={changeSource}
+          options={channels}
+          placeholder={t('transfer.fromChannel')}
+        />
+        <Button
+          variant="outline"
+          size="icon"
+          icon={ArrowRightLeft}
+          className="max-sm:order-last"
+          aria-label={t('transfer.swap')}
+          disabled={!form.source || !form.destination}
+          onClick={swap}
+        />
+        <ChannelField
+          label={t('transfer.destination')}
+          required
+          value={form.destination}
+          onChange={destination => setForm({ ...form, destination })}
+          options={channels.filter(channel => channel.value !== form.source)}
+          placeholder={t('transfer.toChannel')}
+        />
+      </div>
+      <FormField label={t('fields.product')} required>
+        {id => (
+          <LoadedProductPicker
+            id={id}
+            products={sourceProducts}
+            value={form.product}
+            onChange={product => setForm({ ...form, product, quantity: '' })}
+            disabled={!form.source}
+            placeholder={form.source ? t('transfer.searchPlaceholder') : t('transfer.selectSourceFirst')}
+            emptyMessage={sourceProducts.length === 0 ? t('transfer.noProductsInSource') : undefined}
+            autoFocus={form.source !== '' && form.product === ''}
+          />
+        )}
+      </FormField>
+      {stock && (
+        <div className="grid grid-cols-3 gap-3 rounded-lg bg-muted/40 p-3 text-sm">
+          <InfoItem label={t('transfer.currentStock')}>{formatQty(stock.quantity)}</InfoItem>
+          <InfoItem label={t('fields.reserved')}>{formatQty(stock.reserved_quantity)}</InfoItem>
+          <InfoItem label={t('fields.available')}>{formatQty(stock.available_quantity)}</InfoItem>
+        </div>
+      )}
+      {form.product && !stock && <Notice tone="danger">{t('transfer.noStockWarning')}</Notice>}
+      <div className="grid gap-4 sm:grid-cols-[12rem_minmax(0,1fr)]">
+        <QuantityField
+          label={t('common:fields.quantity')}
+          required
+          min={1}
+          value={form.quantity}
+          onChange={value => setForm({ ...form, quantity: value })}
+          placeholder={t('transfer.quantityPlaceholder')}
+          error={tooMuch && t('transfer.tooMuch')}
+        />
+        <NotesField value={form.notes} onChange={notes => setForm({ ...form, notes })} />
+      </div>
+    </FormDialog>
+  );
+}
+
+function RecordMovementDialog({ channels, products, ...dialog }: FormDialogProps & {
+  channels: SearchSelectOption[];
+  products: ProductListItem[];
+}) {
+  const { t } = useTranslation(['inventory', 'common']);
+  const [form, setForm] = useState({
     sales_channel: '',
     product: '',
-    movement_type: 'PURCHASE' as MovementType,
+    movement_type: 'PURCHASE' as (typeof MANUAL_MOVEMENTS)[number],
     quantity: '',
     unit_cost: '',
     notes: '',
   });
 
-  // Complete Movement
-  const [completeDialog, setCompleteDialog] = useState(false);
-  const [completeTarget, setCompleteTarget] =
-    useState<InventoryMovement | null>(null);
-  const [completeNotes, setCompleteNotes] = useState('');
+  const submit = async () => {
+    const movement = await inventoryMovementService.createMovement({
+      sales_channel: Number(form.sales_channel),
+      product: Number(form.product),
+      movement_type: form.movement_type,
+      quantity: Number(form.quantity),
+      unit_cost: form.unit_cost ? Number(form.unit_cost) : undefined,
+      notes: form.notes,
+    });
+    return t('movementForm.success', { reference: movement.reference_number });
+  };
 
-  // Success / Error feedback
-  const [successDialog, setSuccessDialog] = useState(false);
-  const [successMessage, setSuccessMessage] = useState('');
-  const [errorDialog, setErrorDialog] = useState(false);
-  const [errorMessage, setErrorMessage] = useState('');
+  return (
+    <FormDialog
+      {...dialog}
+      size="lg"
+      title={t('movementForm.title')}
+      description={t('movementForm.description')}
+      icon={ArrowUpDown}
+      submitLabel={t('movementForm.submit')}
+      disabled={!form.sales_channel || !form.product || !form.quantity}
+      onSubmit={submit}
+    >
+      <ChannelField
+        required
+        value={form.sales_channel}
+        onChange={value => setForm({ ...form, sales_channel: value })}
+        options={channels}
+      />
+      <FormField label={t('fields.product')} required>
+        {id => (
+          <LoadedProductPicker
+            id={id}
+            products={products}
+            value={form.product}
+            onChange={product => setForm({ ...form, product })}
+          />
+        )}
+      </FormField>
+      <FormField label={t('movementForm.type')} required>
+        {id => (
+          <ChoiceSelect
+            id={id}
+            value={form.movement_type}
+            onChange={movement_type => setForm({ ...form, movement_type })}
+            options={MANUAL_MOVEMENTS.map(type => ({ value: type, label: t(`movementForm.types.${type}`) }))}
+          />
+        )}
+      </FormField>
+      <div className="grid grid-cols-2 gap-4">
+        <QuantityField
+          label={t('common:fields.quantity')}
+          required
+          min={1}
+          value={form.quantity}
+          onChange={quantity => setForm({ ...form, quantity })}
+        />
+        <FormField label={t('fields.unitCost')}>
+          {id => (
+            <Input
+              id={id}
+              type="number"
+              inputMode="decimal"
+              min="0"
+              step="0.01"
+              value={form.unit_cost}
+              onChange={event => setForm({ ...form, unit_cost: event.target.value })}
+              placeholder={t('common:states.optional')}
+            />
+          )}
+        </FormField>
+      </div>
+      <NotesField value={form.notes} onChange={notes => setForm({ ...form, notes })} />
+    </FormDialog>
+  );
+}
 
-  // ── Data fetching ───────────────────────────────────────────────────────
+function CompleteMovementDialog({ movement, ...dialog }: FormDialogProps & { movement: InventoryMovement }) {
+  const { t } = useTranslation(['inventory', 'common']);
+  const [notes, setNotes] = useState('');
+
+  const submit = async () => {
+    await inventoryMovementService.completeMovement(movement.id, notes || undefined);
+    return t('complete.success', { reference: movement.reference_number });
+  };
+
+  return (
+    <FormDialog
+      {...dialog}
+      size="sm"
+      title={t('complete.title')}
+      description={(
+        <Trans
+          t={t}
+          i18nKey="complete.description"
+          values={{ reference: movement.reference_number }}
+          components={{ ref: <span className="font-medium text-foreground" /> }}
+        />
+      )}
+      icon={CheckCircle2}
+      submitLabel={t('complete.submit')}
+      onSubmit={submit}
+    >
+      <div className="grid grid-cols-2 gap-3 text-sm">
+        <InfoItem className="col-span-2" label={t('fields.product')}>{movement.product_name}</InfoItem>
+        <InfoItem label={t('common:fields.type')}><MovementTypeChip movement={movement} /></InfoItem>
+        <InfoItem label={t('common:fields.quantity')}>{formatQty(movement.quantity)}</InfoItem>
+      </div>
+      <NotesField label={t('complete.notes')} value={notes} onChange={setNotes} />
+    </FormDialog>
+  );
+}
+
+function StockDetailDialog({ row, onAdjust, onTransfer, onEdit, ...dialog }: DialogProps & {
+  row: SalesChannelInventory;
+  onAdjust: () => void;
+  onTransfer: () => void;
+  onEdit: () => void;
+}) {
+  const { t } = useTranslation(['inventory', 'common']);
+  return (
+    <AppDialog
+      {...dialog}
+      title={row.product_name}
+      description={row.sales_channel_name}
+      badges={<StockChip row={row} />}
+      footer={(
+        <>
+          <Button variant="outline" icon={Pencil} onClick={onEdit}>{t('common:actions.edit')}</Button>
+          <Button variant="outline" icon={ArrowRightLeft} onClick={onTransfer}>{t('transfer.submit')}</Button>
+          <Button icon={PackagePlus} onClick={onAdjust}>{t('detail.adjust')}</Button>
+        </>
+      )}
+    >
+      <div className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm sm:grid-cols-3">
+        <InfoItem label={t('common:fields.quantity')}>{formatQty(row.quantity)}</InfoItem>
+        <InfoItem label={t('fields.reserved')}>{formatQty(row.reserved_quantity)}</InfoItem>
+        <InfoItem label={t('fields.available')}>{formatQty(row.available_quantity)}</InfoItem>
+        <InfoItem label={t('fields.minQty')}>{formatQty(row.minimum_quantity)}</InfoItem>
+        <InfoItem label={t('fields.maxQty')}>{row.maximum_quantity === null ? '—' : formatQty(row.maximum_quantity)}</InfoItem>
+        <InfoItem label={t('fields.binLocation')}>{row.bin_location}</InfoItem>
+        <InfoItem label={t('fields.barcode')}>{row.product_barcode}</InfoItem>
+        <InfoItem label={t('fields.channelCode')}>{row.sales_channel_code}</InfoItem>
+        <InfoItem label={t('common:fields.company')}>{row.company_name}</InfoItem>
+        <InfoItem label={t('fields.lastCounted')}>{formatDateTime(row.last_counted_at)}</InfoItem>
+      </div>
+    </AppDialog>
+  );
+}
+
+function MovementDetailDialog({ movement, onComplete, ...dialog }: DialogProps & {
+  movement: InventoryMovement;
+  onComplete: () => void;
+}) {
+  const { t } = useTranslation(['inventory', 'common']);
+  return (
+    <AppDialog
+      {...dialog}
+      title={t('detail.movementTitle')}
+      description={t('detail.movementReference', { reference: movement.reference_number })}
+      badges={<MovementStatusChip movement={movement} />}
+      footer={movement.status === 'PENDING' && (
+        <Button icon={CheckCircle2} onClick={onComplete}>{t('detail.completeMovement')}</Button>
+      )}
+    >
+      <div className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
+        <InfoItem className="col-span-2" label={t('fields.product')}>{movement.product_name}</InfoItem>
+        <InfoItem label={t('fields.barcode')}>{movement.product_barcode}</InfoItem>
+        <InfoItem label={t('common:fields.type')}><MovementTypeChip movement={movement} /></InfoItem>
+        <InfoItem label={t('fields.channel')}>{movement.sales_channel_name}</InfoItem>
+        {movement.destination_channel_name && (
+          <InfoItem label={t('fields.destination')}>{movement.destination_channel_name}</InfoItem>
+        )}
+        <InfoItem label={t('common:fields.quantity')}><MovementQuantity movement={movement} /></InfoItem>
+        <InfoItem label={t('fields.beforeAfter')}>{`${formatQty(movement.quantity_before)} → ${formatQty(movement.quantity_after)}`}</InfoItem>
+        {movement.external_reference && (
+          <InfoItem label={t('movements.orderSource')}>{movement.external_reference}</InfoItem>
+        )}
+        {movement.unit_cost && <InfoItem label={t('fields.unitCost')}>{formatMoney(movement.unit_cost)}</InfoItem>}
+        {movement.total_cost && <InfoItem label={t('fields.totalCost')}>{formatMoney(movement.total_cost)}</InfoItem>}
+        <InfoItem label={t('common:fields.createdAt')}>{formatDateTime(movement.created_at)}</InfoItem>
+        {movement.completed_at && (
+          <InfoItem label={t('fields.completedAt')}>{formatDateTime(movement.completed_at)}</InfoItem>
+        )}
+        {movement.created_by_name && <InfoItem label={t('fields.createdBy')}>{movement.created_by_name}</InfoItem>}
+        {movement.notes && (
+          <InfoItem className="col-span-2" label={t('common:fields.notes')}>{movement.notes}</InfoItem>
+        )}
+      </div>
+    </AppDialog>
+  );
+}
+
+/** Stock of one product in every active channel, after its barcode was scanned. */
+function ProductStockDialog({ product, channels, inventories, actionsFor, onAdd, ...dialog }: DialogProps & {
+  product: ProductListItem;
+  channels: SalesChannel[];
+  inventories: SalesChannelInventory[];
+  actionsFor: (row: SalesChannelInventory) => RowAction[];
+  onAdd: (channel: SalesChannel) => void;
+}) {
+  const { t } = useTranslation(['inventory', 'common']);
+  const rows = useMemo(
+    () => channels.map(channel => ({
+      channel,
+      stock: inventories.find(row => row.product === product.id && row.sales_channel === channel.id),
+    })),
+    [channels, inventories, product.id],
+  );
+  const total = (field: 'quantity' | 'reserved_quantity' | 'available_quantity') =>
+    formatQty(rows.reduce((sum, row) => sum + (row.stock?.[field] ?? 0), 0));
+
+  const lines = rows.map(({ channel, stock }) => ({
+    id: channel.id,
+    name: (
+      <TwoLines
+        title={channel.name}
+        note={[channel.channel_type_display || channel.channel_type, channel.code || channel.city]
+          .filter(Boolean).join(' · ')}
+      />
+    ),
+    quantity: formatQty(stock?.quantity ?? 0),
+    reserved: formatQty(stock?.reserved_quantity ?? 0),
+    available: formatQty(stock?.available_quantity ?? 0),
+    bin: stock?.bin_location || '—',
+    status: stock ? <StockChip row={stock} /> : <Chip look="neutral">{t('productLookup.noStockRow')}</Chip>,
+    action: stock ? (
+      <RowMenu name={channel.name} actions={actionsFor(stock)} />
+    ) : (
+      <Button variant="outline" size="sm" icon={Plus} className="max-lg:h-10" onClick={() => onAdd(channel)}>
+        {t('common:actions.add')}
+      </Button>
+    ),
+  }));
+
+  return (
+    <AppDialog
+      {...dialog}
+      size="xl"
+      title={t('productLookup.title')}
+      footer={<Button variant="outline" onClick={() => dialog.onOpenChange(false)}>{t('common:actions.close')}</Button>}
+    >
+      <div className="space-y-4">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <Picture src={product.image || product.image_url} size={56} />
+            <TwoLines
+              title={product.name}
+              note={[product.barcode || t('fields.noBarcode'), product.brand_name].filter(Boolean).join(' · ')}
+            />
+          </div>
+          <div className="grid grid-cols-3 gap-4 text-sm sm:text-right">
+            <InfoItem label={t('common:fields.total')}>{total('quantity')}</InfoItem>
+            <InfoItem label={t('fields.reserved')}>{total('reserved_quantity')}</InfoItem>
+            <InfoItem label={t('fields.available')}>{total('available_quantity')}</InfoItem>
+          </div>
+        </div>
+        <div className="overflow-hidden rounded-lg border">
+          <ul className="divide-y lg:hidden">
+            {lines.map(line => (
+              <li key={line.id} className="space-y-2 p-3">
+                <div className="flex items-start justify-between gap-2">{line.name}{line.action}</div>
+                <div className="grid grid-cols-3 gap-2 text-sm">
+                  <InfoItem label={t('fields.qty')}>{line.quantity}</InfoItem>
+                  <InfoItem label={t('fields.reserved')}>{line.reserved}</InfoItem>
+                  <InfoItem label={t('fields.available')}>{line.available}</InfoItem>
+                </div>
+                {line.status}
+              </li>
+            ))}
+          </ul>
+          <div className="hidden lg:block">
+            <Table>
+              <TableHeader>
+                <TableRow className="bg-muted/30">
+                  <TableHead>{t('common:fields.salesChannel')}</TableHead>
+                  <TableHead className="text-right">{t('fields.qty')}</TableHead>
+                  <TableHead className="text-right">{t('fields.reserved')}</TableHead>
+                  <TableHead className="text-right">{t('fields.available')}</TableHead>
+                  <TableHead>{t('fields.bin')}</TableHead>
+                  <TableHead>{t('common:fields.status')}</TableHead>
+                  <TableHead><span className="sr-only">{t('common:fields.actions')}</span></TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {lines.map(line => (
+                  <TableRow key={line.id}>
+                    <TableCell className="whitespace-normal">{line.name}</TableCell>
+                    <TableCell className="text-right tabular-nums">{line.quantity}</TableCell>
+                    <TableCell className="text-right tabular-nums">{line.reserved}</TableCell>
+                    <TableCell className="text-right font-semibold tabular-nums">{line.available}</TableCell>
+                    <TableCell>{line.bin}</TableCell>
+                    <TableCell>{line.status}</TableCell>
+                    <TableCell className="text-right">{line.action}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        </div>
+      </div>
+    </AppDialog>
+  );
+}
+
+type StockOutRow = { key: string; product: string; barcode: string; channel: string; quantity: number };
+
+/** Units that left the stock on the chosen day. */
+function useDailyStockOut(movements: InventoryMovement[], products: ProductListItem[], date: string, channel: string) {
+  return useMemo(() => {
+    const typeOf = new Map(products.map(product => [product.id, product.product_type]));
+    const out = movements.filter(movement =>
+      movement.is_stock_out &&
+      (movement.created_at || '').slice(0, 10) === date &&
+      (channel === 'all' || movement.sales_channel === Number(channel)));
+
+    const types = new Map<ProductType | 'other', Map<string, StockOutRow>>();
+    const channels = new Map<string, number>();
+    for (const movement of out) {
+      const type = typeOf.get(movement.product) ?? 'other';
+      const rows = types.get(type) ?? new Map<string, StockOutRow>();
+      types.set(type, rows);
+      const key = `${movement.product}:${movement.sales_channel}`;
+      const row = rows.get(key) ?? {
+        key,
+        product: movement.product_name,
+        barcode: movement.product_barcode,
+        channel: movement.sales_channel_name,
+        quantity: 0,
+      };
+      row.quantity += movement.quantity;
+      rows.set(key, row);
+      channels.set(movement.sales_channel_name, (channels.get(movement.sales_channel_name) ?? 0) + movement.quantity);
+    }
+
+    return {
+      total: out.reduce((sum, movement) => sum + movement.quantity, 0),
+      lines: out.length,
+      byType: (['packaging_item', 'resell_product', 'component', 'pack', 'other'] as const)
+        .filter(type => types.has(type))
+        .map(type => {
+          const rows = [...(types.get(type)?.values() ?? [])]
+            .sort((a, b) => b.quantity - a.quantity || a.product.localeCompare(b.product));
+          return { type, rows, total: rows.reduce((sum, row) => sum + row.quantity, 0) };
+        }),
+      byChannel: [...channels].map(([name, quantity]) => ({ name, quantity })).sort((a, b) => b.quantity - a.quantity),
+    };
+  }, [movements, products, date, channel]);
+}
+
+function StockOutPanel({ title, rows }: { title: string; rows: StockOutRow[] }) {
+  const { t } = useTranslation(['inventory', 'common']);
+  const { pageRows, paging } = usePagedRows(rows, 'inventory-daily-out');
+  return (
+    <div className={PANEL}>
+      <h3 className="border-b px-4 py-3 text-sm font-semibold">{title}</h3>
+      <Table>
+        <TableHeader>
+          <TableRow className="bg-muted/30">
+            <TableHead>{t('fields.product')}</TableHead>
+            <TableHead className="max-sm:hidden">{t('common:fields.salesChannel')}</TableHead>
+            <TableHead className="text-right">{t('dailyOut.qtyOut')}</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {pageRows.map(row => (
+            <TableRow key={row.key}>
+              <TableCell className="whitespace-normal">
+                <TwoLines
+                  title={row.product}
+                  note={<>{row.barcode || t('fields.noBarcode')}<span className="sm:hidden"> · {row.channel}</span></>}
+                />
+              </TableCell>
+              <TableCell className="whitespace-normal max-sm:hidden">{row.channel}</TableCell>
+              <TableCell className="text-right font-semibold tabular-nums">{formatQty(row.quantity)}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+      {rows.length > PAGE_SIZES[0] && <TablePagination {...paging} />}
+    </div>
+  );
+}
+
+function DailyOutTab({ movements, products, date, onDate, channel, onChannel, channelFilter }: {
+  movements: InventoryMovement[];
+  products: ProductListItem[];
+  date: string;
+  onDate: (date: string) => void;
+  channel: string;
+  onChannel: (channel: string) => void;
+  channelFilter: SearchSelectOption[];
+}) {
+  const { t } = useTranslation(['inventory', 'common']);
+  const out = useDailyStockOut(movements, products, date, channel);
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-2 gap-3 sm:max-w-md">
+        <FormField label={t('common:fields.date')}>
+          {id => <Input id={id} type="date" value={date} onChange={event => onDate(event.target.value)} />}
+        </FormField>
+        <ChannelField value={channel} onChange={onChannel} options={channelFilter} />
+      </div>
+
+      {out.total === 0 ? (
+        <div className={PANEL}>
+          <ListMessage
+            icon={TrendingDown}
+            title={t('dailyOut.emptyTitle')}
+            hint={t(channel === 'all' ? 'dailyOut.emptyAll' : 'dailyOut.emptyChannel', {
+              date: date ? formatDate(date) : t('dailyOut.selectedDate'),
+            })}
+          />
+        </div>
+      ) : (
+        <>
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <StatCard
+              icon={TrendingDown}
+              label={t('dailyOut.totalOut')}
+              value={formatQty(out.total)}
+              hint={t('dailyOut.unitsLines', { count: out.lines })}
+            />
+            {out.byType.map(({ type, total }) => (
+              <StatCard key={type} label={t(`productTypes.${type}`)} value={formatQty(total)} hint={t('dailyOut.unitsOut')} />
+            ))}
+          </div>
+          {/* The key brings each list back to its first page when the day or the channel changes. */}
+          {out.byType.map(({ type, rows }) => (
+            <StockOutPanel key={`${type}-${date}-${channel}`} title={t(`productTypes.${type}`)} rows={rows} />
+          ))}
+          {channel === 'all' && out.byChannel.length > 1 && (
+            <div className={PANEL}>
+              <h3 className="border-b px-4 py-3 text-sm font-semibold">{t('dailyOut.byChannel')}</h3>
+              <ul className="divide-y text-sm">
+                {out.byChannel.map(({ name, quantity }) => (
+                  <li key={name} className="flex justify-between gap-4 px-4 py-2.5">
+                    <span className="min-w-0 break-words">{name}</span>
+                    <span className="font-semibold tabular-nums">{formatQty(quantity)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+type OrderDemand = Awaited<ReturnType<typeof storeInventoryService.getOrderDemand>>;
+
+/** Stock the open orders need, added up by the server. */
+function DemandTab({ channel, onChannel, channelFilter, version }: {
+  channel: string;
+  onChannel: (channel: string) => void;
+  channelFilter: SearchSelectOption[];
+  /** Changes when the page is refreshed. */
+  version: number;
+}) {
+  const { t } = useTranslation(['inventory', 'common']);
+  const [demand, setDemand] = useState<OrderDemand | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const { pageRows, paging } = usePagedRows(demand?.rows ?? [], 'inventory-demand');
+
+  useEffect(() => {
+    let cancelled = false;
+    setDemand(null);
+    setError(null);
+    storeInventoryService
+      .getOrderDemand(channel === 'all' ? {} : { sales_channel: Number(channel) })
+      .then(answer => {
+        if (!cancelled) setDemand(answer);
+      })
+      .catch(cause => {
+        if (!cancelled) setError(apiErrorMessage(cause));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [channel, version, attempt]);
+
+  const shortfall = (row: OrderDemand['rows'][number]) => (row.shortfall > 0
+    ? <span className="text-red-700 dark:text-red-400">−{formatQty(row.shortfall)}</span>
+    : <span className="text-emerald-700 dark:text-emerald-400">{t('demand.ok')}</span>);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+        <ChannelField
+          className="sm:w-56 sm:shrink-0"
+          value={channel}
+          onChange={value => { onChannel(value); paging.setPage(1); }}
+          options={channelFilter}
+        />
+        <p className="text-sm text-muted-foreground">
+          <Trans t={t} i18nKey="demand.explanation" components={{ b: <span className="font-medium" /> }} />
+        </p>
+      </div>
+
+      {error !== null && (
+        <div className={PANEL}><ListError message={error} onRetry={() => setAttempt(attempt + 1)} /></div>
+      )}
+      {error === null && !demand && <div className={PANEL}><ListLoading title={t('demand.calculating')} /></div>}
+      {demand && demand.rows.length > 0 && (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <StatCard label={t('demand.openOrders')} value={formatQty(demand.totals.open_orders)} />
+          <StatCard label={t('demand.productsNeeded')} value={formatQty(demand.totals.products)} />
+          <StatCard
+            label={t('demand.shortProducts')}
+            value={formatQty(demand.totals.short_products)}
+            tone={demand.totals.short_products > 0 ? 'danger' : 'default'}
+          />
+          <StatCard
+            label={t('demand.totalShortfall')}
+            value={formatQty(demand.totals.total_shortfall)}
+            tone={demand.totals.total_shortfall > 0 ? 'danger' : 'default'}
+          />
+        </div>
+      )}
+      {demand && (
+        <ListPanel
+          paging={paging}
+          empty={(
+            <ListMessage
+              icon={CheckCircle2}
+              title={t('demand.emptyTitle')}
+              hint={t(channel === 'all' ? 'demand.emptyAll' : 'demand.emptyChannel')}
+            />
+          )}
+          cards={pageRows.map(row => (
+            <li key={row.product_id} className="space-y-2 p-3">
+              <TwoLines title={row.product_name} note={row.barcode || t('fields.noBarcode')} />
+              <div className="grid grid-cols-4 gap-2 text-sm">
+                <InfoItem label={t('demand.inOrders')}>{formatQty(row.order_count)}</InfoItem>
+                <InfoItem label={t('demand.required')}>{formatQty(row.required)}</InfoItem>
+                <InfoItem label={t('fields.available')}>{formatQty(row.available)}</InfoItem>
+                <InfoItem label={t('demand.shortfall')}>{shortfall(row)}</InfoItem>
+              </div>
+            </li>
+          ))}
+        >
+          <Table>
+            <TableHeader>
+              <TableRow className="bg-muted/30">
+                <TableHead>{t('fields.product')}</TableHead>
+                <TableHead className="text-right">{t('demand.inOrders')}</TableHead>
+                <TableHead className="text-right">{t('demand.required')}</TableHead>
+                <TableHead className="text-right">{t('fields.available')}</TableHead>
+                <TableHead className="text-right">{t('demand.shortfall')}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {pageRows.map(row => (
+                <TableRow key={row.product_id}>
+                  <TableCell className="whitespace-normal">
+                    <TwoLines title={row.product_name} note={row.barcode || t('fields.noBarcode')} />
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums">{formatQty(row.order_count)}</TableCell>
+                  <TableCell className="text-right font-semibold tabular-nums">{formatQty(row.required)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{formatQty(row.available)}</TableCell>
+                  <TableCell className="text-right font-semibold tabular-nums">{shortfall(row)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </ListPanel>
+      )}
+    </div>
+  );
+}
+
+/** How many packs each channel can sell: a pack has no stock of its own, its components decide. */
+function packAvailability(
+  products: ProductListItem[],
+  channels: SalesChannel[],
+  inventories: SalesChannelInventory[],
+) {
+  const productById = new Map(products.map(product => [product.id, product]));
+  const stockOf = new Map(inventories.map(row => [`${row.sales_channel}:${row.product}`, row]));
+
+  return products.filter(product => product.is_pack).flatMap(pack => channels.map(channel => {
+    const components = (pack.pack_items || []).map(item => {
+      const component = productById.get(item.product_id);
+      const stock = stockOf.get(`${channel.id}:${item.product_id}`);
+      const required = Math.max(1, Number(item.quantity || 1));
+      const available = stock?.available_quantity ?? 0;
+      return {
+        id: item.product_id,
+        name: component?.name,
+        barcode: component?.barcode || '',
+        required,
+        available,
+        short: !component || !stock || available < required,
+      };
+    });
+    return {
+      key: `${pack.id}:${channel.id}`,
+      pack,
+      channel,
+      components,
+      availablePacks: components.length > 0
+        ? Math.max(0, Math.min(...components.map(({ available, required }) => Math.floor(available / required))))
+        : 0,
+      hasProblem: components.length === 0 || components.some(component => component.short),
+    };
+  }));
+}
+
+type PackRow = ReturnType<typeof packAvailability>[number];
+
+function PackItem({ row }: { row: PackRow }) {
+  const { t } = useTranslation('inventory');
+  return (
+    <li className="space-y-3 p-3 sm:p-4">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0 space-y-1">
+          <TwoLines
+            title={row.pack.name}
+            note={[row.channel.name, row.channel.code].filter(Boolean).join(' · ')}
+          />
+          {row.hasProblem && <Chip look="danger">{t('packs.stockWarning')}</Chip>}
+        </div>
+        <p className="shrink-0 text-right">
+          <span className="block text-xl font-semibold tabular-nums">{formatQty(row.availablePacks)}</span>
+          <span className="block text-xs text-muted-foreground">{t('packs.packsAvailable')}</span>
+        </p>
+      </div>
+      {row.components.length === 0 ? (
+        <p className="text-sm text-destructive">{t('packs.noComponents')}</p>
+      ) : (
+        <ul className="grid gap-x-6 gap-y-2 sm:grid-cols-2 xl:grid-cols-3">
+          {row.components.map(component => (
+            <li key={component.id} className="flex items-start justify-between gap-3 text-sm">
+              <TwoLines
+                title={component.name ?? t('packs.componentFallback', { id: component.id })}
+                note={[t('packs.needPerPack', { required: component.required }), component.barcode]
+                  .filter(Boolean).join(' · ')}
+              />
+              <span className={cn(
+                'shrink-0 text-xs tabular-nums',
+                component.short ? 'font-medium text-destructive' : 'text-muted-foreground',
+              )}>
+                {t('packs.componentAvailable', { available: formatQty(component.available) })}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+export default function InventoryPage() {
+  const { t } = useTranslation(['inventory', 'common']);
+  const [inventories, setInventories] = useState<SalesChannelInventory[]>([]);
+  const [movements, setMovements] = useState<InventoryMovement[]>([]);
+  const [channels, setChannels] = useState<SalesChannel[]>([]);
+  const [products, setProducts] = useState<ProductListItem[]>([]);
+  const [summary, setSummary] = useState<MovementSummary | null>(null);
+  /** How many times the data arrived: 0 before the first. */
+  const [version, setVersion] = useState(0);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [activeTab, setActiveTab] = useState<InventoryTab>('inventory');
+  const [filters, setFilters] = useState(NO_FILTERS);
+  const [stockOutDate, setStockOutDate] = useState(todayISO);
+  const [stockOutChannel, setStockOutChannel] = useState('all');
+  const [demandChannel, setDemandChannel] = useState('all');
+
+  const [barcode, setBarcode] = useState('');
+  const [barcodeLoading, setBarcodeLoading] = useState(false);
+  const [barcodeError, setBarcodeError] = useState('');
+  const barcodeInputRef = useRef<HTMLInputElement>(null);
+
+  const productDialog = useDialog<ProductListItem | null>(null);
+  const stockDialog = useDialog<SalesChannelInventory | null>(null);
+  const movementDialog = useDialog<InventoryMovement | null>(null);
+  const addDialog = useDialog<{ channel: string; product: ProductListItem | null }>({ channel: '', product: null });
+  const bulkDialog = useDialog('');
+  const adjustDialog = useDialog<SalesChannelInventory | null>(null);
+  const settingsDialog = useDialog<SalesChannelInventory | null>(null);
+  const transferDialog = useDialog<SalesChannelInventory | null>(null);
+  const recordDialog = useDialog(null);
+  const completeDialog = useDialog<InventoryMovement | null>(null);
+  const deleteDialog = useDialog<SalesChannelInventory[]>([]);
+  const [deleting, setDeleting] = useState(false);
+
   const fetchData = useCallback(async () => {
+    setIsLoading(true);
+    setError(null);
     try {
-      setIsLoading(true);
-      setError(null);
-      const [inv, mov, ch, prod, low, sum] = await Promise.all([
+      const [stockRows, movementRows, channelRows, productRows, totals] = await Promise.all([
         storeInventoryService.getAllStoreInventories(),
         inventoryMovementService.getAllMovements(),
         salesChannelService.getAllChannels(),
-        productService.getAllProducts().catch(() => [] as ProductListItem[]),
-        storeInventoryService
-          .getLowStockItems()
-          .catch(() => [] as SalesChannelInventory[]),
+        productService.getAllProducts().catch((): ProductListItem[] => []),
         inventoryMovementService.getMovementSummary().catch(() => null),
       ]);
-      setInventories(inv);
-      setMovements(mov);
-      setChannels(ch);
-      setProducts(prod);
-      setLowStock(low);
-      setSummary(sum);
-    } catch (err) {
-      setError(extractErrorMessage(err));
+      setInventories(stockRows);
+      setMovements(movementRows);
+      setChannels(channelRows);
+      setProducts(productRows);
+      setSummary(totals);
+      setVersion(current => current + 1);
+    } catch (cause) {
+      setError(apiErrorMessage(cause));
     } finally {
       setIsLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    fetchData();
+    void fetchData();
   }, [fetchData]);
 
-  // Order Demand is a backend aggregation — fetch it when the tab is active or
-  // the channel filter changes.
+  // The barcode scanner works as soon as the page is there.
+  const loaded = version > 0;
   useEffect(() => {
-    if (activeTab !== 'demand') return;
-    let cancelled = false;
-    setDemandLoading(true);
-    storeInventoryService
-      .getOrderDemand(
-        demandChannelId === 'all' ? {} : { sales_channel: Number(demandChannelId) },
-      )
-      .then(d => {
-        if (!cancelled) setDemand(d);
-      })
-      .catch(() => {
-        if (!cancelled) setDemand(null);
-      })
-      .finally(() => {
-        if (!cancelled) setDemandLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [activeTab, demandChannelId]);
-
-  useEffect(() => {
-    if (isLoading) return;
-    const timer = window.setTimeout(() => {
-      inventoryBarcodeInputRef.current?.focus();
-    }, 180);
+    if (!loaded) return undefined;
+    const timer = window.setTimeout(() => barcodeInputRef.current?.focus(), 180);
     return () => window.clearTimeout(timer);
-  }, [isLoading]);
+  }, [loaded]);
 
-  // ── Show feedback ───────────────────────────────────────────────────────
-  const showSuccess = (msg: string) => {
-    setSuccessMessage(msg);
-    setSuccessDialog(true);
+  const activeChannels = useMemo(() => channels.filter(channel => channel.is_active), [channels]);
+  const activeChannelOptions = useMemo(
+    () => activeChannels.map(channel => ({ value: String(channel.id), label: channel.name })),
+    [activeChannels],
+  );
+  const channelFilter = useMemo(
+    () => [
+      { value: 'all', label: t('filters.allChannels') },
+      ...channels.map(channel => ({ value: String(channel.id), label: channel.name })),
+    ],
+    [channels, t],
+  );
+
+  const stockRows = useMemo(() => filterInventory(inventories, filters), [inventories, filters]);
+  const lowStockRows = useMemo(
+    () => filterInventory(inventories, { ...filters, stock: 'low' }),
+    [inventories, filters],
+  );
+  const movementRows = useMemo(() => filterMovements(movements, filters), [movements, filters]);
+  const packRows = useMemo(
+    () => packAvailability(
+      products,
+      activeChannels.filter(({ id }) => filters.channel === 'all' || id === Number(filters.channel)),
+      inventories,
+    ).filter(row => matches(filters.search, [
+      row.pack.name,
+      row.pack.barcode,
+      ...row.components.flatMap(component => [component.name, component.barcode]),
+    ])),
+    [products, activeChannels, inventories, filters.channel, filters.search],
+  );
+
+  const stockPages = usePagedRows(stockRows, 'inventory');
+  const packPages = usePagedRows(packRows, 'inventory-packs', 10);
+  const movementPages = usePagedRows(movementRows, 'inventory-movements');
+  const lowStockPages = usePagedRows(lowStockRows, 'inventory-low-stock');
+  const selection = useRowSelection(stockPages.pageRows.map(row => row.id));
+
+  const totals = useMemo(() => ({
+    products: new Set(inventories.map(row => row.product)).size,
+    quantity: inventories.reduce((sum, row) => sum + row.quantity, 0),
+    low: inventories.filter(row => row.is_low_stock).length,
+    out: inventories.filter(row => row.is_out_of_stock).length,
+  }), [inventories]);
+
+  const changeFilters = (patch: Partial<Filters>) => {
+    setFilters(current => ({ ...current, ...patch }));
+    for (const pages of [stockPages, packPages, movementPages, lowStockPages]) pages.paging.setPage(1);
   };
-  const showError = (msg: string) => {
-    setErrorMessage(msg);
-    setErrorDialog(true);
+  const tabFilters = TAB_FILTERS[activeTab] ?? [];
+  const onClearFilters = tabFilters.some(name => filters[name] !== NO_FILTERS[name])
+    ? () => changeFilters(NO_FILTERS)
+    : undefined;
+
+  const showStock = (stock: string) => {
+    changeFilters({ stock });
+    setActiveTab('inventory');
   };
 
-  // ── Filtered data ───────────────────────────────────────────────────────
-  const filteredInventories = useMemo(
-    () =>
-      filterInventoryItems(
-        inventories,
-        searchQuery,
-        channelFilter,
-        stockFilter
-      ),
-    [inventories, searchQuery, channelFilter, stockFilter]
-  );
+  const onSaved = (message: string) => {
+    toast.success(message);
+    void fetchData();
+  };
 
-  // Visible slice for the inventory table. Reset to page 1 whenever the
-  // filter narrows below the current page's start — otherwise the user
-  // would land on a blank "page 7 of 2".
-  const inventoryTotalPages = Math.max(
-    1,
-    Math.ceil(filteredInventories.length / inventoryPageSize),
-  );
-  const safeInventoryPage = Math.min(inventoryPage, inventoryTotalPages);
-  useEffect(() => {
-    if (safeInventoryPage !== inventoryPage) setInventoryPage(safeInventoryPage);
-  }, [safeInventoryPage, inventoryPage]);
-  useEffect(() => {
-    setInventoryPage(1);
-  }, [searchQuery, channelFilter, stockFilter, inventoryPageSize]);
-  const paginatedInventories = useMemo(
-    () => {
-      const start = (safeInventoryPage - 1) * inventoryPageSize;
-      return filteredInventories.slice(start, start + inventoryPageSize);
-    },
-    [filteredInventories, safeInventoryPage, inventoryPageSize],
-  );
+  // The server knows every product; the ones loaded here only help when it cannot be reached.
+  const findProduct = async (code: string) => {
+    const remote = await productService.searchByBarcode(code);
+    if (!remote) return findByBarcode(products, code);
+    setProducts(current => (current.some(product => product.id === remote.id) ? current : [remote, ...current]));
+    return remote;
+  };
 
-  const filteredMovements = useMemo(
-    () =>
-      filterMovementItems(
-        movements,
-        searchQuery,
-        channelFilter,
-        movementTypeFilter,
-        movementStatusFilter,
-        movementDateFrom,
-        movementDateTo
-      ),
-    [
-      movements,
-      searchQuery,
-      channelFilter,
-      movementTypeFilter,
-      movementStatusFilter,
-      movementDateFrom,
-      movementDateTo,
-    ]
-  );
-
-  // Movements pagination (mirror of the inventory-tab pattern above).
-  const movementTotalPages = Math.max(
-    1,
-    Math.ceil(filteredMovements.length / movementPageSize),
-  );
-  const safeMovementPage = Math.min(movementPage, movementTotalPages);
-  useEffect(() => {
-    if (safeMovementPage !== movementPage) setMovementPage(safeMovementPage);
-  }, [safeMovementPage, movementPage]);
-  useEffect(() => {
-    setMovementPage(1);
-  }, [
-    searchQuery,
-    channelFilter,
-    movementTypeFilter,
-    movementStatusFilter,
-    movementDateFrom,
-    movementDateTo,
-    movementPageSize,
-  ]);
-  const paginatedMovements = useMemo(() => {
-    const start = (safeMovementPage - 1) * movementPageSize;
-    return filteredMovements.slice(start, start + movementPageSize);
-  }, [filteredMovements, safeMovementPage, movementPageSize]);
-
-  // Map product id -> product type, used by the Daily Stock Out report below.
-  const productTypeById = useMemo(() => {
-    const m = new Map<number, ProductType>();
-    for (const p of products) m.set(p.id, p.product_type);
-    return m;
-  }, [products]);
-
-  // ── Daily Stock Out: outgoing units on the selected date ──────────────────
-  // Sources every stock-OUT movement (sale, transfer-out, damage, write-off …)
-  // dated on ``stockOutDate``, optionally narrowed to one channel, then groups
-  // by product type and aggregates per product+channel.
-  const dailyStockOut = useMemo(() => {
-    const movs = movements.filter(
-      m =>
-        m.is_stock_out &&
-        (m.created_at || '').slice(0, 10) === stockOutDate &&
-        (stockOutChannelId === 'all' ||
-          m.sales_channel === Number(stockOutChannelId)),
-    );
-    type Row = {
-      product_name: string;
-      product_barcode: string;
-      sales_channel_name: string;
-      qty: number;
-    };
-    const byTypeMap = new Map<string, { total: number; rows: Map<string, Row> }>();
-    const byChannelMap = new Map<string, number>();
-    let total = 0;
-    for (const m of movs) {
-      total += m.quantity;
-      const type = productTypeById.get(m.product) ?? 'unknown';
-      const bucket = byTypeMap.get(type) ?? { total: 0, rows: new Map<string, Row>() };
-      bucket.total += m.quantity;
-      const key = `${m.product}:${m.sales_channel}`;
-      const row =
-        bucket.rows.get(key) ?? {
-          product_name: m.product_name,
-          product_barcode: m.product_barcode,
-          sales_channel_name: m.sales_channel_name,
-          qty: 0,
-        };
-      row.qty += m.quantity;
-      bucket.rows.set(key, row);
-      byTypeMap.set(type, bucket);
-      byChannelMap.set(
-        m.sales_channel_name,
-        (byChannelMap.get(m.sales_channel_name) ?? 0) + m.quantity,
-      );
+  const openScannedProduct = async () => {
+    const code = barcode.trim();
+    if (!code || barcodeLoading) return;
+    setBarcodeLoading(true);
+    setBarcodeError('');
+    const product = await findProduct(code);
+    setBarcodeLoading(false);
+    if (!product) {
+      setBarcodeError(t('barcodeLookup.notFound', { barcode: code }));
+      // The next scan replaces the code instead of being added to it.
+      barcodeInputRef.current?.focus();
+      barcodeInputRef.current?.select();
+      return;
     }
-    const typeOrder = ['packaging_item', 'resell_product', 'component', 'pack', 'unknown'];
-    const byType = [...byTypeMap.entries()]
-      .map(([type, v]) => ({
-        type,
-        label: t(PRODUCT_TYPE_META.find(meta => meta.key === type)?.labelKey ?? 'productTypes.other'),
-        total: v.total,
-        rows: [...v.rows.values()].sort(
-          (a, b) => b.qty - a.qty || a.product_name.localeCompare(b.product_name),
-        ),
-      }))
-      .sort((a, b) => typeOrder.indexOf(a.type) - typeOrder.indexOf(b.type));
-    const byChannel = [...byChannelMap.entries()]
-      .map(([name, qty]) => ({ name, total: qty }))
-      .sort((a, b) => b.total - a.total);
-    return { total, lines: movs.length, byType, byChannel };
-  }, [movements, stockOutDate, stockOutChannelId, productTypeById, t]);
+    setBarcode('');
+    changeFilters({ search: product.barcode || product.name, channel: 'all' });
+    setActiveTab('inventory');
+    productDialog.show(product);
+  };
 
-  const selectedAddProduct = useMemo(
-    () => products.find(p => String(p.id) === addForm.product) || null,
-    [addForm.product, products]
-  );
-
-  const addExistingInventory = useMemo(() => {
-    if (!addForm.sales_channel || !addForm.product) return null;
-    return (
-      inventories.find(
-        inv =>
-          inv.sales_channel === Number(addForm.sales_channel) &&
-          inv.product === Number(addForm.product)
-      ) || null
-    );
-  }, [addForm.product, addForm.sales_channel, inventories]);
-
-  // Server-side debounced search. Fires every time the dialog is open and
-  // the search input settles. Empty query returns the top-50 of the user's
-  // scope so the picker is never blank. ``selectProductForAdd`` writes the
-  // selected product's name to ``addProductSearch`` — that re-fires this
-  // effect with the name-as-query, which is harmless (still finds it) and
-  // keeps the list relevant if the user types more.
-  useEffect(() => {
-    if (!addDialog) return;
-    let cancelled = false;
-    setAddPickerLoading(true);
-    productService
-      .getProductsPaginated({
-        search: debouncedAddSearch.trim() || undefined,
-        page_size: 50,
-      })
-      .then(page => {
-        if (!cancelled) setAddPickerResults(page.results);
-      })
-      .catch(() => {
-        if (!cancelled) setAddPickerResults([]);
-      })
-      .finally(() => {
-        if (!cancelled) setAddPickerLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [addDialog, debouncedAddSearch]);
-
-  const filteredAddProducts = useMemo(
-    () => addPickerResults.slice(0, 50),
-    [addPickerResults],
-  );
-
-  const transferSourceInventory = useMemo(() => {
-    if (!transferForm.source_channel) return [];
-    return inventories.filter(
-      inv =>
-        inv.sales_channel === Number(transferForm.source_channel) &&
-        inv.available_quantity > 0
-    );
-  }, [inventories, transferForm.source_channel]);
-
-  const transferProductOptions = useMemo(() => {
-    const sourceProductIds = new Set(transferSourceInventory.map(inv => inv.product));
-    return products.filter(product => sourceProductIds.has(product.id));
-  }, [products, transferSourceInventory]);
-
-  const transferSelectedInventory = useMemo(() => {
-    if (!transferForm.product) return null;
-    return (
-      transferSourceInventory.find(inv => inv.product === Number(transferForm.product)) ||
-      null
-    );
-  }, [transferForm.product, transferSourceInventory]);
-
-  const productInventoryRows = useMemo(() => {
-    if (!viewProductInventory) return [];
-    return channels
-      .filter(channel => channel.is_active)
-      .map(channel => ({
-        channel,
-        inventory:
-          inventories.find(
-            inv =>
-              inv.product === viewProductInventory.id &&
-              inv.sales_channel === channel.id
-          ) || null,
-      }));
-  }, [channels, inventories, viewProductInventory]);
-
-  const productInventoryTotals = useMemo(
-    () =>
-      productInventoryRows.reduce(
-        (totals, row) => ({
-          quantity: totals.quantity + (row.inventory?.quantity || 0),
-          reserved:
-            totals.reserved + (row.inventory?.reserved_quantity || 0),
-          available:
-            totals.available + (row.inventory?.available_quantity || 0),
-        }),
-        { quantity: 0, reserved: 0, available: 0 }
-      ),
-    [productInventoryRows]
-  );
-
-  const packAvailabilityRows = useMemo(() => {
-    const productById = new Map(products.map(product => [product.id, product]));
-    const inventoryByChannelProduct = new Map(
-      inventories.map(inv => [`${inv.sales_channel}:${inv.product}`, inv])
-    );
-    const scopedChannels = channels.filter(channel => (
-      channel.is_active &&
-      (channelFilter === 'all' || channel.id === Number(channelFilter))
-    ));
-
-    return products
-      .filter(product => product.is_pack)
-      .flatMap(pack => scopedChannels.map(channel => {
-        const components = (pack.pack_items || []).map(item => {
-          const component = productById.get(item.product_id);
-          const inventory = inventoryByChannelProduct.get(`${channel.id}:${item.product_id}`);
-          const required = Math.max(1, Number(item.quantity || 1));
-          const available = inventory?.available_quantity ?? 0;
-          return {
-            id: item.product_id,
-            name: component?.name || t('packs.componentFallback', { id: item.product_id }),
-            barcode: component?.barcode || '',
-            required,
-            available,
-            possiblePacks: Math.floor(available / required),
-            missing: !component || !inventory,
-          };
-        });
-        const availablePacks = components.length > 0
-          ? Math.max(0, Math.min(...components.map(component => component.possiblePacks)))
-          : 0;
-        return {
-          key: `${pack.id}:${channel.id}`,
-          pack,
-          channel,
-          components,
-          availablePacks,
-          hasProblem: components.length === 0 || components.some(component => component.missing || component.available < component.required),
-        };
-      }))
-      .filter(row => {
-        const q = searchQuery.trim().toLowerCase();
-        if (!q) return true;
-        return (
-          row.pack.name.toLowerCase().includes(q) ||
-          (row.pack.barcode || '').toLowerCase().includes(q) ||
-          row.components.some(component =>
-            component.name.toLowerCase().includes(q) ||
-            (component.barcode || '').toLowerCase().includes(q)
-          )
-        );
-      });
-  }, [channelFilter, channels, inventories, products, searchQuery, t]);
-
-  // ── Stats ───────────────────────────────────────────────────────────────
-  const totalProducts = useMemo(
-    () => new Set(inventories.map(i => i.product)).size,
-    [inventories]
-  );
-  const activeChannels = useMemo(
-    () => channels.filter(channel => channel.is_active),
-    [channels],
-  );
-  const preferredSalesChannelId = useMemo(() => {
-    const selected = Number(channelFilter);
-    if (
-      channelFilter !== 'all' &&
-      Number.isFinite(selected) &&
-      activeChannels.some(channel => channel.id === selected)
-    ) {
-      return String(selected);
-    }
+  // The channel being looked at, or the only one there is.
+  const usualChannel = () => {
+    if (activeChannels.some(({ id }) => String(id) === filters.channel)) return filters.channel;
     return activeChannels.length === 1 ? String(activeChannels[0].id) : '';
-  }, [activeChannels, channelFilter]);
-  const resellProducts = useMemo(
-    () =>
-      products
-        .filter(product => product.product_type === 'resell_product' && !product.is_deleted)
-        .sort((a, b) => a.name.localeCompare(b.name)),
-    [products],
-  );
-  const totalQty = useMemo(
-    () => inventories.reduce((s, i) => s + i.quantity, 0),
-    [inventories]
-  );
-  const outOfStock = useMemo(
-    () => inventories.filter(i => i.is_out_of_stock).length,
-    [inventories]
-  );
+  };
+  const openAdd = () => addDialog.show({ channel: usualChannel(), product: null });
 
-  // ═══════════════════════════════════════════════════════════════════════
-  // ACTION HANDLERS
-  // ═══════════════════════════════════════════════════════════════════════
+  const viewAction = (row: SalesChannelInventory): RowAction =>
+    ({ icon: Eye, label: t('rowActions.viewDetails'), run: () => stockDialog.show(row) });
+  const adjustAction = (row: SalesChannelInventory): RowAction =>
+    ({ icon: PackagePlus, label: t('adjust.title'), run: () => adjustDialog.show(row) });
+  const transferAction = (row: SalesChannelInventory): RowAction =>
+    ({ icon: ArrowRightLeft, label: t('transfer.submit'), run: () => transferDialog.show(row) });
 
-  const findProductRecordByBarcode = async (barcode: string) => {
-    const clean = barcode.trim();
-    if (!clean) return null;
+  const stockActions = (row: SalesChannelInventory): RowAction[] => [
+    viewAction(row),
+    adjustAction(row),
+    { icon: Pencil, label: t('rowActions.editSettings'), run: () => settingsDialog.show(row) },
+    transferAction(row),
+    { icon: Trash2, label: t('rowActions.deleteRecord'), run: () => deleteDialog.show([row]), destructive: true },
+  ];
 
-    // The server is the source of truth. The local ``products`` array can
-    // be partial (pagination, role scoping, deleted-since-load), so we
-    // always hit ``search_barcode/`` first and fall back to the local
-    // cache only if the API is unreachable — that way an outdated cache
-    // can never silently shadow the right answer.
+  const movementActions = (movement: InventoryMovement): RowAction[] => [
+    { icon: Eye, label: t('rowActions.viewDetails'), run: () => movementDialog.show(movement) },
+    ...(movement.status === 'PENDING'
+      ? [{ icon: CheckCircle2, label: t('complete.submit'), run: () => completeDialog.show(movement) }]
+      : []),
+  ];
+
+  /** Leaves a popup for what was chosen in it. */
+  const leaving = (dialog: { setOpen: (open: boolean) => void }, run: () => void) => () => {
+    dialog.setOpen(false);
+    run();
+  };
+
+  const [toDelete] = deleteDialog.data;
+  const deleteRows = async () => {
+    const rows = deleteDialog.data;
+    setDeleting(true);
     try {
-      const remoteProduct = await productService.searchByBarcode(clean);
-      if (remoteProduct) {
-        setProducts(prev =>
-          prev.some(p => p.id === remoteProduct.id) ? prev : [remoteProduct, ...prev]
-        );
-        return remoteProduct;
-      }
-    } catch {
-      // fall through to the local cache as a last resort
-    }
-
-    const localProduct = products.find(
-      p => (p.barcode || '').toLowerCase() === clean.toLowerCase()
-    );
-    return localProduct ?? null;
-  };
-
-  const openProductInventoryLookup = async (barcode: string) => {
-    const clean = barcode.trim();
-    if (!clean) {
-      inventoryBarcodeInputRef.current?.focus();
-      return;
-    }
-
-    setInventoryBarcodeLoading(true);
-    setInventoryBarcodeFeedback('');
-    try {
-      const product = await findProductRecordByBarcode(clean);
-      if (!product) {
-        setInventoryBarcodeFeedback(t('barcodeLookup.notFound', { barcode: clean }));
-        return;
-      }
-
-      setViewProductInventory(product);
-      setSearchQuery(product.barcode || product.name);
-      setChannelFilter('all');
-      setActiveTab('inventory');
-      setInventoryBarcodeQuery('');
-      setInventoryBarcodeFeedback(t('barcodeLookup.opened', { name: product.name }));
-    } catch (err) {
-      setInventoryBarcodeFeedback(extractErrorMessage(err));
-    } finally {
-      setInventoryBarcodeLoading(false);
-      window.setTimeout(() => inventoryBarcodeInputRef.current?.focus(), 120);
-    }
-  };
-
-  const handleInventoryBarcodeKeyDown = (
-    event: React.KeyboardEvent<HTMLInputElement>
-  ) => {
-    if (event.key !== 'Enter') return;
-    event.preventDefault();
-    void openProductInventoryLookup(inventoryBarcodeQuery);
-  };
-
-  // ── Bulk add/update + multi-select delete ────────────────────────────────
-  const openBulkDialog = () => {
-    setBulkChannel(preferredSalesChannelId);
-    setBulkRows([]);
-    setBulkSearch('');
-    setBulkAllQuantity('');
-    setBulkDialog(true);
-  };
-  const addBulkProduct = (p: ProductListItem) => {
-    setBulkRows(rows => {
-      if (rows.some(r => r.product === p.id)) return rows; // already in the list
-      return [
-        ...rows,
-        {
-          product: p.id,
-          product_name: p.name,
-          product_barcode: p.barcode,
-          product_image: p.image || p.image_url || null,
-          mode: 'add',
-          quantity: '',
-          minimum_quantity: '',
-          maximum_quantity: '',
-          bin_location: '',
-        },
-      ];
-    });
-    setBulkSearch('');
-  };
-  const setBulkRow = (i: number, patch: Partial<BulkRow>) =>
-    setBulkRows(rows => rows.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
-  const removeBulkRow = (i: number) =>
-    setBulkRows(rows => rows.filter((_, idx) => idx !== i));
-  const applyBulkAllResellProducts = () => {
-    const quantity = Number(bulkAllQuantity);
-    if (!Number.isFinite(quantity) || quantity <= 0) {
-      toast.error(t('bulk.positiveQty'));
-      return;
-    }
-    if (resellProducts.length === 0) {
-      toast.error(t('bulk.noResale'));
-      return;
-    }
-
-    const resellIds = new Set(resellProducts.map(product => product.id));
-    setBulkRows(rows => {
-      const existingByProduct = new Map(rows.map(row => [row.product, row]));
-      const resellRows = resellProducts.map(product => {
-        const existing = existingByProduct.get(product.id);
-        return {
-          product: product.id,
-          product_name: product.name,
-          product_barcode: product.barcode,
-          product_image: product.image || product.image_url || null,
-          minimum_quantity: existing?.minimum_quantity ?? '',
-          maximum_quantity: existing?.maximum_quantity ?? '',
-          bin_location: existing?.bin_location ?? '',
-          mode: 'add' as const,
-          quantity: String(quantity),
-        };
-      });
-      const manualRows = rows.filter(row => !resellIds.has(row.product));
-      return [...resellRows, ...manualRows];
-    });
-    toast.success(t('bulk.prepared', { count: resellProducts.length }));
-  };
-  const bulkSearchResults = useMemo(() => {
-    const q = bulkSearch.trim().toLowerCase();
-    if (!q) return [] as ProductListItem[];
-    const added = new Set(bulkRows.map(r => r.product));
-    return products
-      .filter(
-        p =>
-          !added.has(p.id) &&
-          ((p.name || '').toLowerCase().includes(q) ||
-            (p.barcode || '').toLowerCase().includes(q)),
-      )
-      .slice(0, 25);
-  }, [bulkSearch, products, bulkRows]);
-  const handleBulkScanEnter = () => {
-    const q = bulkSearch.trim().toLowerCase();
-    if (!q) return;
-    const exact = products.find(p => (p.barcode || '').toLowerCase() === q);
-    if (exact) {
-      addBulkProduct(exact);
-      return;
-    }
-    if (bulkSearchResults.length === 1) addBulkProduct(bulkSearchResults[0]);
-  };
-  const saveBulk = async () => {
-    const channelId = Number(bulkChannel);
-    if (!channelId) {
-      toast.error(t('bulk.pickChannel'));
-      return;
-    }
-    const items = bulkRows
-      .filter(r => r.quantity !== '' && !Number.isNaN(Number(r.quantity)))
-      .map(r => ({
-        sales_channel: channelId,
-        product: r.product,
-        mode: r.mode,
-        quantity: Number(r.quantity),
-        ...(r.minimum_quantity !== '' && !Number.isNaN(Number(r.minimum_quantity))
-          ? { minimum_quantity: Number(r.minimum_quantity) }
-          : {}),
-        ...(r.maximum_quantity !== '' && !Number.isNaN(Number(r.maximum_quantity))
-          ? { maximum_quantity: Number(r.maximum_quantity) }
-          : {}),
-        ...(r.bin_location.trim() ? { bin_location: r.bin_location.trim() } : {}),
-      }));
-    if (items.length === 0) {
-      toast.error(t('bulk.addAtLeastOne'));
-      return;
-    }
-    setBulkSaving(true);
-    try {
-      const res = await storeInventoryService.bulkUpsert(items);
-      toast.success(
-        t('bulk.saved', { count: res.total, created: res.created, updated: res.updated }),
-      );
-      setBulkDialog(false);
-      await fetchData();
-    } catch (err) {
-      toast.error(extractErrorMessage(err));
-    } finally {
-      setBulkSaving(false);
-    }
-  };
-  // Current on-hand for a product on the chosen bulk channel (null = not stocked).
-  const bulkRowCurrent = (productId: number): number | null => {
-    if (!bulkChannel) return null;
-    const inv = inventories.find(
-      i => i.sales_channel === Number(bulkChannel) && i.product === productId,
-    );
-    return inv ? inv.quantity : null;
-  };
-  // Resulting on-hand after applying the row's operation.
-  const bulkRowResult = (row: BulkRow): number => {
-    const cur = bulkRowCurrent(row.product) ?? 0;
-    const q = Number(row.quantity) || 0;
-    if (row.mode === 'add') return cur + q;
-    if (row.mode === 'subtract') return Math.max(0, cur - q);
-    return q;
-  };
-
-  const toggleInvSelected = (id: number) =>
-    setSelectedInvIds(prev => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  const bulkDeleteSelected = async () => {
-    if (selectedInvIds.size === 0) return;
-    setBulkDeleting(true);
-    try {
-      const res = await storeInventoryService.bulkDelete([...selectedInvIds]);
-      toast.success(t('bulk.deleted', { count: res.deleted }));
-      setSelectedInvIds(new Set());
-      await fetchData();
-    } catch (err) {
-      toast.error(extractErrorMessage(err));
-    } finally {
-      setBulkDeleting(false);
-    }
-  };
-
-  const openAddDialog = () => {
-    setAddForm({
-      sales_channel: preferredSalesChannelId,
-      product: '',
-      quantity: '',
-      minimum_quantity: '0',
-      maximum_quantity: '',
-      bin_location: '',
-    });
-    setAddProductSearch('');
-    setAddScanFeedback('');
-    setAddDialog(true);
-  };
-
-  const openAddDialogForProductChannel = (
-    product: ProductListItem,
-    salesChannelId: number
-  ) => {
-    setViewProductInventory(null);
-    setAddForm({
-      sales_channel: String(salesChannelId),
-      product: String(product.id),
-      quantity: '',
-      minimum_quantity: '0',
-      maximum_quantity: '',
-      bin_location: '',
-    });
-    setAddProductSearch(`${product.name}${product.barcode ? ` ${product.barcode}` : ''}`);
-    setAddScanFeedback(t('add.selectedFeedback', { name: product.name }));
-    setAddScanError(false);
-    setAddDialog(true);
-  };
-
-  const selectProductForAdd = (product: ProductListItem, feedback?: string) => {
-    setAddForm(prev => ({ ...prev, product: String(product.id) }));
-    setAddProductSearch(`${product.name}${product.barcode ? ` ${product.barcode}` : ''}`);
-    if (feedback) {
-      setAddScanFeedback(feedback);
-      setAddScanError(false);
-    }
-  };
-
-  const findProductByBarcode = async (barcode: string) => {
-    const clean = barcode.trim();
-    if (!clean) return;
-
-    const product = await findProductRecordByBarcode(clean);
-    if (product) {
-      selectProductForAdd(product, t('add.selectedFeedback', { name: product.name }));
-      return;
-    }
-
-    setAddScanFeedback(t('barcodeLookup.notFound', { barcode: clean }));
-    setAddScanError(true);
-  };
-
-  const handleAddBarcodeSubmit = async () => {
-    await findProductByBarcode(addProductSearch);
-  };
-
-  const handleAddInventory = async () => {
-    if (!addForm.sales_channel || !addForm.product || !addForm.quantity) return;
-    setActionLoading(true);
-    try {
-      const salesChannelId = Number(addForm.sales_channel);
-      const productId = Number(addForm.product);
-      const quantity = Number(addForm.quantity) || 0;
-      const existing = inventories.find(
-        inv => inv.sales_channel === salesChannelId && inv.product === productId
-      );
-
-      if (existing) {
-        const result = await storeInventoryService.adjustStock(existing.id, {
-          quantity_change: quantity,
-          movement_type: 'ADJUSTMENT_IN',
-          notes:
-            addForm.bin_location || addForm.minimum_quantity !== '0'
-              ? `Stock added from quick add. Bin: ${addForm.bin_location || 'unchanged'}`
-              : 'Stock added from quick add.',
-        });
-        showSuccess(t('add.addedToExisting', { qty: result.new_quantity }));
+      if (rows.length === 1) {
+        await storeInventoryService.deleteStoreInventory(rows[0].id);
+        toast.success(t('delete.success', { name: rows[0].product_name }));
       } else {
-        await storeInventoryService.createStoreInventory({
-          sales_channel: salesChannelId,
-          product: productId,
-          quantity,
-          minimum_quantity: Number(addForm.minimum_quantity) || 0,
-          maximum_quantity: addForm.maximum_quantity
-            ? Number(addForm.maximum_quantity)
-            : null,
-          bin_location: addForm.bin_location,
-        });
-        showSuccess(t('add.created'));
+        const { deleted } = await storeInventoryService.bulkDelete(rows.map(row => row.id));
+        toast.success(t('bulk.deleted', { count: deleted }));
       }
-      setAddDialog(false);
-      await fetchData();
-    } catch (err) {
-      showError(extractErrorMessage(err));
+      deleteDialog.setOpen(false);
+      selection.clear();
+      void fetchData();
+    } catch (cause) {
+      toast.error(apiErrorMessage(cause));
     } finally {
-      setActionLoading(false);
+      setDeleting(false);
     }
   };
 
-  const openAdjustDialog = (inv: SalesChannelInventory) => {
-    setAdjustTarget(inv);
-    setAdjustForm({
-      quantity_change: '',
-      movement_type: 'ADJUSTMENT_IN',
-      notes: '',
-    });
-    setAdjustDialog(true);
-  };
+  const loadError = error !== null && (
+    <div className="rounded-xl border border-destructive/30">
+      <ListError message={error} onRetry={() => void fetchData()} />
+    </div>
+  );
 
-  const handleAdjustStock = async () => {
-    if (!adjustTarget || !adjustForm.quantity_change) return;
-    setActionLoading(true);
-    try {
-      const result = await storeInventoryService.adjustStock(adjustTarget.id, {
-        quantity_change: Number(adjustForm.quantity_change),
-        movement_type: adjustForm.movement_type,
-        notes: adjustForm.notes,
-      });
-      setAdjustDialog(false);
-      showSuccess(
-        t('adjust.success', {
-          qty: result.new_quantity,
-          reference: result.movement_reference,
-        })
-      );
-      await fetchData();
-    } catch (err) {
-      showError(extractErrorMessage(err));
-    } finally {
-      setActionLoading(false);
-    }
-  };
-
-  const openEditDialog = (inv: SalesChannelInventory) => {
-    setEditTarget(inv);
-    setEditForm({
-      minimum_quantity: String(inv.minimum_quantity),
-      maximum_quantity:
-        inv.maximum_quantity === null || inv.maximum_quantity === undefined
-          ? ''
-          : String(inv.maximum_quantity),
-      bin_location: inv.bin_location || '',
-    });
-    setEditDialog(true);
-  };
-
-  const handleEditInventory = async () => {
-    if (!editTarget) return;
-    setActionLoading(true);
-    try {
-      await storeInventoryService.updateStoreInventory(editTarget.id, {
-        minimum_quantity: Number(editForm.minimum_quantity) || 0,
-        maximum_quantity: editForm.maximum_quantity
-          ? Number(editForm.maximum_quantity)
-          : null,
-        bin_location: editForm.bin_location,
-      });
-      setEditDialog(false);
-      showSuccess(t('edit.success'));
-      await fetchData();
-    } catch (err) {
-      showError(extractErrorMessage(err));
-    } finally {
-      setActionLoading(false);
-    }
-  };
-
-  const openDeleteDialog = (inv: SalesChannelInventory) => {
-    setDeleteTarget(inv);
-    setDeleteDialog(true);
-  };
-
-  const handleDeleteInventory = async () => {
-    if (!deleteTarget) return;
-    setActionLoading(true);
-    try {
-      await storeInventoryService.deleteStoreInventory(deleteTarget.id);
-      setDeleteDialog(false);
-      showSuccess(
-        t('delete.success', { name: deleteTarget.product_name })
-      );
-      await fetchData();
-    } catch (err) {
-      showError(extractErrorMessage(err));
-    } finally {
-      setActionLoading(false);
-    }
-  };
-
-  const openTransferDialog = (inv?: SalesChannelInventory) => {
-    setTransferForm({
-      source_channel: inv ? String(inv.sales_channel) : '',
-      destination_channel: '',
-      product: inv ? String(inv.product) : '',
-      quantity: '',
-      notes: '',
-    });
-    setTransferDialog(true);
-  };
-
-  const handleSwapTransferChannels = () => {
-    if (!transferForm.source_channel || !transferForm.destination_channel) return;
-
-    const nextSource = transferForm.destination_channel;
-    const selectedProductHasStockInNextSource =
-      transferForm.product &&
-      inventories.some(
-        inv =>
-          inv.sales_channel === Number(nextSource) &&
-          inv.product === Number(transferForm.product) &&
-          inv.available_quantity > 0
-      );
-
-    setTransferForm({
-      ...transferForm,
-      source_channel: nextSource,
-      destination_channel: transferForm.source_channel,
-      product: selectedProductHasStockInNextSource ? transferForm.product : '',
-      quantity: selectedProductHasStockInNextSource ? transferForm.quantity : '',
-    });
-  };
-
-  const handleTransfer = async () => {
-    if (
-      !transferForm.source_channel ||
-      !transferForm.destination_channel ||
-      !transferForm.product ||
-      !transferForm.quantity
-    )
-      return;
-    if (transferForm.source_channel === transferForm.destination_channel) {
-      showError(t('transfer.sameChannel'));
-      return;
-    }
-    if (!transferSelectedInventory) {
-      showError(t('transfer.noStock'));
-      return;
-    }
-    if (Number(transferForm.quantity) > transferSelectedInventory.available_quantity) {
-      showError(t('transfer.overAvailable'));
-      return;
-    }
-    setActionLoading(true);
-    try {
-      const result = await inventoryMovementService.createTransfer({
-        source_channel: Number(transferForm.source_channel),
-        destination_channel: Number(transferForm.destination_channel),
-        product: Number(transferForm.product),
-        quantity: Number(transferForm.quantity),
-        notes: transferForm.notes,
-      });
-      setTransferDialog(false);
-      showSuccess(
-        result.transfer_in_reference
-          ? t('transfer.createdWithIn', {
-              outRef: result.transfer_out_reference,
-              inRef: result.transfer_in_reference,
-            })
-          : t('transfer.created', { outRef: result.transfer_out_reference })
-      );
-      await fetchData();
-    } catch (err) {
-      showError(extractErrorMessage(err));
-    } finally {
-      setActionLoading(false);
-    }
-  };
-
-  const openMovementDialog = () => {
-    setMovementForm({
-      sales_channel: '',
-      product: '',
-      movement_type: 'PURCHASE',
-      quantity: '',
-      unit_cost: '',
-      notes: '',
-    });
-    setMovementDialog(true);
-  };
-
-  const handleRecordMovement = async () => {
-    if (
-      !movementForm.sales_channel ||
-      !movementForm.product ||
-      !movementForm.quantity
-    )
-      return;
-    setActionLoading(true);
-    try {
-      const result = await inventoryMovementService.createMovement({
-        sales_channel: Number(movementForm.sales_channel),
-        product: Number(movementForm.product),
-        movement_type: movementForm.movement_type,
-        quantity: Number(movementForm.quantity),
-        unit_cost: movementForm.unit_cost
-          ? Number(movementForm.unit_cost)
-          : undefined,
-        notes: movementForm.notes,
-      });
-      setMovementDialog(false);
-      showSuccess(t('movementForm.success', { reference: result.reference_number }));
-      await fetchData();
-    } catch (err) {
-      showError(extractErrorMessage(err));
-    } finally {
-      setActionLoading(false);
-    }
-  };
-
-  const openCompleteDialog = (mov: InventoryMovement) => {
-    setCompleteTarget(mov);
-    setCompleteNotes('');
-    setCompleteDialog(true);
-  };
-
-  const handleCompleteMovement = async () => {
-    if (!completeTarget) return;
-    setActionLoading(true);
-    try {
-      await inventoryMovementService.completeMovement(
-        completeTarget.id,
-        completeNotes || undefined
-      );
-      setCompleteDialog(false);
-      showSuccess(t('complete.success', { reference: completeTarget.reference_number }));
-      await fetchData();
-    } catch (err) {
-      showError(extractErrorMessage(err));
-    } finally {
-      setActionLoading(false);
-    }
-  };
-
-  // ── Render ──────────────────────────────────────────────────────────────
-  if (isLoading) {
+  if (!loaded) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-      </div>
+      <Page>
+        {loadError || (
+          <>
+            <Skeleton className="h-14" />
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              {[0, 1, 2, 3].map(card => <Skeleton key={card} className="h-24" />)}
+            </div>
+            <Skeleton className="h-96" />
+          </>
+        )}
+      </Page>
     );
   }
 
-  if (error) {
-    return (
-      <div className="flex flex-col items-center justify-center h-64 gap-4">
-        <AlertTriangle className="h-10 w-10 text-destructive" />
-        <p className="text-destructive text-sm">{error}</p>
-        <Button variant="outline" onClick={fetchData}>
-          <RefreshCw className="h-4 w-4 mr-2" /> {t('common:actions.retry')}
-        </Button>
-      </div>
-    );
-  }
+  const restockButton = (row: SalesChannelInventory) => (
+    <Button variant="outline" size="sm" icon={PackagePlus} className="max-lg:h-10" onClick={() => adjustDialog.show(row)}>
+      {t('lowStock.restock')}
+    </Button>
+  );
+
+  const all = { value: 'all', label: t('common:states.all') };
 
   return (
-    <div className="space-y-6 p-2">
-      {/* ── Header ─────────────────────────────────────────────────────── */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">{t('header.title')}</h1>
-          <p className="text-muted-foreground text-sm">
-            {t('header.subtitle')}
-          </p>
+    <Page>
+      <PageHeader title={t('header.title')} subtitle={t('header.subtitle')}>
+        <Button variant="outline" icon={RefreshCw} loading={isLoading} onClick={() => void fetchData()}>
+          {t('common:actions.refresh')}
+        </Button>
+        <Button variant="outline" icon={ArrowUpDown} onClick={() => recordDialog.show(null)}>
+          {t('movementForm.title')}
+        </Button>
+        <Button variant="outline" icon={ArrowRightLeft} onClick={() => transferDialog.show(null)}>
+          {t('transfer.submit')}
+        </Button>
+        <Button variant="outline" icon={PackagePlus} onClick={() => bulkDialog.show(usualChannel())}>
+          {t('header.bulkAdd')}
+        </Button>
+        <Button icon={Plus} onClick={openAdd}>{t('add.title')}</Button>
+      </PageHeader>
+
+      {loadError}
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatCard icon={Package} label={t('stats.totalSkus')} value={formatQty(totals.products)} />
+        <StatCard icon={BarChart3} label={t('stats.totalQuantity')} value={formatQty(totals.quantity)} />
+        <button type="button" className="rounded-xl text-left" onClick={() => showStock('low')}>
+          <StatCard
+            icon={AlertTriangle}
+            label={t('stats.lowStockItems')}
+            value={formatQty(totals.low)}
+            tone={totals.low > 0 ? 'warning' : 'default'}
+            className="h-full transition-colors hover:bg-muted/40"
+          />
+        </button>
+        <button type="button" className="rounded-xl text-left" onClick={() => showStock('out')}>
+          <StatCard
+            icon={XCircle}
+            label={t('stockStatus.out')}
+            value={formatQty(totals.out)}
+            tone={totals.out > 0 ? 'danger' : 'default'}
+            className="h-full transition-colors hover:bg-muted/40"
+          />
+        </button>
+      </div>
+
+      <div className="flex flex-col gap-3 rounded-xl border bg-card p-3 shadow-xs sm:p-4 lg:flex-row lg:items-center lg:justify-between">
+        <div className="min-w-0">
+          <h2 className="text-sm font-semibold">{t('barcodeLookup.title')}</h2>
+          <p className="text-sm text-muted-foreground">{t('barcodeLookup.description')}</p>
         </div>
-        <div className="flex items-center gap-2 flex-wrap">
-          <Button size="sm" onClick={openAddDialog}>
-            <Plus className="h-4 w-4 mr-1.5" /> {t('header.addStock')}
-          </Button>
-          <Button size="sm" variant="outline" onClick={openBulkDialog}>
-            <PackagePlus className="h-4 w-4 mr-1.5" /> {t('header.bulkAdd')}
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => openTransferDialog()}
-          >
-            <ArrowRightLeft className="h-4 w-4 mr-1.5" /> {t('header.transfer')}
-          </Button>
-          <Button size="sm" variant="outline" onClick={openMovementDialog}>
-            <ArrowUpDown className="h-4 w-4 mr-1.5" /> {t('header.recordMovement')}
-          </Button>
-          <Button variant="ghost" size="sm" onClick={fetchData}>
-            <RefreshCw className="h-4 w-4" />
-          </Button>
+        <div className="space-y-1.5 lg:w-[28rem] lg:shrink-0">
+          <div className="flex gap-2">
+            {/* Read-only while it searches: a disabled field would lose the focus the scanner needs. */}
+            <SearchInput
+              ref={barcodeInputRef}
+              value={barcode}
+              onChange={setBarcode}
+              onKeyDown={onEnterKey(() => void openScannedProduct())}
+              placeholder={t('barcodeLookup.placeholder')}
+              readOnly={barcodeLoading}
+              inputClassName="max-sm:h-10"
+            />
+            <Button
+              icon={Eye}
+              loading={barcodeLoading}
+              className="max-sm:h-10"
+              disabled={!barcode.trim()}
+              onClick={() => void openScannedProduct()}
+            >
+              {t('barcodeLookup.showStock')}
+            </Button>
+          </div>
+          {barcodeError && <p role="alert" className="text-xs text-destructive">{barcodeError}</p>}
         </div>
       </div>
 
-      {/* ── Summary cards ──────────────────────────────────────────────── */}
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <Card className="p-4 flex items-start gap-3">
-              <div className="p-2 rounded-md bg-primary/10">
-                <Package className="h-5 w-5 text-primary" />
-              </div>
-              <div>
-                <p className="text-sm text-muted-foreground">{t('stats.totalSkus')}</p>
-                <p className="text-2xl font-semibold">{totalProducts}</p>
-              </div>
-            </Card>
-            <Card className="p-4 flex items-start gap-3">
-              <div className="p-2 rounded-md bg-blue-500/10">
-                <BarChart3 className="h-5 w-5 text-blue-500" />
-              </div>
-              <div>
-                <p className="text-sm text-muted-foreground">{t('stats.totalQuantity')}</p>
-                <p className="text-2xl font-semibold">
-                  {totalQty.toLocaleString()}
-                </p>
-              </div>
-            </Card>
-            <Card
-              className="p-4 flex items-start gap-3 cursor-pointer hover:shadow-md transition-shadow"
-              onClick={() => {
-                setStockFilter('low');
-                setActiveTab('inventory');
-              }}
-            >
-              <div className="p-2 rounded-md bg-amber-500/10">
-                <AlertTriangle className="h-5 w-5 text-amber-500" />
-              </div>
-              <div>
-                <p className="text-sm text-muted-foreground">{t('stats.lowStockItems')}</p>
-                <p className="text-2xl font-semibold">{lowStock.length}</p>
-              </div>
-            </Card>
-            <Card
-              className="p-4 flex items-start gap-3 cursor-pointer hover:shadow-md transition-shadow"
-              onClick={() => {
-                setStockFilter('out');
-                setActiveTab('inventory');
-              }}
-            >
-              <div className="p-2 rounded-md bg-red-500/10">
-                <XCircle className="h-5 w-5 text-red-500" />
-              </div>
-              <div>
-                <p className="text-sm text-muted-foreground">{t('stats.outOfStock')}</p>
-                <p className="text-2xl font-semibold">{outOfStock}</p>
-              </div>
-            </Card>
-          </div>
+      <Tabs value={activeTab} onValueChange={value => setActiveTab(value as InventoryTab)} className="gap-4">
+        <TabsList className="h-auto w-full justify-start overflow-x-auto xl:w-fit">
+          <TabsTrigger value="inventory" className="h-9 px-3">{t('tabs.stockLevels')}</TabsTrigger>
+          <TabsTrigger value="packs" className="h-9 px-3">{t('tabs.packs', { total: formatQty(packRows.length) })}</TabsTrigger>
+          <TabsTrigger value="movements" className="h-9 px-3">
+            {t('tabs.movements', { total: formatQty(summary?.total_movements ?? movements.length) })}
+          </TabsTrigger>
+          <TabsTrigger value="low-stock" className="h-9 px-3">{t('tabs.lowStock', { total: formatQty(totals.low) })}</TabsTrigger>
+          <TabsTrigger value="daily-out" className="h-9 px-3">{t('tabs.dailyOut')}</TabsTrigger>
+          <TabsTrigger value="demand" className="h-9 px-3">{t('tabs.demand')}</TabsTrigger>
+        </TabsList>
 
-          <Card className="p-4">
-            <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-              <div className="min-w-0">
-                <p className="text-sm font-semibold">{t('barcodeLookup.title')}</p>
-                <p className="text-xs text-muted-foreground">
-                  {t('barcodeLookup.description')}
-                </p>
-              </div>
-              <div className="flex w-full flex-col gap-2 sm:flex-row lg:max-w-2xl">
-                <div className="relative flex-1">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    ref={inventoryBarcodeInputRef}
-                    className="pl-9"
-                    value={inventoryBarcodeQuery}
-                    onChange={e => setInventoryBarcodeQuery(e.target.value)}
-                    onKeyDown={handleInventoryBarcodeKeyDown}
-                    placeholder={t('barcodeLookup.placeholder')}
-                    disabled={inventoryBarcodeLoading}
+        {tabFilters.length > 0 && (
+          <div className="grid grid-cols-2 items-end gap-3 md:grid-cols-4 2xl:grid-cols-8">
+            <FormField label={t('common:actions.search')} className="col-span-2">
+              {id => (
+                <SearchInput
+                  id={id}
+                  value={filters.search}
+                  onChange={search => changeFilters({ search })}
+                  placeholder={t('filters.searchPlaceholder')}
+                />
+              )}
+            </FormField>
+            <ChannelField
+              className="max-md:col-span-2"
+              label={t('fields.channel')}
+              value={filters.channel}
+              onChange={channel => changeFilters({ channel })}
+              options={channelFilter}
+            />
+            {activeTab === 'inventory' && (
+              <FormField label={t('filters.stockStatus')} className="max-md:col-span-2">
+                {id => (
+                  <ChoiceSelect
+                    id={id}
+                    value={filters.stock}
+                    onChange={stock => changeFilters({ stock })}
+                    options={[
+                      all,
+                      { value: 'ok', label: t('stockStatus.inStock') },
+                      { value: 'low', label: t('stockStatus.low') },
+                      { value: 'out', label: t('stockStatus.out') },
+                    ]}
                   />
-                </div>
-                <Button
-                  type="button"
-                  onClick={() => void openProductInventoryLookup(inventoryBarcodeQuery)}
-                  disabled={inventoryBarcodeLoading || !inventoryBarcodeQuery.trim()}
-                >
-                  {inventoryBarcodeLoading ? (
-                    <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />
-                  ) : (
-                    <Eye className="h-4 w-4 mr-1.5" />
-                  )}
-                  {t('barcodeLookup.showStock')}
-                </Button>
-              </div>
-            </div>
-            {inventoryBarcodeFeedback && (
-              <p className="mt-2 text-xs text-muted-foreground">
-                {inventoryBarcodeFeedback}
-              </p>
+                )}
+              </FormField>
             )}
-          </Card>
-
-      {/* ── Tabs ───────────────────────────────────────────────────────── */}
-      <Tabs
-        value={activeTab}
-        onValueChange={value =>
-          setActiveTab(value as InventoryTab)
-        }
-      >
-        <div className="-mx-1 overflow-x-auto px-1 pb-1">
-          <TabsList className="w-max">
-            <TabsTrigger value="inventory">
-              <Package className="h-4 w-4 mr-1.5" /> {t('tabs.stockLevels')}
-            </TabsTrigger>
-            <TabsTrigger value="packs">
-              <PackageCheck className="h-4 w-4 mr-1.5" />{' '}
-              {t('tabs.packs', { total: packAvailabilityRows.length })}
-            </TabsTrigger>
-            <TabsTrigger value="movements">
-              <ArrowUpDown className="h-4 w-4 mr-1.5" />{' '}
-              {t('tabs.movements', { total: summary?.total_movements ?? movements.length })}
-            </TabsTrigger>
-            <TabsTrigger value="low-stock">
-              <AlertTriangle className="h-4 w-4 mr-1.5" />{' '}
-              {t('tabs.lowStock', { total: lowStock.length })}
-            </TabsTrigger>
-            <TabsTrigger value="daily-out">
-              <TrendingDown className="h-4 w-4 mr-1.5" /> {t('tabs.dailyOut')}
-            </TabsTrigger>
-            <TabsTrigger value="demand">
-              <BarChart3 className="h-4 w-4 mr-1.5" /> {t('tabs.demand')}
-            </TabsTrigger>
-          </TabsList>
-        </div>
-
-        {/* ── Filters (shared row) ─────────────────────────────────────── */}
-        <div className="flex flex-wrap items-end gap-3 mt-4">
-          <div className="flex-1 min-w-[200px] max-w-sm">
-            <Label className="text-xs text-muted-foreground mb-1 block">
-              {t('common:actions.search')}
-            </Label>
-            <div className="relative">
-              <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-              <Input
-                placeholder={t('filters.searchPlaceholder')}
-                className="pl-9"
-                value={searchQuery}
-                onChange={e => setSearchQuery(e.target.value)}
-              />
-            </div>
-          </div>
-
-          <div className="w-[180px]">
-            <Label className="text-xs text-muted-foreground mb-1 block">
-              {t('fields.channel')}
-            </Label>
-            <Select value={channelFilter} onValueChange={setChannelFilter}>
-              <SelectTrigger>
-                <SelectValue placeholder={t('filters.allChannels')} />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">{t('filters.allChannels')}</SelectItem>
-                {channels.map(ch => (
-                  <SelectItem key={ch.id} value={String(ch.id)}>
-                    {ch.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          <TabFilters
-            activeTab={activeTab}
-            stockFilter={stockFilter}
-            setStockFilter={setStockFilter}
-            movementTypeFilter={movementTypeFilter}
-            setMovementTypeFilter={setMovementTypeFilter}
-            movementStatusFilter={movementStatusFilter}
-            setMovementStatusFilter={setMovementStatusFilter}
-            movementDateFrom={movementDateFrom}
-            setMovementDateFrom={setMovementDateFrom}
-            movementDateTo={movementDateTo}
-            setMovementDateTo={setMovementDateTo}
-          />
-
-          {hasActiveFilters(
-            searchQuery,
-            channelFilter,
-            stockFilter,
-            movementTypeFilter,
-            movementStatusFilter
-          ) && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                setSearchQuery('');
-                setChannelFilter('all');
-                setStockFilter('all');
-                setMovementTypeFilter('all');
-                setMovementStatusFilter('all');
-              }}
-            >
-              <Filter className="h-4 w-4 mr-1" /> {t('filters.clear')}
-            </Button>
-          )}
-        </div>
-
-        {/* ── TAB: Stock Levels ────────────────────────────────────────── */}
-        <TabsContent value="inventory" className="mt-4 space-y-4">
-          {selectedInvIds.size > 0 && (
-            <div className="flex items-center justify-between rounded-md border bg-muted/40 px-3 py-2">
-              <span className="text-sm font-medium">
-                {t('stockTable.selected', { count: selectedInvIds.size })}
-              </span>
-              <div className="flex gap-2">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => setSelectedInvIds(new Set())}
-                >
-                  {t('stockTable.clear')}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="destructive"
-                  onClick={bulkDeleteSelected}
-                  disabled={bulkDeleting}
-                >
-                  {bulkDeleting ? (
-                    <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />
-                  ) : (
-                    <Trash2 className="h-4 w-4 mr-1.5" />
+            {activeTab === 'movements' && (
+              <>
+                <FormField label={t('common:fields.type')}>
+                  {id => (
+                    <ChoiceSelect
+                      id={id}
+                      value={filters.movementType}
+                      onChange={movementType => changeFilters({ movementType })}
+                      options={[
+                        { value: 'all', label: t('filters.allTypes') },
+                        ...keysOf(MOVEMENT_TYPES).map(type => ({ value: type, label: t(`movementTypes.${type}`) })),
+                      ]}
+                    />
                   )}
-                  {t('stockTable.deleteSelected')}
-                </Button>
-              </div>
-            </div>
-          )}
-          <Card>
+                </FormField>
+                <FormField label={t('common:fields.status')}>
+                  {id => (
+                    <ChoiceSelect
+                      id={id}
+                      value={filters.movementStatus}
+                      onChange={movementStatus => changeFilters({ movementStatus })}
+                      options={[
+                        all,
+                        ...keysOf(MOVEMENT_STATUSES).map(status => ({ value: status, label: t(`movementStatus.${status}`) })),
+                      ]}
+                    />
+                  )}
+                </FormField>
+                <FormField label={t('filters.fromDate')}>
+                  {id => (
+                    <Input id={id} type="date" value={filters.from} onChange={event => changeFilters({ from: event.target.value })} />
+                  )}
+                </FormField>
+                <FormField label={t('filters.toDate')}>
+                  {id => (
+                    <Input id={id} type="date" value={filters.to} onChange={event => changeFilters({ to: event.target.value })} />
+                  )}
+                </FormField>
+              </>
+            )}
+            {onClearFilters && (
+              <Button variant="ghost" icon={X} className="justify-self-start" onClick={onClearFilters}>
+                {t('common:actions.clearFilters')}
+              </Button>
+            )}
+          </div>
+        )}
+
+        <TabsContent value="inventory">
+          <ListPanel
+            paging={stockPages.paging}
+            onClearFilters={onClearFilters}
+            empty={(
+              <ListMessage icon={Package} title={t('stockTable.empty')}>
+                <Button variant="outline" icon={Plus} onClick={openAdd}>{t('stockTable.addFirst')}</Button>
+              </ListMessage>
+            )}
+            cards={stockPages.pageRows.map(row => (
+              <li key={row.id} className="flex items-start gap-3 p-3">
+                <RowCheckbox selection={selection} id={row.id} name={row.product_name} />
+                <div className="min-w-0 flex-1 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <TwoLines
+                      title={row.product_name}
+                      note={[row.sales_channel_name, row.product_barcode].filter(Boolean).join(' · ')}
+                    />
+                    <RowMenu name={row.product_name} actions={stockActions(row)} />
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 text-sm">
+                    <InfoItem label={t('fields.qty')}>{formatQty(row.quantity)}</InfoItem>
+                    <InfoItem label={t('fields.reserved')}>{formatQty(row.reserved_quantity)}</InfoItem>
+                    <InfoItem label={t('fields.available')}>{formatQty(row.available_quantity)}</InfoItem>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                    <StockChip row={row} />
+                    {row.bin_location}
+                  </div>
+                </div>
+              </li>
+            ))}
+          >
             <Table>
               <TableHeader>
-                <TableRow>
-                  <TableHead className="w-10">
-                    <input
-                      type="checkbox"
-                      className="h-4 w-4 cursor-pointer align-middle"
-                      aria-label={t('stockTable.selectAllPage')}
-                      checked={
-                        paginatedInventories.length > 0 &&
-                        paginatedInventories.every(i => selectedInvIds.has(i.id))
-                      }
-                      onChange={e => {
-                        const pageIds = paginatedInventories.map(i => i.id);
-                        setSelectedInvIds(prev => {
-                          const next = new Set(prev);
-                          if (e.target.checked) pageIds.forEach(id => next.add(id));
-                          else pageIds.forEach(id => next.delete(id));
-                          return next;
-                        });
-                      }}
-                    />
-                  </TableHead>
+                <TableRow className="bg-muted/30">
+                  <TableHead className="w-10 pl-4"><PageCheckbox selection={selection} /></TableHead>
                   <TableHead>{t('fields.product')}</TableHead>
                   <TableHead>{t('fields.channel')}</TableHead>
                   <TableHead className="text-right">{t('fields.qty')}</TableHead>
@@ -2391,2236 +2515,356 @@ export default function InventoryPage() {
                   <TableHead className="text-right">{t('fields.available')}</TableHead>
                   <TableHead>{t('fields.bin')}</TableHead>
                   <TableHead>{t('common:fields.status')}</TableHead>
-                  <TableHead className="w-10" />
+                  <TableHead><span className="sr-only">{t('common:fields.actions')}</span></TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {filteredInventories.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={9} className="text-center py-12">
-                      {searchQuery || channelFilter !== 'all' || stockFilter !== 'all' ? (
-                        <div className="flex flex-col items-center gap-2 text-muted-foreground">
-                          <Filter className="h-10 w-10 opacity-30" />
-                          <p className="text-sm font-medium">{t('stockTable.noMatch')}</p>
-                          <p className="text-xs">{t('stockTable.noMatchHint')}</p>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="mt-1"
-                            onClick={() => {
-                              setSearchQuery('');
-                              setChannelFilter('all');
-                              setStockFilter('all');
-                            }}
-                          >
-                            <Filter className="h-4 w-4 mr-1" /> {t('common:actions.clearFilters')}
-                          </Button>
-                        </div>
-                      ) : (
-                        <div className="flex flex-col items-center gap-2 text-muted-foreground">
-                          <Package className="h-10 w-10 opacity-30" />
-                          <p className="text-sm">{t('stockTable.empty')}</p>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="mt-1"
-                            onClick={openAddDialog}
-                          >
-                            <Plus className="h-4 w-4 mr-1" /> {t('stockTable.addFirst')}
-                          </Button>
-                        </div>
-                      )}
+                {stockPages.pageRows.map(row => (
+                  <TableRow key={row.id} data-state={selection.has(row.id) ? 'selected' : undefined}>
+                    <TableCell className="pl-4">
+                      <RowCheckbox selection={selection} id={row.id} name={row.product_name} />
                     </TableCell>
+                    <TableCell className="whitespace-normal">
+                      <TwoLines title={row.product_name} note={row.product_barcode} />
+                    </TableCell>
+                    <TableCell className="whitespace-normal">
+                      <TwoLines title={row.sales_channel_name} note={row.sales_channel_code} />
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">{formatQty(row.quantity)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{formatQty(row.reserved_quantity)}</TableCell>
+                    <TableCell className="text-right font-semibold tabular-nums">{formatQty(row.available_quantity)}</TableCell>
+                    <TableCell>{row.bin_location || '—'}</TableCell>
+                    <TableCell><StockChip row={row} /></TableCell>
+                    <TableCell className="text-right"><RowMenu name={row.product_name} actions={stockActions(row)} /></TableCell>
                   </TableRow>
-                ) : (
-                  paginatedInventories.map(inv => (
-                    <TableRow
-                      key={inv.id}
-                      className="group"
-                      data-state={selectedInvIds.has(inv.id) ? 'selected' : undefined}
-                    >
-                      <TableCell className="w-10">
-                        <input
-                          type="checkbox"
-                          className="h-4 w-4 cursor-pointer align-middle"
-                          checked={selectedInvIds.has(inv.id)}
-                          onChange={() => toggleInvSelected(inv.id)}
-                          aria-label={t('stockTable.selectRow', { name: inv.product_name })}
-                        />
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex flex-col">
-                          <span className="font-medium text-sm">
-                            {inv.product_name}
-                          </span>
-                          <span className="text-xs text-muted-foreground">
-                            {inv.product_barcode}
-                          </span>
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <span className="text-sm">
-                          {inv.sales_channel_name}
-                        </span>
-                        <span className="block text-xs text-muted-foreground">
-                          {inv.sales_channel_code ?? ''}
-                        </span>
-                      </TableCell>
-                      <TableCell className="text-right font-mono text-sm">
-                        {inv.quantity}
-                      </TableCell>
-                      <TableCell className="text-right font-mono text-sm">
-                        {inv.reserved_quantity}
-                      </TableCell>
-                      <TableCell className="text-right font-mono text-sm font-semibold">
-                        {inv.available_quantity}
-                      </TableCell>
-                      <TableCell className="text-sm">
-                        {inv.bin_location || '—'}
-                      </TableCell>
-                      <TableCell>{stockStatusBadge(inv)}</TableCell>
-                      <TableCell>
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="h-8 w-8"
-                            >
-                              <MoreVertical className="h-4 w-4" />
-                            </Button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end">
-                            <DropdownMenuLabel>{t('common:fields.actions')}</DropdownMenuLabel>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuItem
-                              onClick={() => setViewInventory(inv)}
-                            >
-                              <Eye className="h-4 w-4 mr-2" /> {t('rowActions.viewDetails')}
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              onClick={() => openAdjustDialog(inv)}
-                            >
-                              <PackagePlus className="h-4 w-4 mr-2" /> {t('rowActions.adjustStock')}
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              onClick={() => openEditDialog(inv)}
-                            >
-                              <Pencil className="h-4 w-4 mr-2" /> {t('rowActions.editSettings')}
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              onClick={() => openTransferDialog(inv)}
-                            >
-                              <ArrowRightLeft className="h-4 w-4 mr-2" />{' '}
-                              {t('rowActions.transfer')}
-                            </DropdownMenuItem>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuItem
-                              className="text-destructive"
-                              onClick={() => openDeleteDialog(inv)}
-                            >
-                              <Trash2 className="h-4 w-4 mr-2" /> {t('rowActions.deleteRecord')}
-                            </DropdownMenuItem>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      </TableCell>
-                    </TableRow>
-                  ))
-                )}
+                ))}
               </TableBody>
             </Table>
-
-            {/* Pagination footer — only when there's at least one row in the
-                filtered set, otherwise the empty-state already explains it. */}
-            {filteredInventories.length > 0 && (
-              <div className="flex flex-col gap-3 border-t px-3 py-3 text-xs sm:flex-row sm:items-center sm:justify-between">
-                <div className="text-muted-foreground tabular-nums">
-                  <Trans
-                    t={t}
-                    i18nKey="pagination.showingRows"
-                    values={{
-                      from: (safeInventoryPage - 1) * inventoryPageSize + 1,
-                      to: Math.min(safeInventoryPage * inventoryPageSize, filteredInventories.length),
-                      total: filteredInventories.length,
-                    }}
-                    components={{ b: <span className="font-medium text-foreground" /> }}
-                  />
-                </div>
-                <div className="flex flex-wrap items-center gap-3">
-                  <div className="flex items-center gap-1.5">
-                    <Label className="text-xs text-muted-foreground">{t('common:pagination.rowsPerPage')}</Label>
-                    <Select
-                      value={String(inventoryPageSize)}
-                      onValueChange={v => setInventoryPageSize(Number(v))}
-                    >
-                      <SelectTrigger className="h-8 w-[70px]">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {[10, 25, 50, 100, 200].map(n => (
-                          <SelectItem key={n} value={String(n)}>{n}</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="h-8 px-2"
-                      disabled={safeInventoryPage <= 1}
-                      onClick={() => setInventoryPage(p => Math.max(1, p - 1))}
-                    >
-                      {t('pagination.prev')}
-                    </Button>
-                    <span className="px-2 tabular-nums text-muted-foreground">
-                      <Trans
-                        t={t}
-                        i18nKey="pagination.page"
-                        values={{ page: safeInventoryPage, pages: inventoryTotalPages }}
-                        components={{ b: <span className="font-medium text-foreground" /> }}
-                      />
-                    </span>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="h-8 px-2"
-                      disabled={safeInventoryPage >= inventoryTotalPages}
-                      onClick={() => setInventoryPage(p => Math.min(inventoryTotalPages, p + 1))}
-                    >
-                      {t('pagination.next')}
-                    </Button>
-                  </div>
-                </div>
-              </div>
-            )}
-          </Card>
+          </ListPanel>
+          <SelectionBar count={selection.count} busy={deleting} onClear={selection.clear}>
+            <Button
+              size="sm"
+              variant="destructive"
+              icon={Trash2}
+              disabled={deleting}
+              onClick={() => deleteDialog.show(stockPages.pageRows.filter(row => selection.has(row.id)))}
+            >
+              {t('common:actions.delete')}
+            </Button>
+          </SelectionBar>
         </TabsContent>
 
-        {/* ── TAB: Pack Availability ───────────────────────────────────── */}
-        <TabsContent value="packs" className="mt-4 space-y-4">
-          <Card className="p-4">
-            <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <h3 className="text-sm font-semibold flex items-center gap-2">
-                  <PackageCheck className="h-4 w-4 text-primary" />
-                  {t('packs.title')}
-                </h3>
-                <p className="text-xs text-muted-foreground">
-                  {t('packs.description')}
-                </p>
-              </div>
-              <Badge variant="secondary">
-                {t('packs.rows', { count: packAvailabilityRows.length })}
-              </Badge>
+        <TabsContent value="packs" className="space-y-3">
+          <p className="text-sm text-muted-foreground">{t('packs.description')}</p>
+          {packRows.length === 0 ? (
+            <div className={PANEL}>
+              <ListMessage icon={PackageCheck} title={t('packs.empty')} hint={t('packs.emptyHint')}>
+                {onClearFilters && (
+                  <Button variant="outline" onClick={onClearFilters}>{t('common:actions.clearFilters')}</Button>
+                )}
+              </ListMessage>
             </div>
-
-            {packAvailabilityRows.length === 0 ? (
-              <div className="mt-6 flex flex-col items-center gap-2 rounded-md border border-dashed py-10 text-center text-muted-foreground">
-                <PackageCheck className="h-10 w-10 opacity-30" />
-                <p className="text-sm font-medium">{t('packs.empty')}</p>
-                <p className="max-w-md text-xs">
-                  {t('packs.emptyHint')}
-                </p>
-              </div>
-            ) : (
-              <div className="mt-4 grid grid-cols-1 gap-3 xl:grid-cols-2">
-                {packAvailabilityRows.map(row => (
-                  <div key={row.key} className="rounded-md border p-3">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <p className="font-medium text-sm truncate">{row.pack.name}</p>
-                          <Badge variant="outline">{t('packs.pack')}</Badge>
-                          {row.hasProblem && (
-                            <Badge variant="destructive">{t('packs.stockWarning')}</Badge>
-                          )}
-                        </div>
-                        <p className="mt-1 text-xs text-muted-foreground">
-                          {row.channel.name}{row.channel.code ? ` · ${row.channel.code}` : ''}
-                        </p>
-                      </div>
-                      <div className="text-right">
-                        <p className="text-xl font-bold tabular-nums">{row.availablePacks}</p>
-                        <p className="text-[11px] text-muted-foreground">{t('packs.packsAvailable')}</p>
-                      </div>
-                    </div>
-
-                    <div className="mt-3 space-y-2">
-                      {row.components.length === 0 ? (
-                        <p className="text-xs text-destructive">
-                          {t('packs.noComponents')}
-                        </p>
-                      ) : (
-                        row.components.map(component => (
-                          <div
-                            key={component.id}
-                            className="flex items-center justify-between gap-3 rounded bg-muted/40 px-2 py-1.5 text-xs"
-                          >
-                            <div className="min-w-0">
-                              <p className="truncate font-medium">{component.name}</p>
-                              <p className="text-muted-foreground">
-                                {t('packs.needPerPack', { required: component.required })}
-                                {component.barcode ? ` · ${component.barcode}` : ''}
-                              </p>
-                            </div>
-                            <Badge variant={component.missing || component.available < component.required ? 'destructive' : 'secondary'}>
-                              {t('packs.componentAvailable', { available: component.available })}
-                            </Badge>
-                          </div>
-                        ))
-                      )}
-                    </div>
-
-                    <p className="mt-3 text-xs text-muted-foreground">
-                      {t('packs.summary', { name: row.pack.name, count: row.availablePacks })}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            )}
-          </Card>
+          ) : (
+            <div className={PANEL}>
+              <ul className="divide-y">{packPages.pageRows.map(row => <PackItem key={row.key} row={row} />)}</ul>
+              <TablePagination {...packPages.paging} />
+            </div>
+          )}
         </TabsContent>
 
-        {/* ── TAB: Movements ───────────────────────────────────────────── */}
-        <TabsContent value="movements" className="mt-4">
-          <Card>
+        <TabsContent value="movements">
+          <ListPanel
+            paging={movementPages.paging}
+            onClearFilters={onClearFilters}
+            empty={(
+              <ListMessage icon={ArrowUpDown} title={t('movements.empty')}>
+                <Button variant="outline" icon={Plus} onClick={() => recordDialog.show(null)}>
+                  {t('movementForm.title')}
+                </Button>
+              </ListMessage>
+            )}
+            cards={movementPages.pageRows.map(movement => (
+              <li key={movement.id} className="space-y-2 p-3">
+                <div className="flex items-start justify-between gap-2">
+                  <TwoLines
+                    title={movement.product_name}
+                    note={[
+                      movement.sales_channel_name,
+                      movement.destination_channel_name && `→ ${movement.destination_channel_name}`,
+                    ].filter(Boolean).join(' ')}
+                  />
+                  <RowMenu name={movement.reference_number} actions={movementActions(movement)} />
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  <span className="tabular-nums"><MovementQuantity movement={movement} /></span>
+                  <MovementTypeChip movement={movement} />
+                  {movement.status !== 'COMPLETED' && <MovementStatusChip movement={movement} />}
+                </div>
+                <p className="text-xs break-words text-muted-foreground">
+                  {[formatDate(movement.created_at), movement.reference_number, movement.external_reference]
+                    .filter(Boolean).join(' · ')}
+                </p>
+              </li>
+            ))}
+          >
             <Table>
               <TableHeader>
-                <TableRow>
+                <TableRow className="bg-muted/30">
                   <TableHead>{t('common:fields.reference')}</TableHead>
                   <TableHead>{t('fields.product')}</TableHead>
-                  <TableHead>{t('movements.orderSource')}</TableHead>
+                  <TableHead className="hidden xl:table-cell">{t('movements.orderSource')}</TableHead>
                   <TableHead>{t('fields.channel')}</TableHead>
                   <TableHead>{t('common:fields.type')}</TableHead>
                   <TableHead className="text-right">{t('fields.qty')}</TableHead>
                   <TableHead>{t('common:fields.status')}</TableHead>
-                  <TableHead>{t('common:fields.date')}</TableHead>
-                  <TableHead className="w-10" />
+                  <TableHead><span className="sr-only">{t('common:fields.actions')}</span></TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {filteredMovements.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={9} className="text-center py-12">
-                      <div className="flex flex-col items-center gap-2 text-muted-foreground">
-                        <ArrowUpDown className="h-10 w-10 opacity-30" />
-                        <p className="text-sm">{t('movements.empty')}</p>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="mt-1"
-                          onClick={openMovementDialog}
-                        >
-                          <Plus className="h-4 w-4 mr-1" /> {t('movements.recordFirst')}
-                        </Button>
-                      </div>
+                {movementPages.pageRows.map(movement => (
+                  <TableRow key={movement.id}>
+                    <TableCell>
+                      <TwoLines title={movement.reference_number} note={formatDate(movement.created_at)} />
+                    </TableCell>
+                    <TableCell className="whitespace-normal">
+                      <TwoLines title={movement.product_name} note={movement.product_barcode} />
+                    </TableCell>
+                    <TableCell className="hidden max-w-64 xl:table-cell">
+                      <span className="block truncate">{movement.external_reference || '—'}</span>
+                      {movement.notes && (
+                        <span className="block truncate text-xs text-muted-foreground" title={movement.notes}>
+                          {movement.notes}
+                        </span>
+                      )}
+                    </TableCell>
+                    <TableCell className="whitespace-normal">
+                      <TwoLines
+                        title={movement.sales_channel_name}
+                        note={movement.destination_channel_name && `→ ${movement.destination_channel_name}`}
+                      />
+                    </TableCell>
+                    <TableCell><MovementTypeChip movement={movement} /></TableCell>
+                    <TableCell className="text-right tabular-nums"><MovementQuantity movement={movement} /></TableCell>
+                    <TableCell><MovementStatusChip movement={movement} /></TableCell>
+                    <TableCell className="text-right">
+                      <RowMenu name={movement.reference_number} actions={movementActions(movement)} />
                     </TableCell>
                   </TableRow>
-                ) : (
-                  paginatedMovements.map(mov => (
-                    <TableRow key={mov.id}>
-                      <TableCell className="font-mono text-xs">
-                        {mov.reference_number}
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex flex-col">
-                          <span className="font-medium text-sm">
-                            {mov.product_name}
-                          </span>
-                          <span className="text-xs text-muted-foreground">
-                            {mov.product_barcode}
-                          </span>
-                        </div>
-                      </TableCell>
-                      <TableCell className="max-w-[280px]">
-                        <span className="block font-mono text-xs">
-                          {mov.external_reference || '\u2014'}
-                        </span>
-                        {mov.notes && (
-                          <span
-                            className="block truncate text-xs text-muted-foreground"
-                            title={mov.notes}
-                          >
-                            {mov.notes}
-                          </span>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-sm">
-                        {mov.sales_channel_name}
-                        <span className="block text-xs text-muted-foreground">
-                          {[mov.destination_channel_name]
-                            .filter(Boolean)
-                            .map(n => '\u2192 ' + n)}
-                        </span>
-                      </TableCell>
-                      <TableCell>{movementBadge(mov.movement_type)}</TableCell>
-                      <TableCell className="text-right font-mono text-sm">
-                        <MovementQuantity mov={mov} />
-                      </TableCell>
-                      <TableCell>{statusBadge(mov.status)}</TableCell>
-                      <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
-                        {formatDate(mov.created_at)}
-                      </TableCell>
-                      <TableCell>
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="h-8 w-8"
-                            >
-                              <MoreVertical className="h-4 w-4" />
-                            </Button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end">
-                            <DropdownMenuItem
-                              onClick={() => setViewMovement(mov)}
-                            >
-                              <Eye className="h-4 w-4 mr-2" /> {t('rowActions.viewDetails')}
-                            </DropdownMenuItem>
-                            {mov.status === 'PENDING' && (
-                              <DropdownMenuItem
-                                onClick={() => openCompleteDialog(mov)}
-                              >
-                                <CheckCircle2 className="h-4 w-4 mr-2" />{' '}
-                                {t('rowActions.complete')}
-                              </DropdownMenuItem>
-                            )}
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      </TableCell>
-                    </TableRow>
-                  ))
-                )}
+                ))}
               </TableBody>
             </Table>
-
-            {/* Pagination footer (only when the filtered set is non-empty). */}
-            {filteredMovements.length > 0 && (
-              <div className="flex flex-col gap-3 border-t px-3 py-3 text-xs sm:flex-row sm:items-center sm:justify-between">
-                <div className="text-muted-foreground tabular-nums">
-                  <Trans
-                    t={t}
-                    i18nKey="pagination.showingMovements"
-                    values={{
-                      from: (safeMovementPage - 1) * movementPageSize + 1,
-                      to: Math.min(safeMovementPage * movementPageSize, filteredMovements.length),
-                      total: filteredMovements.length,
-                    }}
-                    components={{ b: <span className="font-medium text-foreground" /> }}
-                  />
-                </div>
-                <div className="flex flex-wrap items-center gap-3">
-                  <div className="flex items-center gap-1.5">
-                    <Label className="text-xs text-muted-foreground">{t('common:pagination.rowsPerPage')}</Label>
-                    <Select
-                      value={String(movementPageSize)}
-                      onValueChange={v => setMovementPageSize(Number(v))}
-                    >
-                      <SelectTrigger className="h-8 w-[70px]">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {[10, 25, 50, 100, 200].map(n => (
-                          <SelectItem key={n} value={String(n)}>{n}</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="h-8 px-2"
-                      disabled={safeMovementPage <= 1}
-                      onClick={() => setMovementPage(p => Math.max(1, p - 1))}
-                    >
-                      {t('pagination.prev')}
-                    </Button>
-                    <span className="px-2 tabular-nums text-muted-foreground">
-                      <Trans
-                        t={t}
-                        i18nKey="pagination.page"
-                        values={{ page: safeMovementPage, pages: movementTotalPages }}
-                        components={{ b: <span className="font-medium text-foreground" /> }}
-                      />
-                    </span>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="h-8 px-2"
-                      disabled={safeMovementPage >= movementTotalPages}
-                      onClick={() => setMovementPage(p => Math.min(movementTotalPages, p + 1))}
-                    >
-                      {t('pagination.next')}
-                    </Button>
-                  </div>
-                </div>
-              </div>
-            )}
-          </Card>
+          </ListPanel>
         </TabsContent>
 
-        {/* ── TAB: Low Stock ───────────────────────────────────────────── */}
-        <TabsContent value="low-stock" className="mt-4">
-          <Card>
+        <TabsContent value="low-stock">
+          <ListPanel
+            paging={lowStockPages.paging}
+            onClearFilters={onClearFilters}
+            empty={<ListMessage icon={CheckCircle2} title={t('lowStock.healthy')} />}
+            cards={lowStockPages.pageRows.map(row => (
+              <li key={row.id} className="space-y-2 p-3">
+                <div className="flex items-start justify-between gap-2">
+                  <TwoLines
+                    title={row.product_name}
+                    note={[row.sales_channel_name, row.product_barcode].filter(Boolean).join(' · ')}
+                  />
+                  <StockChip row={row} />
+                </div>
+                <div className="flex flex-wrap items-end justify-between gap-3">
+                  <div className="grid min-w-48 flex-1 grid-cols-3 gap-2 text-sm">
+                    <InfoItem label={t('fields.qty')}>{formatQty(row.quantity)}</InfoItem>
+                    <InfoItem label={t('fields.min')}>{formatQty(row.minimum_quantity)}</InfoItem>
+                    <InfoItem label={t('lowStock.deficit')}>{formatQty(row.quantity - row.minimum_quantity)}</InfoItem>
+                  </div>
+                  {restockButton(row)}
+                </div>
+              </li>
+            ))}
+          >
             <Table>
               <TableHeader>
-                <TableRow>
+                <TableRow className="bg-muted/30">
                   <TableHead>{t('fields.product')}</TableHead>
                   <TableHead>{t('fields.channel')}</TableHead>
                   <TableHead className="text-right">{t('fields.qty')}</TableHead>
                   <TableHead className="text-right">{t('fields.min')}</TableHead>
                   <TableHead className="text-right">{t('lowStock.deficit')}</TableHead>
                   <TableHead>{t('common:fields.status')}</TableHead>
-                  <TableHead className="w-10" />
+                  <TableHead><span className="sr-only">{t('common:fields.actions')}</span></TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {lowStock.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={7} className="text-center py-12">
-                      <div className="flex flex-col items-center gap-2 text-muted-foreground">
-                        <CheckCircle2 className="h-10 w-10 text-green-500 opacity-50" />
-                        <p className="text-sm">{t('lowStock.healthy')}</p>
-                      </div>
+                {lowStockPages.pageRows.map(row => (
+                  <TableRow key={row.id}>
+                    <TableCell className="whitespace-normal">
+                      <TwoLines title={row.product_name} note={row.product_barcode} />
                     </TableCell>
+                    <TableCell className="whitespace-normal">{row.sales_channel_name}</TableCell>
+                    <TableCell className="text-right tabular-nums">{formatQty(row.quantity)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{formatQty(row.minimum_quantity)}</TableCell>
+                    <TableCell className="text-right font-semibold tabular-nums">
+                      {formatQty(row.quantity - row.minimum_quantity)}
+                    </TableCell>
+                    <TableCell><StockChip row={row} /></TableCell>
+                    <TableCell className="text-right">{restockButton(row)}</TableCell>
                   </TableRow>
-                ) : (
-                  lowStock.map(inv => (
-                    <TableRow key={inv.id}>
-                      <TableCell>
-                        <div className="flex flex-col">
-                          <span className="font-medium text-sm">
-                            {inv.product_name}
-                          </span>
-                          <span className="text-xs text-muted-foreground">
-                            {inv.product_barcode}
-                          </span>
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-sm">
-                        {inv.sales_channel_name}
-                      </TableCell>
-                      <TableCell className="text-right font-mono text-sm">
-                        {inv.quantity}
-                      </TableCell>
-                      <TableCell className="text-right font-mono text-sm">
-                        {inv.minimum_quantity}
-                      </TableCell>
-                      <TableCell className="text-right font-mono text-sm text-red-600 font-semibold">
-                        {inv.quantity - inv.minimum_quantity}
-                      </TableCell>
-                      <TableCell>{stockStatusBadge(inv)}</TableCell>
-                      <TableCell>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="h-7 text-xs"
-                          onClick={() => openAdjustDialog(inv)}
-                        >
-                          <PackagePlus className="h-3 w-3 mr-1" /> {t('lowStock.restock')}
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))
-                )}
+                ))}
               </TableBody>
             </Table>
-          </Card>
+          </ListPanel>
         </TabsContent>
 
-        {/* ── TAB: Daily Stock Out (outgoing units on a chosen date) ────── */}
-        <TabsContent value="daily-out" className="mt-4 space-y-4">
-          <div className="flex flex-wrap items-end gap-3">
-            <div>
-              <Label className="text-xs text-muted-foreground mb-1 block">{t('common:fields.date')}</Label>
-              <Input
-                type="date"
-                value={stockOutDate}
-                onChange={e => setStockOutDate(e.target.value)}
-                className="h-9 w-[170px]"
-              />
-            </div>
-            <div className="min-w-[200px]">
-              <Label className="text-xs text-muted-foreground mb-1 block">
-                {t('fields.salesChannel')}
-              </Label>
-              <Select
-                value={stockOutChannelId}
-                onValueChange={setStockOutChannelId}
-              >
-                <SelectTrigger className="h-9">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">{t('filters.allChannels')}</SelectItem>
-                  {channels.map(ch => (
-                    <SelectItem key={ch.id} value={String(ch.id)}>
-                      {ch.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-
-          {/* Summary: grand total + per product-type totals */}
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <Card className="p-4">
-              <p className="text-xs text-muted-foreground">{t('dailyOut.totalOut')}</p>
-              <p className="text-2xl font-semibold tabular-nums text-red-600">
-                {dailyStockOut.total.toLocaleString()}
-              </p>
-              <p className="text-[11px] text-muted-foreground">
-                {t('dailyOut.unitsLines', { count: dailyStockOut.lines })}
-              </p>
-            </Card>
-            {dailyStockOut.byType.map(g => (
-              <Card key={g.type} className="p-4">
-                <p className="text-xs text-muted-foreground">{g.label}</p>
-                <p className="text-2xl font-semibold tabular-nums">
-                  {g.total.toLocaleString()}
-                </p>
-                <p className="text-[11px] text-muted-foreground">{t('dailyOut.unitsOut')}</p>
-              </Card>
-            ))}
-          </div>
-
-          {dailyStockOut.total === 0 ? (
-            <Card className="p-10 text-center">
-              <TrendingDown className="mx-auto h-10 w-10 text-muted-foreground/30" />
-              <p className="mt-3 text-sm font-medium">{t('dailyOut.emptyTitle')}</p>
-              <p className="mx-auto mt-1 max-w-sm text-xs text-muted-foreground">
-                {t(stockOutChannelId === 'all' ? 'dailyOut.emptyAll' : 'dailyOut.emptyChannel', {
-                  date: stockOutDate ? formatDate(stockOutDate) : t('dailyOut.selectedDate'),
-                })}
-              </p>
-            </Card>
-          ) : (
-            <>
-              {/* Grouped by product type: each product + its channel + qty out */}
-              {dailyStockOut.byType.map(g => (
-                <Card key={g.type}>
-                  <div className="flex items-center justify-between border-b px-4 py-2.5">
-                    <h3 className="text-sm font-semibold">{g.label}</h3>
-                    <span className="text-xs text-muted-foreground">
-                      <Trans
-                        t={t}
-                        i18nKey="dailyOut.totalOutValue"
-                        values={{ total: g.total.toLocaleString() }}
-                        components={{ b: <span className="font-semibold tabular-nums text-foreground" /> }}
-                      />
-                    </span>
-                  </div>
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>{t('fields.product')}</TableHead>
-                        <TableHead>{t('fields.salesChannelTitle')}</TableHead>
-                        <TableHead className="text-right">{t('dailyOut.qtyOut')}</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {g.rows.map((r, i) => (
-                        <TableRow key={i}>
-                          <TableCell>
-                            <div className="flex flex-col">
-                              <span className="text-sm font-medium">
-                                {r.product_name}
-                              </span>
-                              <span className="font-mono text-xs text-muted-foreground">
-                                {r.product_barcode}
-                              </span>
-                            </div>
-                          </TableCell>
-                          <TableCell className="text-sm">
-                            {r.sales_channel_name}
-                          </TableCell>
-                          <TableCell className="text-right font-mono text-sm font-semibold text-red-600">
-                            {r.qty}
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </Card>
-              ))}
-
-              {/* By Sales Channel — only when aggregating across channels */}
-              {stockOutChannelId === 'all' && dailyStockOut.byChannel.length > 1 && (
-                <Card>
-                  <div className="border-b px-4 py-2.5">
-                    <h3 className="text-sm font-semibold">{t('dailyOut.byChannel')}</h3>
-                  </div>
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>{t('fields.salesChannelTitle')}</TableHead>
-                        <TableHead className="text-right">{t('dailyOut.qtyOut')}</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {dailyStockOut.byChannel.map((c, i) => (
-                        <TableRow key={i}>
-                          <TableCell className="text-sm">{c.name}</TableCell>
-                          <TableCell className="text-right font-mono text-sm font-semibold">
-                            {c.total}
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </Card>
-              )}
-            </>
-          )}
+        <TabsContent value="daily-out">
+          <DailyOutTab
+            movements={movements}
+            products={products}
+            date={stockOutDate}
+            onDate={setStockOutDate}
+            channel={stockOutChannel}
+            onChannel={setStockOutChannel}
+            channelFilter={channelFilter}
+          />
         </TabsContent>
 
-        {/* ── TAB: Order Demand (stock needed across all open orders) ───── */}
-        <TabsContent value="demand" className="mt-4 space-y-4">
-          <div className="flex flex-wrap items-end gap-3">
-            <div className="min-w-[200px]">
-              <Label className="text-xs text-muted-foreground mb-1 block">
-                {t('fields.salesChannel')}
-              </Label>
-              <Select value={demandChannelId} onValueChange={setDemandChannelId}>
-                <SelectTrigger className="h-9">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">{t('filters.allChannels')}</SelectItem>
-                  {channels.map(ch => (
-                    <SelectItem key={ch.id} value={String(ch.id)}>
-                      {ch.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <p className="pb-2 text-xs text-muted-foreground">
-              <Trans
-                t={t}
-                i18nKey="demand.explanation"
-                components={{ b: <span className="font-medium" /> }}
-              />
-            </p>
-          </div>
-
-          {demandLoading ? (
-            <Card className="p-10 text-center text-sm text-muted-foreground">
-              <Loader2 className="mx-auto h-6 w-6 animate-spin opacity-50" />
-              <p className="mt-2">{t('demand.calculating')}</p>
-            </Card>
-          ) : !demand || demand.rows.length === 0 ? (
-            <Card className="p-10 text-center">
-              <CheckCircle2 className="mx-auto h-10 w-10 text-green-500 opacity-50" />
-              <p className="mt-3 text-sm font-medium">{t('demand.emptyTitle')}</p>
-              <p className="mx-auto mt-1 max-w-sm text-xs text-muted-foreground">
-                {t(demandChannelId === 'all' ? 'demand.emptyAll' : 'demand.emptyChannel')}
-              </p>
-            </Card>
-          ) : (
-            <>
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                {[
-                  { label: t('demand.openOrders'), value: demand.totals.open_orders, red: false },
-                  { label: t('demand.productsNeeded'), value: demand.totals.products, red: false },
-                  { label: t('demand.shortProducts'), value: demand.totals.short_products, red: true },
-                  { label: t('demand.totalShortfall'), value: demand.totals.total_shortfall, red: true },
-                ].map(c => (
-                  <Card key={c.label} className="p-4">
-                    <p className="text-xs text-muted-foreground">{c.label}</p>
-                    <p
-                      className={`text-2xl font-semibold tabular-nums ${
-                        c.red && c.value > 0 ? 'text-red-600' : ''
-                      }`}
-                    >
-                      {c.value.toLocaleString()}
-                    </p>
-                  </Card>
-                ))}
-              </div>
-
-              <Card>
-                <div className="max-h-[520px] overflow-auto">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>{t('fields.product')}</TableHead>
-                        <TableHead className="text-right">{t('demand.inOrders')}</TableHead>
-                        <TableHead className="text-right">{t('demand.required')}</TableHead>
-                        <TableHead className="text-right">{t('fields.available')}</TableHead>
-                        <TableHead className="text-right">{t('demand.shortfall')}</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {demand.rows.map(r => (
-                        <TableRow
-                          key={r.product_id}
-                          className={r.shortfall > 0 ? 'bg-red-50/40 dark:bg-red-950/10' : ''}
-                        >
-                          <TableCell>
-                            <div className="flex flex-col">
-                              <span className="text-sm font-medium">
-                                {r.product_name}
-                              </span>
-                              <span className="font-mono text-xs text-muted-foreground">
-                                {r.barcode}
-                              </span>
-                            </div>
-                          </TableCell>
-                          <TableCell className="text-right font-mono text-sm">
-                            {r.order_count}
-                          </TableCell>
-                          <TableCell className="text-right font-mono text-sm font-semibold">
-                            {r.required}
-                          </TableCell>
-                          <TableCell className="text-right font-mono text-sm">
-                            {r.available}
-                          </TableCell>
-                          <TableCell className="text-right font-mono text-sm font-semibold">
-                            {r.shortfall > 0 ? (
-                              <span className="text-red-600">-{r.shortfall}</span>
-                            ) : (
-                              <span className="text-green-600">{t('demand.ok')}</span>
-                            )}
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
-              </Card>
-            </>
-          )}
+        <TabsContent value="demand">
+          <DemandTab
+            channel={demandChannel}
+            onChannel={setDemandChannel}
+            channelFilter={channelFilter}
+            version={version}
+          />
         </TabsContent>
-
       </Tabs>
 
-      {/* ── Product Inventory Lookup Dialog ────────────────────────────── */}
-      <Dialog
-        open={!!viewProductInventory}
-        onOpenChange={open => {
-          if (!open) setViewProductInventory(null);
-        }}
-      >
-        <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-4xl">
-          <DialogHeader>
-            <DialogTitle>{t('productLookup.title')}</DialogTitle>
-            <DialogDescription>
-              {t('productLookup.description')}
-            </DialogDescription>
-          </DialogHeader>
-          {viewProductInventory && (
-            <div className="space-y-4">
-              <div className="flex flex-col gap-3 rounded-md border bg-muted/30 p-3 sm:flex-row sm:items-center">
-                <Thumbnail
-                  src={viewProductInventory.image_url}
-                  width={64}
-                  alt={viewProductInventory.name}
-                  className="h-16 w-16 rounded-md border bg-background object-cover"
-                  fallback={
-                    <div className="flex h-16 w-16 items-center justify-center rounded-md border bg-background">
-                      <Package className="h-6 w-6 text-muted-foreground" />
-                    </div>
-                  }
-                />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-base font-semibold">
-                    {viewProductInventory.name}
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    {t('productLookup.barcode')}{' '}
-                    <span className="font-mono">
-                      {viewProductInventory.barcode || t('fields.noBarcode')}
-                    </span>
-                    {viewProductInventory.brand_name
-                      ? ` · ${viewProductInventory.brand_name}`
-                      : ''}
-                  </p>
-                </div>
-                <div className="grid grid-cols-3 gap-2 text-center sm:min-w-[300px]">
-                  <div className="rounded-md border bg-background p-2">
-                    <p className="text-[11px] text-muted-foreground">{t('common:fields.total')}</p>
-                    <p className="font-semibold">{productInventoryTotals.quantity}</p>
-                  </div>
-                  <div className="rounded-md border bg-background p-2">
-                    <p className="text-[11px] text-muted-foreground">{t('fields.reserved')}</p>
-                    <p className="font-semibold">{productInventoryTotals.reserved}</p>
-                  </div>
-                  <div className="rounded-md border bg-background p-2">
-                    <p className="text-[11px] text-muted-foreground">{t('fields.available')}</p>
-                    <p className="font-semibold text-emerald-600">
-                      {productInventoryTotals.available}
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              <Card>
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>{t('fields.salesPoint')}</TableHead>
-                      <TableHead>{t('common:fields.type')}</TableHead>
-                      <TableHead className="text-right">{t('fields.qty')}</TableHead>
-                      <TableHead className="text-right">{t('fields.reserved')}</TableHead>
-                      <TableHead className="text-right">{t('fields.available')}</TableHead>
-                      <TableHead>{t('fields.bin')}</TableHead>
-                      <TableHead>{t('common:fields.status')}</TableHead>
-                      <TableHead className="w-10" />
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {productInventoryRows.map(({ channel, inventory }) => (
-                      <TableRow key={channel.id}>
-                        <TableCell>
-                          <p className="text-sm font-medium">{channel.name}</p>
-                          <p className="text-xs text-muted-foreground">
-                            {channel.code || channel.city || t('productLookup.noCode')}
-                          </p>
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant="outline" className="text-xs">
-                            {channel.channel_type_display || channel.channel_type}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="text-right font-mono text-sm">
-                          {inventory?.quantity ?? 0}
-                        </TableCell>
-                        <TableCell className="text-right font-mono text-sm">
-                          {inventory?.reserved_quantity ?? 0}
-                        </TableCell>
-                        <TableCell className="text-right font-mono text-sm font-semibold">
-                          {inventory?.available_quantity ?? 0}
-                        </TableCell>
-                        <TableCell className="text-sm">
-                          {inventory?.bin_location || '—'}
-                        </TableCell>
-                        <TableCell>
-                          {inventory ? (
-                            stockStatusBadge(inventory)
-                          ) : (
-                            <Badge variant="secondary" className="text-xs">
-                              {t('productLookup.noStockRow')}
-                            </Badge>
-                          )}
-                        </TableCell>
-                        <TableCell>
-                          {inventory ? (
-                            <DropdownMenu>
-                              <DropdownMenuTrigger asChild>
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  className="h-8 w-8"
-                                >
-                                  <MoreVertical className="h-4 w-4" />
-                                </Button>
-                              </DropdownMenuTrigger>
-                              <DropdownMenuContent align="end">
-                                <DropdownMenuItem
-                                  onClick={() => {
-                                    setViewProductInventory(null);
-                                    setViewInventory(inventory);
-                                  }}
-                                >
-                                  <Eye className="h-4 w-4 mr-2" /> {t('rowActions.viewDetails')}
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                  onClick={() => {
-                                    setViewProductInventory(null);
-                                    openAdjustDialog(inventory);
-                                  }}
-                                >
-                                  <PackagePlus className="h-4 w-4 mr-2" /> {t('rowActions.adjustStock')}
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                  onClick={() => {
-                                    setViewProductInventory(null);
-                                    openTransferDialog(inventory);
-                                  }}
-                                >
-                                  <ArrowRightLeft className="h-4 w-4 mr-2" /> {t('rowActions.transfer')}
-                                </DropdownMenuItem>
-                              </DropdownMenuContent>
-                            </DropdownMenu>
-                          ) : (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() =>
-                                openAddDialogForProductChannel(
-                                  viewProductInventory,
-                                  channel.id
-                                )
-                              }
-                            >
-                              <Plus className="h-4 w-4 mr-1" /> {t('common:actions.add')}
-                            </Button>
-                          )}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </Card>
-            </div>
-          )}
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setViewProductInventory(null)}>
-              {t('common:actions.close')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* ── Inventory Detail Dialog ────────────────────────────────────── */}
-      <Dialog
-        open={!!viewInventory}
-        onOpenChange={() => setViewInventory(null)}
-      >
-        <DialogContent className="max-h-[90vh] overflow-y-auto max-w-lg">
-          <DialogHeader>
-            <DialogTitle>{t('detail.inventoryTitle')}</DialogTitle>
-            <DialogDescription>
-              {t('detail.inventoryDescription')}
-            </DialogDescription>
-          </DialogHeader>
-          {viewInventory && (
-            <InventoryDetailContent
-              inv={viewInventory}
-              onAdjust={i => {
-                setViewInventory(null);
-                openAdjustDialog(i);
-              }}
-              onTransfer={i => {
-                setViewInventory(null);
-                openTransferDialog(i);
-              }}
-              onEdit={i => {
-                setViewInventory(null);
-                openEditDialog(i);
-              }}
-            />
-          )}
-        </DialogContent>
-      </Dialog>
-
-      {/* ── Movement Detail Dialog ─────────────────────────────────────── */}
-      <Dialog open={!!viewMovement} onOpenChange={() => setViewMovement(null)}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto max-w-lg">
-          <DialogHeader>
-            <DialogTitle>{t('detail.movementTitle')}</DialogTitle>
-            <DialogDescription>
-              {t('detail.movementReference', { reference: viewMovement?.reference_number ?? '' })}
-            </DialogDescription>
-          </DialogHeader>
-          {viewMovement && (
-            <MovementDetailContent
-              mov={viewMovement}
-              onComplete={m => {
-                setViewMovement(null);
-                openCompleteDialog(m);
-              }}
-            />
-          )}
-        </DialogContent>
-      </Dialog>
-
-      {/* ── Add Stock / Inventory Record ───────────────────────────────── */}
-      {/* Bulk add / update stock — scan/search to add, set qty + min/max/bin */}
-      <Dialog open={bulkDialog} onOpenChange={setBulkDialog}>
-        <DialogContent className="flex max-h-[92vh] w-[calc(100vw-1.5rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
-          <DialogHeader className="border-b p-4 sm:p-5">
-            <DialogTitle>{t('bulk.title')}</DialogTitle>
-            <DialogDescription>
-              {t('bulk.description')}
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="flex-1 space-y-3 overflow-y-auto p-4 sm:p-5">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label className="text-xs text-muted-foreground">{t('bulk.salesChannelRequired')}</Label>
-                <Select value={bulkChannel} onValueChange={setBulkChannel}>
-                  <SelectTrigger className="h-9">
-                    <SelectValue placeholder={t('bulk.selectChannel')} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {activeChannels.map(ch => (
-                      <SelectItem key={ch.id} value={String(ch.id)}>
-                        {ch.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs text-muted-foreground">{t('bulk.scanOrSearch')}</Label>
-                <div className="relative">
-                  <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-                  <Input
-                    className="h-9 pl-9"
-                    placeholder={t('bulk.searchPlaceholder')}
-                    value={bulkSearch}
-                    onChange={e => setBulkSearch(e.target.value)}
-                    onKeyDown={e => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        handleBulkScanEnter();
-                      }
-                    }}
-                    autoFocus
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="rounded-md border bg-muted/30 p-3">
-              <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-                <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-sm font-semibold">{t('bulk.fastAddTitle')}</p>
-                    <Badge variant="secondary">{t('bulk.productsCount', { count: resellProducts.length })}</Badge>
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    {t('bulk.fastAddHint')}
-                  </p>
-                </div>
-                <div className="grid gap-2 sm:grid-cols-[minmax(9rem,12rem)_auto]">
-                  <div className="space-y-1">
-                    <Label className="text-[11px] text-muted-foreground">{t('bulk.qtyEach')}</Label>
-                    <Input
-                      type="number"
-                      min={1}
-                      className="h-9"
-                      placeholder={t('bulk.qtyEachPlaceholder')}
-                      value={bulkAllQuantity}
-                      onChange={e => setBulkAllQuantity(e.target.value)}
-                      onKeyDown={e => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          applyBulkAllResellProducts();
-                        }
-                      }}
-                    />
-                  </div>
-                  <Button
-                    type="button"
-                    className="self-end"
-                    onClick={applyBulkAllResellProducts}
-                    disabled={resellProducts.length === 0}
-                  >
-                    <PackagePlus className="h-4 w-4 mr-1.5" />
-                    {t('bulk.addToAll')}
-                  </Button>
-                </div>
-              </div>
-            </div>
-
-            {bulkSearch.trim() && (
-              <div className="max-h-56 divide-y overflow-auto rounded-md border">
-                {bulkSearchResults.length === 0 ? (
-                  <p className="p-3 text-xs text-muted-foreground">
-                    {t('bulk.noMatch', { query: bulkSearch.trim() })}
-                  </p>
-                ) : (
-                  bulkSearchResults.map(p => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => addBulkProduct(p)}
-                      className="flex w-full items-center gap-3 p-2 text-left hover:bg-muted/60"
-                    >
-                      <ProductThumb src={p.image || p.image_url} />
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-medium">{p.name}</p>
-                        <p className="font-mono text-xs text-muted-foreground">
-                          {p.barcode || '—'}
-                        </p>
-                      </div>
-                      <Plus className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
-                    </button>
-                  ))
-                )}
-              </div>
-            )}
-
-            {bulkRows.length === 0 ? (
-              <div className="rounded-md border border-dashed p-6 text-center text-xs text-muted-foreground">
-                {t('bulk.emptyRows')}
-              </div>
-            ) : (
-              <div className="space-y-2">
-                {bulkRows.map((row, i) => {
-                  const current = bulkRowCurrent(row.product);
-                  return (
-                    <div key={row.product} className="rounded-md border p-2.5">
-                      <div className="flex items-center gap-3">
-                        <ProductThumb src={row.product_image} />
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-medium">{row.product_name}</p>
-                          <p className="font-mono text-xs text-muted-foreground">
-                            {row.product_barcode || '—'}
-                          </p>
-                        </div>
-                        {bulkChannel && (
-                          <span
-                            className={`flex-shrink-0 rounded px-2 py-0.5 text-xs ${
-                              current === null
-                                ? 'bg-blue-100 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300'
-                                : 'bg-muted text-muted-foreground'
-                            }`}
-                          >
-                            {current === null ? t('bulk.newRow') : t('bulk.inStock', { qty: current })}
-                          </span>
-                        )}
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-8 w-8 flex-shrink-0"
-                          onClick={() => removeBulkRow(i)}
-                        >
-                          <Trash2 className="h-4 w-4 text-muted-foreground" />
-                        </Button>
-                      </div>
-                      <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-12">
-                        <div className="space-y-1 sm:col-span-3">
-                          <Label className="text-[11px] text-muted-foreground">{t('bulk.operation')}</Label>
-                          <Select
-                            value={row.mode}
-                            onValueChange={v => setBulkRow(i, { mode: v as BulkRow['mode'] })}
-                          >
-                            <SelectTrigger className="h-8">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="add">{t('bulk.modeAdd')}</SelectItem>
-                              <SelectItem value="subtract">{t('bulk.modeSubtract')}</SelectItem>
-                              <SelectItem value="set">{t('bulk.modeSet')}</SelectItem>
-                            </SelectContent>
-                          </Select>
-                        </div>
-                        <div className="space-y-1 sm:col-span-2">
-                          <Label className="text-[11px] text-muted-foreground">{t('bulk.qtyRequired')}</Label>
-                          <Input
-                            type="number" min={0} className="h-8"
-                            value={row.quantity}
-                            onChange={e => setBulkRow(i, { quantity: e.target.value })}
-                            placeholder="0"
-                          />
-                        </div>
-                        <div className="space-y-1 sm:col-span-2">
-                          <Label className="text-[11px] text-muted-foreground">{t('fields.min')}</Label>
-                          <Input
-                            type="number" min={0} className="h-8"
-                            value={row.minimum_quantity}
-                            onChange={e => setBulkRow(i, { minimum_quantity: e.target.value })}
-                            placeholder="—"
-                          />
-                        </div>
-                        <div className="space-y-1 sm:col-span-2">
-                          <Label className="text-[11px] text-muted-foreground">{t('fields.max')}</Label>
-                          <Input
-                            type="number" min={0} className="h-8"
-                            value={row.maximum_quantity}
-                            onChange={e => setBulkRow(i, { maximum_quantity: e.target.value })}
-                            placeholder="—"
-                          />
-                        </div>
-                        <div className="space-y-1 sm:col-span-3">
-                          <Label className="text-[11px] text-muted-foreground">{t('fields.bin')}</Label>
-                          <Input
-                            className="h-8"
-                            value={row.bin_location}
-                            onChange={e => setBulkRow(i, { bin_location: e.target.value })}
-                            placeholder="—"
-                          />
-                        </div>
-                      </div>
-                      {bulkChannel && row.quantity !== '' && (
-                        <p className="mt-1.5 text-xs text-muted-foreground">
-                          <Trans
-                            t={t}
-                            i18nKey="bulk.newOnHand"
-                            values={{ qty: bulkRowResult(row) }}
-                            components={{ b: <span className="font-semibold tabular-nums text-foreground" /> }}
-                          />
-                          {row.mode !== 'set' && current !== null && (
-                            <span> {t('bulk.was', { qty: current })}</span>
-                          )}
-                        </p>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          <DialogFooter className="gap-2 border-t p-4 sm:p-5">
-            <Button variant="outline" onClick={() => setBulkDialog(false)} disabled={bulkSaving}>
-              {t('common:actions.cancel')}
-            </Button>
-            <Button onClick={saveBulk} disabled={bulkSaving || bulkRows.length === 0}>
-              {bulkSaving ? (
-                <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />
-              ) : (
-                <PackagePlus className="h-4 w-4 mr-1.5" />
-              )}
-              {t('bulk.save', { count: bulkRows.length })}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={addDialog} onOpenChange={setAddDialog}>
-        <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-2xl">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <PackagePlus className="h-5 w-5" /> {t('add.title')}
-            </DialogTitle>
-            <DialogDescription>
-              {t('add.description')}
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="space-y-5 mt-2">
-            <div>
-              <Label>
-                {t('fields.salesChannelTitle')} <span className="text-destructive">*</span>
-              </Label>
-              <Select
-                value={addForm.sales_channel}
-                onValueChange={v =>
-                  setAddForm({ ...addForm, sales_channel: v })
-                }
-              >
-                <SelectTrigger className="mt-1">
-                  <SelectValue placeholder={t('fields.selectChannel')} />
-                </SelectTrigger>
-                <SelectContent>
-                  {activeChannels.map(ch => (
-                    <SelectItem key={ch.id} value={String(ch.id)}>
-                      {ch.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="space-y-2">
-              <Label>
-                {t('fields.product')} <span className="text-destructive">*</span>
-              </Label>
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <div className="relative flex-1">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    className="pl-9"
-                    value={addProductSearch}
-                    onChange={e => {
-                      setAddProductSearch(e.target.value);
-                      setAddScanFeedback('');
-                    }}
-                    onKeyDown={e => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        void handleAddBarcodeSubmit();
-                      }
-                    }}
-                    placeholder={t('add.searchPlaceholder')}
-                  />
-                </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="gap-2"
-                  onClick={() => setAddScanOpen(true)}
-                >
-                  <Camera className="h-4 w-4" />
-                  {t('add.scan')}
-                </Button>
-              </div>
-
-              {addScanFeedback && (
-                <p
-                  className={`text-xs ${
-                    addScanError
-                      ? 'text-destructive'
-                      : 'text-emerald-600'
-                  }`}
-                >
-                  {addScanFeedback}
-                </p>
-              )}
-
-              <div className="max-h-56 overflow-y-auto rounded-md border bg-background">
-                {addPickerLoading && filteredAddProducts.length === 0 ? (
-                  <div className="px-3 py-6 text-center text-sm text-muted-foreground">
-                    {t('add.searching')}
-                  </div>
-                ) : filteredAddProducts.length === 0 ? (
-                  <div className="px-3 py-6 text-center text-sm text-muted-foreground">
-                    {t('add.noProduct')}
-                  </div>
-                ) : (
-                  filteredAddProducts.map(product => {
-                    const isSelected = String(product.id) === addForm.product;
-                    return (
-                      <button
-                        key={product.id}
-                        type="button"
-                        onClick={() => selectProductForAdd(product)}
-                        className={`flex w-full items-center justify-between gap-3 border-b px-3 py-2 text-left last:border-b-0 hover:bg-muted/50 ${
-                          isSelected ? 'bg-primary/5' : ''
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-medium">{product.name}</p>
-                          <p className="truncate text-xs text-muted-foreground">
-                            <span className="font-mono">
-                              {product.barcode || t('fields.noBarcode')}
-                            </span>
-                            {product.brand_name ? ` · ${product.brand_name}` : ''}
-                          </p>
-                        </div>
-                        {isSelected && (
-                          <Badge variant="secondary" className="shrink-0">
-                            {t('productSelect.selected')}
-                          </Badge>
-                        )}
-                      </button>
-                    );
-                  })
-                )}
-              </div>
-
-              {selectedAddProduct && (
-                <div className="rounded-md border bg-muted/30 p-3">
-                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold">
-                        {selectedAddProduct.name}
-                      </p>
-                      <p className="truncate text-xs text-muted-foreground">
-                        <span className="font-mono">
-                          {selectedAddProduct.barcode || t('fields.noBarcode')}
-                        </span>
-                        {selectedAddProduct.brand_name
-                          ? ` · ${selectedAddProduct.brand_name}`
-                          : ''}
-                      </p>
-                    </div>
-                    <Badge variant={addExistingInventory ? 'default' : 'outline'}>
-                      {addExistingInventory
-                        ? t('add.currentStock', { qty: addExistingInventory.quantity })
-                        : t('add.newRecord')}
-                    </Badge>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="grid gap-3 sm:grid-cols-3">
-              <div>
-                <Label>
-                  {t('add.quantityToAdd')} <span className="text-destructive">*</span>
-                </Label>
-                <Input
-                  type="number"
-                  min="1"
-                  className="mt-1"
-                  placeholder={t('add.quantityPlaceholder')}
-                  value={addForm.quantity}
-                  onChange={e =>
-                    setAddForm({ ...addForm, quantity: e.target.value })
-                  }
-                />
-              </div>
-              <div>
-                <Label>{t('add.minQuantity')}</Label>
-                <Input
-                  type="number"
-                  min="0"
-                  className="mt-1"
-                  value={addForm.minimum_quantity}
-                  onChange={e =>
-                    setAddForm({ ...addForm, minimum_quantity: e.target.value })
-                  }
-                />
-              </div>
-              <div>
-                <Label>{t('add.maxQuantity')}</Label>
-                <Input
-                  type="number"
-                  min="0"
-                  className="mt-1"
-                  placeholder={t('common:states.optional')}
-                  value={addForm.maximum_quantity}
-                  onChange={e =>
-                    setAddForm({ ...addForm, maximum_quantity: e.target.value })
-                  }
-                />
-              </div>
-            </div>
-
-            <div>
-              <Label>{t('fields.binLocation')}</Label>
-              <Input
-                className="mt-1"
-                placeholder={t('fields.binPlaceholder')}
-                value={addForm.bin_location}
-                onChange={e =>
-                  setAddForm({ ...addForm, bin_location: e.target.value })
-                }
-              />
-              {addExistingInventory && addForm.bin_location && (
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {t('add.binHint')}
-                </p>
-              )}
-            </div>
-          </div>
-
-          <DialogFooter className="mt-4">
-            <Button variant="outline" onClick={() => setAddDialog(false)}>
-              {t('common:actions.cancel')}
-            </Button>
-            <Button
-              onClick={handleAddInventory}
-              disabled={
-                actionLoading ||
-                !addForm.sales_channel ||
-                !addForm.product ||
-                !addForm.quantity ||
-                Number(addForm.quantity) <= 0
-              }
-            >
-              {actionLoading ? (
-                <Loader2 className="h-4 w-4 mr-1 animate-spin" />
-              ) : (
-                <PackagePlus className="h-4 w-4 mr-1" />
-              )}
-              {addExistingInventory ? t('add.addToStock') : t('add.createStock')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <POSCameraScanner
-        open={addScanOpen}
-        onOpenChange={setAddScanOpen}
-        onBarcodeDetected={barcode => {
-          void findProductByBarcode(barcode);
-          setAddScanOpen(false);
-        }}
-        feedbackMessage={addScanFeedback || null}
-        feedbackType={
-          addScanFeedback
-            ? addScanError
-              ? 'error'
-              : 'success'
-            : null
-        }
+      {productDialog.data && (
+        <ProductStockDialog
+          open={productDialog.open}
+          onOpenChange={productDialog.setOpen}
+          product={productDialog.data}
+          channels={activeChannels}
+          inventories={inventories}
+          actionsFor={row => [viewAction(row), adjustAction(row), transferAction(row)]
+            .map(action => ({ ...action, run: leaving(productDialog, action.run) }))}
+          onAdd={channel => {
+            productDialog.setOpen(false);
+            addDialog.show({ channel: String(channel.id), product: productDialog.data });
+          }}
+        />
+      )}
+      {stockDialog.data && (
+        <StockDetailDialog
+          open={stockDialog.open}
+          onOpenChange={stockDialog.setOpen}
+          row={stockDialog.data}
+          onAdjust={leaving(stockDialog, () => adjustDialog.show(stockDialog.data))}
+          onTransfer={leaving(stockDialog, () => transferDialog.show(stockDialog.data))}
+          onEdit={leaving(stockDialog, () => settingsDialog.show(stockDialog.data))}
+        />
+      )}
+      {movementDialog.data && (
+        <MovementDetailDialog
+          open={movementDialog.open}
+          onOpenChange={movementDialog.setOpen}
+          movement={movementDialog.data}
+          onComplete={leaving(movementDialog, () => completeDialog.show(movementDialog.data))}
+        />
+      )}
+      <AddStockDialog
+        key={`add-${addDialog.key}`}
+        open={addDialog.open}
+        onOpenChange={addDialog.setOpen}
+        onSaved={onSaved}
+        start={addDialog.data}
+        channels={activeChannelOptions}
+        inventories={inventories}
+        findProduct={findProduct}
       />
+      <BulkStockDialog
+        key={`bulk-${bulkDialog.key}`}
+        open={bulkDialog.open}
+        onOpenChange={bulkDialog.setOpen}
+        onSaved={onSaved}
+        startChannel={bulkDialog.data}
+        channels={activeChannelOptions}
+        products={products}
+        inventories={inventories}
+      />
+      {adjustDialog.data && (
+        <AdjustStockDialog
+          key={`adjust-${adjustDialog.key}`}
+          open={adjustDialog.open}
+          onOpenChange={adjustDialog.setOpen}
+          onSaved={onSaved}
+          row={adjustDialog.data}
+        />
+      )}
+      {settingsDialog.data && (
+        <StockSettingsDialog
+          key={`settings-${settingsDialog.key}`}
+          open={settingsDialog.open}
+          onOpenChange={settingsDialog.setOpen}
+          onSaved={onSaved}
+          row={settingsDialog.data}
+        />
+      )}
+      <TransferDialog
+        key={`transfer-${transferDialog.key}`}
+        open={transferDialog.open}
+        onOpenChange={transferDialog.setOpen}
+        onSaved={onSaved}
+        row={transferDialog.data}
+        channels={activeChannelOptions}
+        products={products}
+        inventories={inventories}
+      />
+      <RecordMovementDialog
+        key={`record-${recordDialog.key}`}
+        open={recordDialog.open}
+        onOpenChange={recordDialog.setOpen}
+        onSaved={onSaved}
+        channels={activeChannelOptions}
+        products={products}
+      />
+      {completeDialog.data && (
+        <CompleteMovementDialog
+          key={`complete-${completeDialog.key}`}
+          open={completeDialog.open}
+          onOpenChange={completeDialog.setOpen}
+          onSaved={onSaved}
+          movement={completeDialog.data}
+        />
+      )}
 
-      {/* ── Adjust Stock Dialog ────────────────────────────────────────── */}
-      <Dialog open={adjustDialog} onOpenChange={setAdjustDialog}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto max-w-md">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <PackagePlus className="h-5 w-5" /> {t('adjust.title')}
-            </DialogTitle>
-            <DialogDescription>
-              {adjustTarget
-                ? `${adjustTarget.product_name} @ ${adjustTarget.sales_channel_name}`
-                : ''}
-            </DialogDescription>
-          </DialogHeader>
-          {adjustTarget && (
-            <div className="space-y-4 mt-2">
-              <div className="flex items-center justify-between p-3 bg-muted rounded-lg">
-                <span className="text-sm text-muted-foreground">
-                  {t('adjust.currentQuantity')}
-                </span>
-                <span className="text-2xl font-bold">
-                  {adjustTarget.quantity}
-                </span>
-              </div>
-              <div>
-                <Label>{t('adjust.type')}</Label>
-                <Select
-                  value={adjustForm.movement_type}
-                  onValueChange={v =>
-                    setAdjustForm({
-                      ...adjustForm,
-                      movement_type: v as 'ADJUSTMENT_IN' | 'ADJUSTMENT_OUT',
-                    })
-                  }
-                >
-                  <SelectTrigger className="mt-1">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="ADJUSTMENT_IN">
-                      <span className="flex items-center gap-2">
-                        <PackagePlus className="h-4 w-4 text-green-600" /> {t('adjust.in')}
-                      </span>
-                    </SelectItem>
-                    <SelectItem value="ADJUSTMENT_OUT">
-                      <span className="flex items-center gap-2">
-                        <PackageMinus className="h-4 w-4 text-red-600" /> {t('adjust.out')}
-                      </span>
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div>
-                <Label>
-                  {t('common:fields.quantity')} <span className="text-destructive">*</span>
-                </Label>
-                <Input
-                  type="number"
-                  min="1"
-                  className="mt-1"
-                  placeholder={t('adjust.placeholder')}
-                  value={adjustForm.quantity_change}
-                  onChange={e =>
-                    setAdjustForm({
-                      ...adjustForm,
-                      quantity_change: e.target.value,
-                    })
-                  }
-                />
-                {adjustForm.quantity_change && (
-                  <p className="text-xs text-muted-foreground mt-1">
-                    <Trans
-                      t={t}
-                      i18nKey="adjust.newQuantity"
-                      values={{
-                        qty:
-                          adjustForm.movement_type === 'ADJUSTMENT_IN'
-                            ? adjustTarget.quantity +
-                              Number(adjustForm.quantity_change)
-                            : Math.max(
-                                0,
-                                adjustTarget.quantity -
-                                  Number(adjustForm.quantity_change)
-                              ),
-                      }}
-                      components={{ b: <span className="font-semibold" /> }}
-                    />
-                  </p>
-                )}
-              </div>
-              <div>
-                <Label>{t('common:fields.notes')}</Label>
-                <Textarea
-                  className="mt-1"
-                  placeholder={t('adjust.notesPlaceholder')}
-                  rows={2}
-                  value={adjustForm.notes}
-                  onChange={e =>
-                    setAdjustForm({ ...adjustForm, notes: e.target.value })
-                  }
-                />
-              </div>
-            </div>
-          )}
-          <DialogFooter className="mt-4">
-            <Button variant="outline" onClick={() => setAdjustDialog(false)}>
-              {t('common:actions.cancel')}
-            </Button>
-            <Button
-              onClick={handleAdjustStock}
-              disabled={
-                actionLoading ||
-                !adjustForm.quantity_change ||
-                Number(adjustForm.quantity_change) <= 0
-              }
-            >
-              {actionLoading ? (
-                <Loader2 className="h-4 w-4 mr-1 animate-spin" />
-              ) : (
-                <CheckCircle2 className="h-4 w-4 mr-1" />
-              )}
-              {t('adjust.apply')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* ── Edit Inventory Dialog ──────────────────────────────────────── */}
-      <Dialog open={editDialog} onOpenChange={setEditDialog}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto max-w-sm">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Pencil className="h-5 w-5" /> {t('edit.title')}
-            </DialogTitle>
-            <DialogDescription>
-              {editTarget
-                ? `${editTarget.product_name} @ ${editTarget.sales_channel_name}`
-                : ''}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4 mt-2">
-            <div>
-              <Label>{t('edit.minQuantity')}</Label>
-              <Input
-                type="number"
-                min="0"
-                className="mt-1"
-                value={editForm.minimum_quantity}
-                onChange={e =>
-                  setEditForm({ ...editForm, minimum_quantity: e.target.value })
-                }
-              />
-            </div>
-            <div>
-              <Label>{t('edit.maxQuantity')}</Label>
-              <Input
-                type="number"
-                min="0"
-                className="mt-1"
-                placeholder={t('common:states.optional')}
-                value={editForm.maximum_quantity}
-                onChange={e =>
-                  setEditForm({ ...editForm, maximum_quantity: e.target.value })
-                }
-              />
-            </div>
-            <div>
-              <Label>{t('fields.binLocation')}</Label>
-              <Input
-                className="mt-1"
-                placeholder={t('fields.binPlaceholder')}
-                value={editForm.bin_location}
-                onChange={e =>
-                  setEditForm({ ...editForm, bin_location: e.target.value })
-                }
-              />
-            </div>
-          </div>
-          <DialogFooter className="mt-4">
-            <Button variant="outline" onClick={() => setEditDialog(false)}>
-              {t('common:actions.cancel')}
-            </Button>
-            <Button onClick={handleEditInventory} disabled={actionLoading}>
-              {actionLoading ? (
-                <Loader2 className="h-4 w-4 mr-1 animate-spin" />
-              ) : (
-                <CheckCircle2 className="h-4 w-4 mr-1" />
-              )}
-              {t('common:actions.saveChanges')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* ── Delete Confirmation ────────────────────────────────────────── */}
-      <AlertDialog open={deleteDialog} onOpenChange={setDeleteDialog}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('delete.title')}</AlertDialogTitle>
-            <AlertDialogDescription>
+      <ConfirmDialog
+        open={deleteDialog.open}
+        onOpenChange={deleteDialog.setOpen}
+        title={t('delete.title', { count: deleteDialog.data.length })}
+        description={deleteDialog.data.length > 1 ? t('delete.groupBody') : toDelete && (
+          <>
+            <p>
               <Trans
                 t={t}
                 i18nKey="delete.body"
-                values={{
-                  product: deleteTarget?.product_name ?? '',
-                  channel: deleteTarget?.sales_channel_name ?? '',
-                }}
+                values={{ product: toDelete.product_name, channel: toDelete.sales_channel_name }}
                 components={{ b: <span className="font-semibold" /> }}
               />
-              <br />
-              <br />
+            </p>
+            <p className="mt-2">
               <Trans
                 t={t}
                 i18nKey="delete.currentQuantity"
-                values={{ qty: deleteTarget?.quantity ?? '' }}
-                components={{ qty: <span className="font-mono font-semibold" /> }}
+                values={{ qty: formatQty(toDelete.quantity) }}
+                components={{ qty: <span className="font-semibold tabular-nums" /> }}
               />
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t('common:actions.cancel')}</AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              onClick={handleDeleteInventory}
-            >
-              {actionLoading ? (
-                <Loader2 className="h-4 w-4 mr-1 animate-spin" />
-              ) : (
-                <Trash2 className="h-4 w-4 mr-1" />
-              )}
-              {t('common:actions.delete')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      {/* ── Transfer Dialog ────────────────────────────────────────────── */}
-      <Dialog open={transferDialog} onOpenChange={setTransferDialog}>
-        <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-2xl">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <ArrowRightLeft className="h-5 w-5" /> {t('transfer.title')}
-            </DialogTitle>
-            <DialogDescription>
-              {t('transfer.description')}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4 mt-2">
-            <div className="grid gap-3 sm:grid-cols-[1fr_auto_1fr] sm:items-end">
-            <div>
-              <Label>
-                {t('transfer.source')} <span className="text-destructive">*</span>
-              </Label>
-              <Select
-                value={transferForm.source_channel}
-                onValueChange={v =>
-                  setTransferForm({
-                    ...transferForm,
-                    source_channel: v,
-                    destination_channel:
-                      transferForm.destination_channel === v
-                        ? ''
-                        : transferForm.destination_channel,
-                    product: '',
-                    quantity: '',
-                  })
-                }
-              >
-                <SelectTrigger className="mt-1">
-                  <SelectValue placeholder={t('transfer.fromChannel')} />
-                </SelectTrigger>
-                <SelectContent>
-                  {channels
-                    .filter(c => c.is_active)
-                    .map(ch => (
-                      <SelectItem key={ch.id} value={String(ch.id)}>
-                        {ch.name}
-                      </SelectItem>
-                    ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="flex justify-center sm:pb-1">
-              <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                className="mt-1 h-10 w-10 rounded-full"
-                title={t('transfer.swap')}
-                disabled={
-                  !transferForm.source_channel ||
-                  !transferForm.destination_channel
-                }
-                onClick={handleSwapTransferChannels}
-              >
-                <ArrowRightLeft className="h-4 w-4" />
-              </Button>
-            </div>
-            <div>
-              <Label>
-                {t('transfer.destination')} <span className="text-destructive">*</span>
-              </Label>
-              <Select
-                value={transferForm.destination_channel}
-                onValueChange={v =>
-                  setTransferForm({ ...transferForm, destination_channel: v })
-                }
-              >
-                <SelectTrigger className="mt-1">
-                  <SelectValue placeholder={t('transfer.toChannel')} />
-                </SelectTrigger>
-                <SelectContent>
-                  {channels
-                    .filter(
-                      c =>
-                        c.is_active &&
-                        String(c.id) !== transferForm.source_channel
-                    )
-                    .map(ch => (
-                      <SelectItem key={ch.id} value={String(ch.id)}>
-                        {ch.name}
-                      </SelectItem>
-                    ))}
-                </SelectContent>
-              </Select>
-            </div>
-            </div>
-            <div>
-              <Label>
-                {t('fields.product')} <span className="text-destructive">*</span>
-              </Label>
-              <div className="mt-1">
-                <SearchableProductSelect
-                  products={transferProductOptions}
-                  value={transferForm.product}
-                  onChange={v =>
-                    setTransferForm({
-                      ...transferForm,
-                      product: v,
-                      quantity: '',
-                    })
-                  }
-                  disabled={!transferForm.source_channel}
-                  placeholder={
-                    transferForm.source_channel
-                      ? t('transfer.searchPlaceholder')
-                      : t('transfer.selectSourceFirst')
-                  }
-                  emptyMessage={t('transfer.emptyInSource')}
-                  autoFocus={transferDialog && Boolean(transferForm.source_channel)}
-                />
-              </div>
-              {transferForm.source_channel && transferProductOptions.length === 0 && (
-                <p className="mt-2 text-xs text-muted-foreground">
-                  {t('transfer.noProductsInSource')}
-                </p>
-              )}
-            </div>
-            {transferSelectedInventory && (
-              <div className="grid gap-2 rounded-md border bg-muted/30 p-3 sm:grid-cols-3">
-                <div>
-                  <p className="text-xs text-muted-foreground">{t('transfer.currentStock')}</p>
-                  <p className="text-lg font-semibold">{transferSelectedInventory.quantity}</p>
-                </div>
-                <div>
-                  <p className="text-xs text-muted-foreground">{t('fields.reserved')}</p>
-                  <p className="text-lg font-semibold">{transferSelectedInventory.reserved_quantity}</p>
-                </div>
-                <div>
-                  <p className="text-xs text-muted-foreground">{t('fields.available')}</p>
-                  <p className="text-lg font-semibold text-emerald-600">
-                    {transferSelectedInventory.available_quantity}
-                  </p>
-                </div>
-              </div>
-            )}
-            {transferForm.product && transferForm.source_channel && !transferSelectedInventory && (
-              <p className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-                {t('transfer.noStockWarning')}
-              </p>
-            )}
-            <div className="grid gap-3 sm:grid-cols-[180px_1fr]">
-            <div>
-              <Label>
-                {t('common:fields.quantity')} <span className="text-destructive">*</span>
-              </Label>
-              <Input
-                type="number"
-                min="1"
-                className="mt-1"
-                placeholder={t('transfer.quantityPlaceholder')}
-                value={transferForm.quantity}
-                onChange={e =>
-                  setTransferForm({ ...transferForm, quantity: e.target.value })
-                }
-              />
-              {transferSelectedInventory &&
-                Number(transferForm.quantity || 0) >
-                  transferSelectedInventory.available_quantity && (
-                  <p className="mt-1 text-xs text-destructive">
-                    {t('transfer.tooMuch')}
-                  </p>
-                )}
-            </div>
-            <div>
-              <Label>{t('common:fields.notes')}</Label>
-              <Textarea
-                className="mt-1"
-                placeholder={t('fields.notesPlaceholder')}
-                rows={2}
-                value={transferForm.notes}
-                onChange={e =>
-                  setTransferForm({ ...transferForm, notes: e.target.value })
-                }
-              />
-            </div>
-            </div>
-          </div>
-          <DialogFooter className="mt-4">
-            <Button variant="outline" onClick={() => setTransferDialog(false)}>
-              {t('common:actions.cancel')}
-            </Button>
-            <Button
-              onClick={handleTransfer}
-              disabled={
-                actionLoading ||
-                !transferForm.source_channel ||
-                !transferForm.destination_channel ||
-                !transferForm.product ||
-                !transferForm.quantity ||
-                Number(transferForm.quantity) <= 0 ||
-                (transferSelectedInventory
-                  ? Number(transferForm.quantity) >
-                    transferSelectedInventory.available_quantity
-                  : true)
-              }
-            >
-              {actionLoading ? (
-                <Loader2 className="h-4 w-4 mr-1 animate-spin" />
-              ) : (
-                <ArrowRightLeft className="h-4 w-4 mr-1" />
-              )}
-              {t('transfer.submit')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* ── Record Movement Dialog ─────────────────────────────────────── */}
-      <Dialog open={movementDialog} onOpenChange={setMovementDialog}>
-        <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-2xl">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <ArrowUpDown className="h-5 w-5" /> {t('movementForm.title')}
-            </DialogTitle>
-            <DialogDescription>
-              {t('movementForm.description')}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4 mt-2">
-            <div>
-              <Label>
-                {t('fields.salesChannelTitle')} <span className="text-destructive">*</span>
-              </Label>
-              <Select
-                value={movementForm.sales_channel}
-                onValueChange={v =>
-                  setMovementForm({ ...movementForm, sales_channel: v })
-                }
-              >
-                <SelectTrigger className="mt-1">
-                  <SelectValue placeholder={t('fields.selectChannel')} />
-                </SelectTrigger>
-                <SelectContent>
-                  {channels
-                    .filter(c => c.is_active)
-                    .map(ch => (
-                      <SelectItem key={ch.id} value={String(ch.id)}>
-                        {ch.name}
-                      </SelectItem>
-                    ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div>
-              <Label>
-                {t('fields.product')} <span className="text-destructive">*</span>
-              </Label>
-              <div className="mt-1">
-                <SearchableProductSelect
-                  products={products}
-                  value={movementForm.product}
-                  onChange={v =>
-                    setMovementForm({ ...movementForm, product: v })
-                  }
-                />
-              </div>
-            </div>
-            <div>
-              <Label>
-                {t('movementForm.type')} <span className="text-destructive">*</span>
-              </Label>
-              <Select
-                value={movementForm.movement_type}
-                onValueChange={v =>
-                  setMovementForm({
-                    ...movementForm,
-                    movement_type: v as MovementType,
-                  })
-                }
-              >
-                <SelectTrigger className="mt-1">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="PURCHASE">{t('movementForm.types.PURCHASE')}</SelectItem>
-                  <SelectItem value="SALE">{t('movementForm.types.SALE')}</SelectItem>
-                  <SelectItem value="RETURN_IN">{t('movementForm.types.RETURN_IN')}</SelectItem>
-                  <SelectItem value="RETURN_OUT">{t('movementForm.types.RETURN_OUT')}</SelectItem>
-                  <SelectItem value="ADJUSTMENT_IN">
-                    {t('movementForm.types.ADJUSTMENT_IN')}
-                  </SelectItem>
-                  <SelectItem value="ADJUSTMENT_OUT">
-                    {t('movementForm.types.ADJUSTMENT_OUT')}
-                  </SelectItem>
-                  <SelectItem value="DAMAGE">{t('movementForm.types.DAMAGE')}</SelectItem>
-                  <SelectItem value="INITIAL">{t('movementForm.types.INITIAL')}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <Label>
-                  {t('common:fields.quantity')} <span className="text-destructive">*</span>
-                </Label>
-                <Input
-                  type="number"
-                  min="1"
-                  className="mt-1"
-                  value={movementForm.quantity}
-                  onChange={e =>
-                    setMovementForm({
-                      ...movementForm,
-                      quantity: e.target.value,
-                    })
-                  }
-                />
-              </div>
-              <div>
-                <Label>{t('fields.unitCost')}</Label>
-                <Input
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  className="mt-1"
-                  placeholder={t('common:states.optional')}
-                  value={movementForm.unit_cost}
-                  onChange={e =>
-                    setMovementForm({
-                      ...movementForm,
-                      unit_cost: e.target.value,
-                    })
-                  }
-                />
-              </div>
-            </div>
-            <div>
-              <Label>{t('common:fields.notes')}</Label>
-              <Textarea
-                className="mt-1"
-                placeholder={t('fields.notesPlaceholder')}
-                rows={2}
-                value={movementForm.notes}
-                onChange={e =>
-                  setMovementForm({ ...movementForm, notes: e.target.value })
-                }
-              />
-            </div>
-          </div>
-          <DialogFooter className="mt-4">
-            <Button variant="outline" onClick={() => setMovementDialog(false)}>
-              {t('common:actions.cancel')}
-            </Button>
-            <Button
-              onClick={handleRecordMovement}
-              disabled={
-                actionLoading ||
-                !movementForm.sales_channel ||
-                !movementForm.product ||
-                !movementForm.quantity
-              }
-            >
-              {actionLoading ? (
-                <Loader2 className="h-4 w-4 mr-1 animate-spin" />
-              ) : (
-                <ArrowUpDown className="h-4 w-4 mr-1" />
-              )}
-              {t('movementForm.submit')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* ── Complete Movement Dialog ───────────────────────────────────── */}
-      <Dialog open={completeDialog} onOpenChange={setCompleteDialog}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto max-w-sm">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <CheckCircle2 className="h-5 w-5 text-green-600" /> {t('complete.title')}
-            </DialogTitle>
-            <DialogDescription>
-              <Trans
-                t={t}
-                i18nKey="complete.description"
-                values={{ reference: completeTarget?.reference_number ?? '' }}
-                components={{ ref: <span className="font-mono" /> }}
-              />
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3 mt-2">
-            {completeTarget && (
-              <div className="p-3 bg-muted rounded-lg text-sm space-y-1">
-                <p>
-                  <span className="text-muted-foreground">{t('complete.product')}</span>{' '}
-                  {completeTarget.product_name}
-                </p>
-                <p>
-                  <span className="text-muted-foreground">{t('complete.type')}</span>{' '}
-                  {movementTypeLabel(completeTarget.movement_type)}
-                </p>
-                <p>
-                  <span className="text-muted-foreground">{t('complete.quantity')}</span>{' '}
-                  {completeTarget.quantity}
-                </p>
-              </div>
-            )}
-            <div>
-              <Label>{t('complete.notes')}</Label>
-              <Textarea
-                className="mt-1"
-                placeholder={t('fields.notesPlaceholder')}
-                rows={2}
-                value={completeNotes}
-                onChange={e => setCompleteNotes(e.target.value)}
-              />
-            </div>
-          </div>
-          <DialogFooter className="mt-4">
-            <Button variant="outline" onClick={() => setCompleteDialog(false)}>
-              {t('common:actions.cancel')}
-            </Button>
-            <Button onClick={handleCompleteMovement} disabled={actionLoading}>
-              {actionLoading ? (
-                <Loader2 className="h-4 w-4 mr-1 animate-spin" />
-              ) : (
-                <CheckCircle2 className="h-4 w-4 mr-1" />
-              )}
-              {t('complete.submit')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* ── Success Dialog ─────────────────────────────────────────────── */}
-      <AlertDialog open={successDialog} onOpenChange={setSuccessDialog}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle className="flex items-center gap-2 text-green-600">
-              <CheckCircle2 className="h-5 w-5" /> {t('feedback.success')}
-            </AlertDialogTitle>
-            <AlertDialogDescription>{successMessage}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogAction>{t('feedback.ok')}</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      {/* ── Error Dialog ───────────────────────────────────────────────── */}
-      <AlertDialog open={errorDialog} onOpenChange={setErrorDialog}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle className="flex items-center gap-2 text-destructive">
-              <XCircle className="h-5 w-5" /> {t('feedback.error')}
-            </AlertDialogTitle>
-            <AlertDialogDescription className="whitespace-pre-line">
-              {errorMessage}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogAction>{t('feedback.ok')}</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </div>
+            </p>
+          </>
+        )}
+        icon={Trash2}
+        destructive
+        confirmLabel={t('common:actions.delete')}
+        busy={deleting}
+        onConfirm={() => void deleteRows()}
+      />
+    </Page>
   );
 }

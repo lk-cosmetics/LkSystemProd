@@ -8,14 +8,29 @@ import type { OrderDetail, OrderListItem } from '@/types';
 
 export interface ClientListParams {
   company?: number;
+  brand?: number;
   source?: string;
+  client_type?: string;
+  /** The `state` column of the client, whatever the letter case. */
+  governorate?: string;
   scope?: string;
   sales_channel?: number;
   is_active?: boolean;
+  is_blocked?: boolean;
+  /** Name, email, phone (also typed with spaces) and governorate. */
   search?: string;
   ordering?: string;
   page?: number;
   page_size?: number;
+}
+
+/** Figures of every client the user can see, whatever the filters of the list. */
+export interface ClientStats {
+  total: number;
+  woocommerce: number;
+  pos: number;
+  blocked: number;
+  points: string;
 }
 
 export interface CreateClientFromPOSRequest {
@@ -43,6 +58,20 @@ export const clientService = {
     return data;
   },
 
+  async getPage(params: ClientListParams) {
+    const { data } = await apiClient.get<PaginatedResponse<Client>>(
+      '/api/v1/clients/',
+      { params }
+    );
+    return data;
+  },
+
+  async getStats() {
+    const { data } = await apiClient.get<ClientStats>('/api/v1/clients/stats/');
+    return data;
+  },
+
+  /** The full record: the list leaves out the address, the postcode and the notes. */
   async getById(id: number) {
     const { data } = await apiClient.get<Client>(`/api/v1/clients/${id}/`);
     return data;
@@ -55,7 +84,7 @@ export const clientService = {
 
   /**
    * Create client directly from POS page.
-   * 
+   *
    * Best Practice:
    *   - Brand is automatically extracted from sales_channel (no need to send brand_id)
    *   - Source is automatically set to "POS"

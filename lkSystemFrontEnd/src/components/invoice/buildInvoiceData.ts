@@ -1,5 +1,6 @@
 import type { Company, OrderDetail } from '@/types';
 import type { PrintableOrderData } from '@/pages/pos/types';
+import type { ManualInvoice } from '@/services/invoice.service';
 import type { InvoiceData, InvoiceLine, InvoiceParty } from './types';
 import { amountInFrenchTnd } from './amountInWords';
 
@@ -15,6 +16,7 @@ const PAYMENT_LABELS: Record<string, string> = {
   cash: 'Espèces',
   card: 'Carte bancaire',
   bank_transfer: 'Virement',
+  cheque: 'Chèque',
   bacs: 'Virement bancaire',
   cod: 'Paiement à la livraison',
   cash_on_delivery: 'Paiement à la livraison',
@@ -195,5 +197,54 @@ export function invoiceFromPOS(data: PrintableOrderData, company: Company | null
       amountReceived: data.amountReceived,
       changeAmount: data.changeAmount,
     },
+  };
+}
+
+/** Build invoice data for an invoice written by hand + the seller company. */
+export function invoiceFromManual(invoice: ManualInvoice, company: Company | null): InvoiceData {
+  const taxRate = num(invoice.tax_rate);
+  const lines = invoice.lines.map((line): InvoiceLine => {
+    const fullPrice = num(line.unit_price);
+    const discount = num(line.discount_percent);
+    return {
+      name: line.description,
+      barcode: line.barcode || undefined,
+      quantity: line.quantity,
+      catalogUnitPrice: discount > 0 ? fullPrice : undefined,
+      unitPriceTtc: fullPrice * (1 - discount / 100),
+      totalHt: num(line.total) / (1 + taxRate / 100),
+      totalTtc: num(line.total),
+      promotionLabel: discount > 0 ? `${discount}%` : undefined,
+    };
+  });
+  const discountTotal = num(invoice.discount_total);
+  const taxableTtc = lines.reduce((sum, line) => sum + line.totalTtc, 0) - discountTotal;
+  const taxTotal = (taxableTtc * taxRate) / (100 + taxRate);
+  const total = num(invoice.total);
+  return {
+    company,
+    invoiceNumber: invoice.invoice_number,
+    dateISO: invoice.invoice_date,
+    client: {
+      name: invoice.invoice_client_name || undefined,
+      clientType: invoice.invoice_client_type,
+      matriculeFiscale: invoice.invoice_client_matricule_fiscale || undefined,
+      phone: invoice.invoice_client_phone || undefined,
+      email: invoice.invoice_client_email || undefined,
+      address: invoice.invoice_client_address || undefined,
+      city: invoice.invoice_client_city || undefined,
+    },
+    lines,
+    subtotal: taxableTtc - taxTotal,
+    discountTotal,
+    deliveryFee: num(invoice.delivery_fee),
+    taxTotal,
+    taxRate,
+    stampDuty: num(invoice.stamp_duty),
+    total,
+    currency: invoice.currency,
+    payment: invoice.payment_method ? { methodLabel: paymentLabel(invoice.payment_method) } : undefined,
+    amountInWords: amountInFrenchTnd(total),
+    note: invoice.note || undefined,
   };
 }

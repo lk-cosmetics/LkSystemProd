@@ -1,10 +1,22 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import {
+  keepPreviousData,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
   Banknote,
-  CalendarDays,
   CheckCircle2,
   CloudOff,
   Eye,
@@ -16,23 +28,23 @@ import {
   Trash2,
   Wallet,
 } from 'lucide-react';
+import { AppDialog } from '@/components/common/AppDialog';
+import { ConfirmDialog } from '@/components/common/ConfirmDialog';
+import { ChoiceSelect } from '@/components/common/ChoiceSelect';
+import { TablePagination } from '@/components/common/TablePagination';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
+import { usePagedRows, usePagination } from '@/hooks/usePagination';
 import { formatDate, formatDateTime, formatTime } from '@/i18n/format';
+import { nowTunisLocal } from '@/lib/tunisTime';
+import { cn } from '@/lib/utils';
+import { apiClient } from '@/services/axios';
 import {
   cashMovementService,
   cashSessionService,
@@ -49,14 +61,9 @@ import {
   offlineCaisseService,
   type PendingCaisseOp,
 } from '@/services/offlineCaisse.service';
-import {
-  POSDialogBody,
-  POSDialogContent,
-  POSDialogFooter,
-  POSDialogHeader,
-  POSPrimaryButton,
-  POSSecondaryButton,
-} from './POSDialog';
+import type { PaginatedResponse } from '@/types';
+import { apiErrorMessage } from '@/utils/apiError';
+import { POSPrimaryButton, POSSecondaryButton } from './POSDialog';
 import { roundTND } from './posPayment';
 import { fmtTND } from './types';
 
@@ -95,21 +102,9 @@ const parseAmount = (value: string) => {
   return Number.isFinite(parsed) ? roundTND(Math.max(0, parsed)) : 0;
 };
 
-const extractApiError = (error: unknown, fallback: string) => {
-  const data = (error as { response?: { data?: unknown } } | null)?.response
-    ?.data;
-  if (typeof data === 'string' && data) return data;
-  if (data && typeof data === 'object') {
-    const record = data as Record<string, unknown>;
-    const direct = record.detail ?? record.message ?? record.error;
-    if (typeof direct === 'string') return direct;
-    for (const value of Object.values(record)) {
-      if (Array.isArray(value) && typeof value[0] === 'string') return value[0];
-      if (typeof value === 'string') return value;
-    }
-  }
-  return error instanceof Error ? error.message : fallback;
-};
+/** The server's own sentence: the fields of these forms need no name in front. */
+const requestErrorMessage = (error: unknown, fallback: string) =>
+  apiErrorMessage(error, { fallback, label: false });
 
 const isNetworkError = (error: unknown) =>
   !(error as { response?: unknown } | null)?.response;
@@ -117,6 +112,22 @@ const isNetworkError = (error: unknown) =>
 /** A ``YYYY-MM-DD`` business day, e.g. "20 décembre 2026" / "20 December 2026". */
 const formatBusinessDate = (date: string) =>
   formatDate(date, { day: '2-digit', month: 'long', year: 'numeric' });
+
+/**
+ * One page of past days, with how many there are in all:
+ * `cashSessionService.list` stops at the first 20.
+ */
+async function loadSessionPage(
+  channelId: number,
+  page: number,
+  pageSize: number
+) {
+  const { data } = await apiClient.get<PaginatedResponse<CashSession>>(
+    '/api/v1/sales-channels/cash-sessions/',
+    { params: { sales_channel: channelId, page, page_size: pageSize } }
+  );
+  return data;
+}
 
 /** Label of a queued (not yet synced) movement, in the current language. */
 const pendingOperationLabel = (operation: PendingCaisseOp) => {
@@ -128,10 +139,28 @@ const pendingOperationLabel = (operation: PendingCaisseOp) => {
       ? DEPOSIT_CATEGORY_OPTIONS
       : EXPENSE_CATEGORY_OPTIONS;
   return (
-    options.find(option => option.value === category)?.label ??
-    operation.label
+    options.find(option => option.value === category)?.label ?? operation.label
   );
 };
+
+type Tone = 'default' | 'positive' | 'negative';
+
+const TONE_CLASS: Record<Tone, string> = {
+  default: '',
+  positive: 'text-emerald-700',
+  negative: 'text-destructive',
+};
+
+/** Too much or too little money in the drawer. */
+const differenceTone = (difference: string | number | null): Tone => {
+  const value = Number(difference || 0);
+  if (value === 0) return 'default';
+  return value > 0 ? 'positive' : 'negative';
+};
+
+/** "+2.500": a gap always shows its sign. */
+const fmtDifference = (difference: string | number) =>
+  `${Number(difference) > 0 ? '+' : ''}${fmtTND(difference)}`;
 
 function Metric({
   label,
@@ -142,13 +171,16 @@ function Metric({
   label: string;
   value: string | number;
   hint?: string;
-  tone?: 'default' | 'positive' | 'negative';
+  tone?: Tone;
 }) {
   return (
-    <div className="min-w-0 border-l-2 pl-3">
+    <div className="min-w-0">
       <p className="text-xs font-medium text-muted-foreground">{label}</p>
       <p
-        className={`mt-1 truncate text-xl font-bold tabular-nums ${tone === 'positive' ? 'text-emerald-700' : tone === 'negative' ? 'text-destructive' : ''}`}
+        className={cn(
+          'mt-1 truncate text-xl font-bold tabular-nums',
+          TONE_CLASS[tone]
+        )}
       >
         {value}
       </p>
@@ -205,6 +237,330 @@ function SessionSummary({ summary }: { summary: CashSessionSummary }) {
   );
 }
 
+/** Money that came in or went out of the drawer. */
+function SignedAmount({
+  incoming,
+  amount,
+}: {
+  incoming: boolean;
+  amount: string | number;
+}) {
+  return (
+    <span
+      className={cn(
+        'shrink-0 font-semibold whitespace-nowrap tabular-nums',
+        incoming ? TONE_CLASS.positive : TONE_CLASS.negative
+      )}
+    >
+      {incoming ? '+' : '-'}
+      {fmtTND(amount)} TND
+    </span>
+  );
+}
+
+/** Every operation of a day. Where it is narrow (a phone, next to the cart), a list instead of a table. */
+function JournalTable({
+  rows,
+  table,
+}: {
+  rows: readonly CaisseMovement[];
+  /** Under this name the device remembers the rows per page. */
+  table: string;
+}) {
+  const { t } = useTranslation(['pos', 'common']);
+  const { pageRows, paging } = usePagedRows(rows, table);
+
+  if (rows.length === 0) {
+    return (
+      <p className="px-5 py-10 text-center text-sm text-muted-foreground">
+        {t('caisse.journal.empty')}
+      </p>
+    );
+  }
+
+  return (
+    <div className="@container">
+      <ul className="divide-y @2xl:hidden">
+        {pageRows.map(row => (
+          <li key={row.id} className="flex items-start gap-3 px-4 py-3 text-sm">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="outline">{row.type_display}</Badge>
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {formatTime(row.occurred_at)}
+                </span>
+              </div>
+              <p className="mt-1 break-words">{row.detail}</p>
+              <p className="text-xs text-muted-foreground">
+                {row.created_by_name || '—'}
+              </p>
+            </div>
+            <SignedAmount
+              incoming={row.direction === 'in'}
+              amount={row.amount}
+            />
+          </li>
+        ))}
+      </ul>
+
+      <table className="hidden w-full text-sm @2xl:table">
+        <thead>
+          <tr className="border-b bg-muted/30 text-left text-xs text-muted-foreground">
+            <th className="px-5 py-3 font-medium">
+              {t('caisse.journal.time')}
+            </th>
+            <th className="px-4 py-3 font-medium">{t('common:fields.type')}</th>
+            <th className="px-4 py-3 font-medium">
+              {t('caisse.journal.detail')}
+            </th>
+            <th className="px-4 py-3 font-medium">
+              {t('caisse.journal.user')}
+            </th>
+            <th className="px-5 py-3 text-right font-medium">
+              {t('common:fields.amount')}
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {pageRows.map(row => (
+            <tr key={row.id} className="border-b last:border-0">
+              <td className="px-5 py-3 whitespace-nowrap text-muted-foreground tabular-nums">
+                {formatTime(row.occurred_at)}
+              </td>
+              <td className="px-4 py-3">
+                <Badge variant="outline">{row.type_display}</Badge>
+              </td>
+              <td className="max-w-80 px-4 py-3 break-words">{row.detail}</td>
+              <td className="px-4 py-3 text-muted-foreground">
+                {row.created_by_name || '—'}
+              </td>
+              <td className="px-5 py-3 text-right">
+                <SignedAmount
+                  incoming={row.direction === 'in'}
+                  amount={row.amount}
+                />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      <TablePagination {...paging} />
+    </div>
+  );
+}
+
+/** The figures of a past day: columns of the table, lines of the card where it is narrow. */
+const HISTORY_FIGURES = [
+  {
+    label: 'caisse.history.opening',
+    value: (row: CashSession) => fmtTND(row.opening_cash),
+  },
+  {
+    label: 'caisse.history.cash',
+    value: (row: CashSession) => fmtTND(row.summary.cash_sales),
+  },
+  {
+    label: 'caisse.history.card',
+    value: (row: CashSession) => fmtTND(row.summary.card_sales),
+  },
+  {
+    label: 'caisse.history.netRevenue',
+    value: (row: CashSession) => fmtTND(row.summary.revenue),
+  },
+  {
+    label: 'caisse.history.expected',
+    value: (row: CashSession) =>
+      fmtTND(row.closing_cash_expected ?? row.summary.cash_balance),
+  },
+  {
+    label: 'caisse.history.counted',
+    value: (row: CashSession) =>
+      row.closing_cash_actual == null ? '—' : fmtTND(row.closing_cash_actual),
+  },
+  {
+    label: 'caisse.history.difference',
+    value: (row: CashSession) =>
+      row.cash_difference == null ? (
+        '—'
+      ) : (
+        <span
+          className={cn(
+            'font-semibold',
+            TONE_CLASS[differenceTone(row.cash_difference)]
+          )}
+        >
+          {fmtDifference(row.cash_difference)}
+        </span>
+      ),
+  },
+  {
+    label: 'caisse.history.tickets',
+    value: (row: CashSession) => row.summary.revenue_count,
+  },
+] as const;
+
+/** Goes inside a `@container`. */
+function HistoryTable({
+  rows,
+  onView,
+}: {
+  rows: readonly CashSession[];
+  onView: (row: CashSession) => void;
+}) {
+  const { t } = useTranslation(['pos', 'common']);
+  const cashier = (row: CashSession) =>
+    row.closed_by_name || row.opened_by_name || t('caisse.history.automatic');
+  const state = (row: CashSession) => (
+    <Badge variant={row.status === 'CLOSED' ? 'secondary' : 'outline'}>
+      {row.status === 'CLOSED'
+        ? t('caisse.state.closed')
+        : t('caisse.state.open')}
+    </Badge>
+  );
+
+  return (
+    <>
+      <ul className="divide-y @2xl:hidden">
+        {rows.map(row => (
+          <li key={row.id} className="space-y-3 px-4 py-4 text-sm">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="font-medium">
+                  {formatBusinessDate(row.business_date)}
+                </p>
+                <p className="truncate text-xs text-muted-foreground">
+                  {cashier(row)}
+                </p>
+              </div>
+              {state(row)}
+            </div>
+            <dl className="grid grid-cols-2 gap-x-6 gap-y-1.5">
+              {HISTORY_FIGURES.map(figure => (
+                <div
+                  key={figure.label}
+                  className="flex items-baseline justify-between gap-2"
+                >
+                  <dt className="text-xs text-muted-foreground">
+                    {t(figure.label)}
+                  </dt>
+                  <dd className="tabular-nums">{figure.value(row)}</dd>
+                </div>
+              ))}
+            </dl>
+            <Button
+              variant="outline"
+              icon={Eye}
+              className="h-10 w-full"
+              onClick={() => onView(row)}
+            >
+              {t('caisse.history.viewDetail')}
+            </Button>
+          </li>
+        ))}
+      </ul>
+
+      <div className="hidden overflow-x-auto @2xl:block">
+        <table className="w-full min-w-[1240px] text-sm">
+          <thead>
+            <tr className="border-b bg-muted/30 text-left text-xs text-muted-foreground">
+              <th className="px-5 py-3 font-medium">
+                {t('common:fields.date')}
+              </th>
+              {HISTORY_FIGURES.map(figure => (
+                <th
+                  key={figure.label}
+                  className="px-4 py-3 text-right font-medium"
+                >
+                  {t(figure.label)}
+                </th>
+              ))}
+              <th className="px-4 py-3 font-medium">
+                {t('caisse.history.cashier')}
+              </th>
+              <th className="px-4 py-3 font-medium">
+                {t('common:fields.status')}
+              </th>
+              <th className="px-5 py-3" />
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(row => (
+              <tr
+                key={row.id}
+                className="border-b last:border-0 hover:bg-muted/20"
+              >
+                <td className="px-5 py-3 font-medium whitespace-nowrap">
+                  {formatBusinessDate(row.business_date)}
+                </td>
+                {HISTORY_FIGURES.map(figure => (
+                  <td
+                    key={figure.label}
+                    className="px-4 py-3 text-right tabular-nums"
+                  >
+                    {figure.value(row)}
+                  </td>
+                ))}
+                <td className="max-w-44 truncate px-4 py-3">{cashier(row)}</td>
+                <td className="px-4 py-3">{state(row)}</td>
+                <td className="px-5 py-3 text-right">
+                  <Button
+                    variant="ghost"
+                    size="icon-lg"
+                    icon={Eye}
+                    onClick={() => onView(row)}
+                    aria-label={t('caisse.history.viewDetail')}
+                  />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
+/** One manual movement of the day, saved or still waiting for the connection. */
+function MovementRow({
+  icon,
+  title,
+  detail,
+  incoming,
+  amount,
+  removeLabel,
+  onRemove,
+  removeDisabled,
+}: {
+  icon: ReactNode;
+  title: string;
+  detail: string;
+  incoming: boolean;
+  amount: string | number;
+  removeLabel: string;
+  onRemove: () => void;
+  removeDisabled?: boolean;
+}) {
+  return (
+    <li className="flex items-center gap-3 px-4 py-3 sm:px-5">
+      {icon}
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm font-medium">{title}</p>
+        <p className="truncate text-xs text-muted-foreground">{detail}</p>
+      </div>
+      <SignedAmount incoming={incoming} amount={amount} />
+      <Button
+        variant="ghost"
+        size="icon-lg"
+        icon={Trash2}
+        onClick={onRemove}
+        disabled={removeDisabled}
+        aria-label={removeLabel}
+      />
+    </li>
+  );
+}
+
 function MovementForm({
   type,
   onSubmit,
@@ -221,6 +577,7 @@ function MovementForm({
   submitting: boolean;
 }) {
   const { t } = useTranslation('pos');
+  const fieldId = useId();
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
   const [category, setCategory] = useState<CashMovementCategory>(
@@ -243,13 +600,14 @@ function MovementForm({
     <div className="space-y-4">
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-2">
-          <Label>
+          <Label htmlFor={`${fieldId}-amount`}>
             {type === 'deposit'
               ? t('caisse.form.amountAdded')
               : t('caisse.form.amountWithdrawn')}
           </Label>
           <div className="relative">
             <Input
+              id={`${fieldId}-amount`}
               value={amount}
               onChange={event => setAmount(event.target.value)}
               inputMode="decimal"
@@ -263,33 +621,26 @@ function MovementForm({
           </div>
         </div>
         <div className="space-y-2">
-          <Label>{t('caisse.form.reason')}</Label>
-          <Select
+          <Label htmlFor={`${fieldId}-reason`}>{t('caisse.form.reason')}</Label>
+          <ChoiceSelect
+            id={`${fieldId}-reason`}
             value={category}
-            onValueChange={value => setCategory(value as CashMovementCategory)}
+            onChange={setCategory}
+            options={options}
             disabled={disabled}
-          >
-            <SelectTrigger className="h-11">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {options.map(option => (
-                <SelectItem key={option.value} value={option.value}>
-                  {option.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+            className="h-11!"
+          />
         </div>
       </div>
       <div className="space-y-2">
-        <Label>
+        <Label htmlFor={`${fieldId}-note`}>
           {t('caisse.form.note')}{' '}
           <span className="font-normal text-muted-foreground">
             {t('caisse.form.optional')}
           </span>
         </Label>
         <Input
+          id={`${fieldId}-note`}
           value={note}
           onChange={event => setNote(event.target.value)}
           placeholder={t('caisse.form.notePlaceholder')}
@@ -301,16 +652,11 @@ function MovementForm({
         type="button"
         className="h-11 w-full"
         variant={type === 'deposit' ? 'default' : 'outline'}
+        icon={type === 'deposit' ? ArrowDownToLine : ArrowUpFromLine}
+        loading={submitting}
         onClick={() => void submit()}
-        disabled={disabled || submitting || parseAmount(amount) <= 0}
+        disabled={disabled || parseAmount(amount) <= 0}
       >
-        {submitting ? (
-          <Loader2 className="size-4 animate-spin" />
-        ) : type === 'deposit' ? (
-          <ArrowDownToLine className="size-4" />
-        ) : (
-          <ArrowUpFromLine className="size-4" />
-        )}
         {type === 'deposit'
           ? t('caisse.form.addCash')
           : t('caisse.form.recordCashOut')}
@@ -326,12 +672,14 @@ export default function POSCaisseTab({
   onAfterChange,
 }: Props) {
   const { t } = useTranslation(['pos', 'common']);
+  const queryClient = useQueryClient();
   const [current, setCurrent] = useState<CurrentCashSession | null>(null);
-  const [history, setHistory] = useState<CashSession[]>([]);
   const [journal, setJournal] = useState<CaisseMovement[]>([]);
   const [manualMovements, setManualMovements] = useState<CashMovement[]>([]);
   const [pending, setPending] = useState<PendingCaisseOp[]>([]);
   const [loading, setLoading] = useState(false);
+  /** The first answer arrived, good or bad. */
+  const [ready, setReady] = useState(false);
   const [movementSubmitting, setMovementSubmitting] = useState(false);
   const [openingAmount, setOpeningAmount] = useState('');
   const [opening, setOpening] = useState(false);
@@ -339,6 +687,11 @@ export default function POSCaisseTab({
   const [closingAmount, setClosingAmount] = useState('');
   const [closingNote, setClosingNote] = useState('');
   const [closing, setClosing] = useState(false);
+  const [closeError, setCloseError] = useState('');
+  const [movementToCancel, setMovementToCancel] = useState<CashMovement | null>(
+    null
+  );
+  const [cancelling, setCancelling] = useState(false);
   const [selectedHistory, setSelectedHistory] = useState<CashSession | null>(
     null
   );
@@ -346,6 +699,7 @@ export default function POSCaisseTab({
     CaisseMovement[]
   >([]);
   const [historyDetailLoading, setHistoryDetailLoading] = useState(false);
+  const [historyDetailError, setHistoryDetailError] = useState('');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [online, setOnline] = useState(() => navigator.onLine);
@@ -356,41 +710,89 @@ export default function POSCaisseTab({
   const isClosed = session?.status === 'CLOSED';
   const canOperate = Boolean(session && session.status === 'OPEN');
 
-  const refresh = useCallback(async () => {
-    if (!channelId) return;
-    setLoading(true);
-    setError('');
-    try {
-      const currentSession = await cashSessionService.current(channelId);
-      setCurrent(currentSession);
-      const date = currentSession.business_date;
-      const [sessions, dayJournal, movements, queued] = await Promise.all([
-        cashSessionService.list(channelId),
+  // Each past day costs the server several totals: they come page by page. The
+  // pages already seen can still be read without a connection.
+  const historyPaging = usePagination('caisseHistory');
+  const historyQuery = useQuery({
+    queryKey: [
+      'cash-sessions',
+      channelId,
+      historyPaging.page,
+      historyPaging.pageSize,
+    ],
+    queryFn: () =>
+      loadSessionPage(
+        channelId ?? 0,
+        historyPaging.page,
+        historyPaging.pageSize
+      ),
+    enabled: channelId !== null,
+    placeholderData: keepPreviousData,
+  });
+
+  const movementRows = useMemo(
+    () => [...pending, ...manualMovements],
+    [pending, manualMovements]
+  );
+  const { pageRows: movementPage, paging: movementPaging } = usePagedRows(
+    movementRows,
+    'caisseMovements'
+  );
+
+  const loadDay = useCallback(
+    async (date: string) => {
+      if (!channelId) return;
+      const wholeDay = {
+        sales_channel: channelId,
+        date_from: date,
+        date_to: date,
+        // In one answer (the server stops at 20 otherwise): the service worker
+        // keeps it, so every page of the list can be read offline.
+        page_size: 500,
+      };
+      const [dayJournal, movements] = await Promise.all([
         cashMovementService.caisseJournal(channelId, {
           date_from: date,
           date_to: date,
         }),
-        cashMovementService.list({
-          sales_channel: channelId,
-          date_from: date,
-          date_to: date,
-        }),
-        offlineCaisseService
-          .listPending(channelId)
-          .catch(() => [] as PendingCaisseOp[]),
+        cashMovementService.list(wholeDay),
       ]);
-      setHistory(sessions);
       setJournal(dayJournal.movements);
       setManualMovements(movements);
-      setPending(queued);
+    },
+    [channelId]
+  );
+
+  const refresh = useCallback(async () => {
+    if (!channelId) return;
+    setLoading(true);
+    setError('');
+    // Kept on this device: shown even when the server cannot be reached.
+    setPending(
+      await offlineCaisseService
+        .listPending(channelId)
+        .catch(() => [] as PendingCaisseOp[])
+    );
+    void queryClient.invalidateQueries({
+      queryKey: ['cash-sessions', channelId],
+    });
+    try {
+      const currentSession = await cashSessionService.current(channelId);
+      setCurrent(currentSession);
+      await loadDay(currentSession.business_date);
     } catch (requestError) {
       setError(
-        extractApiError(requestError, t('caisse.messages.loadFailed'))
+        requestErrorMessage(requestError, t('caisse.messages.loadFailed'))
       );
+      if (isNetworkError(requestError)) {
+        // The service worker may still have today's lists.
+        await loadDay(nowTunisLocal().slice(0, 10)).catch(() => undefined);
+      }
     } finally {
       setLoading(false);
+      setReady(true);
     }
-  }, [channelId, t]);
+  }, [channelId, loadDay, queryClient, t]);
 
   useEffect(() => {
     void refresh();
@@ -430,10 +832,10 @@ export default function POSCaisseTab({
       try {
         const result = await offlineCaisseService.sync(channelId);
         if (result.synced > 0)
-          setMessage(
-            t('caisse.messages.synced', { count: result.synced })
-          );
+          setMessage(t('caisse.messages.synced', { count: result.synced }));
         await refresh();
+        if (result.dropped > 0)
+          setError(t('caisse.messages.refused', { count: result.dropped }));
       } finally {
         syncingRef.current = false;
       }
@@ -451,7 +853,9 @@ export default function POSCaisseTab({
       await refresh();
       onAfterChange?.();
     } catch (requestError) {
-      setError(extractApiError(requestError, t('caisse.messages.openFailed')));
+      setError(
+        requestErrorMessage(requestError, t('caisse.messages.openFailed'))
+      );
     } finally {
       setOpening(false);
     }
@@ -460,7 +864,7 @@ export default function POSCaisseTab({
   const closeSession = async () => {
     if (!session || !online) return;
     setClosing(true);
-    setError('');
+    setCloseError('');
     try {
       await cashSessionService.close(
         session.id,
@@ -474,8 +878,8 @@ export default function POSCaisseTab({
       await refresh();
       onAfterChange?.();
     } catch (requestError) {
-      setError(
-        extractApiError(requestError, t('caisse.messages.closeFailed'))
+      setCloseError(
+        requestErrorMessage(requestError, t('caisse.messages.closeFailed'))
       );
     } finally {
       setClosing(false);
@@ -527,7 +931,7 @@ export default function POSCaisseTab({
         await refresh();
       } else {
         setError(
-          extractApiError(requestError, t('caisse.messages.recordFailed'))
+          requestErrorMessage(requestError, t('caisse.messages.recordFailed'))
         );
       }
     } finally {
@@ -535,22 +939,28 @@ export default function POSCaisseTab({
     }
   };
 
-  const removeMovement = async (id: number) => {
-    if (!window.confirm(t('caisse.messages.confirmCancel'))) return;
+  const cancelMovement = async () => {
+    if (!movementToCancel) return;
+    setCancelling(true);
     try {
-      await cashMovementService.remove(id);
+      await cashMovementService.remove(movementToCancel.id);
+      setMovementToCancel(null);
       await refresh();
       onAfterChange?.();
     } catch (requestError) {
+      setMovementToCancel(null);
       setError(
-        extractApiError(requestError, t('caisse.messages.cancelFailed'))
+        requestErrorMessage(requestError, t('caisse.messages.cancelFailed'))
       );
+    } finally {
+      setCancelling(false);
     }
   };
 
   const openHistoryDetail = async (row: CashSession) => {
     setSelectedHistory(row);
     setSelectedHistoryJournal([]);
+    setHistoryDetailError('');
     setHistoryDetailLoading(true);
     try {
       const detail = await cashMovementService.caisseJournal(
@@ -562,8 +972,11 @@ export default function POSCaisseTab({
       );
       setSelectedHistoryJournal(detail.movements);
     } catch (requestError) {
-      setError(
-        extractApiError(requestError, t('caisse.messages.journalLoadFailed'))
+      setHistoryDetailError(
+        requestErrorMessage(
+          requestError,
+          t('caisse.messages.journalLoadFailed')
+        )
       );
     } finally {
       setHistoryDetailLoading(false);
@@ -593,6 +1006,11 @@ export default function POSCaisseTab({
     );
   }
 
+  const historyCount = historyQuery.data?.count ?? 0;
+  // Without a connection, a page that was never opened cannot arrive.
+  const historyPageMissing =
+    !online && (!historyQuery.data || historyQuery.isPlaceholderData);
+
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-1 pb-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -612,31 +1030,31 @@ export default function POSCaisseTab({
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Badge
-            variant={isClosed ? 'secondary' : 'outline'}
-            className="h-8 px-3"
-          >
-            {isClosed ? (
-              <LockKeyhole className="mr-1.5 size-3.5" />
-            ) : (
-              <CheckCircle2 className="mr-1.5 size-3.5 text-emerald-600" />
-            )}
-            {isClosed
-              ? t('caisse.state.closed')
-              : session
-                ? t('caisse.state.open')
-                : t('caisse.state.notOpened')}
-          </Badge>
+          {current ? (
+            <Badge
+              variant={isClosed ? 'secondary' : 'outline'}
+              className="h-8 px-3"
+            >
+              {isClosed ? (
+                <LockKeyhole className="mr-1.5 size-3.5" />
+              ) : session ? (
+                <CheckCircle2 className="mr-1.5 size-3.5 text-emerald-600" />
+              ) : null}
+              {isClosed
+                ? t('caisse.state.closed')
+                : session
+                  ? t('caisse.state.open')
+                  : t('caisse.state.notOpened')}
+            </Badge>
+          ) : null}
           <Button
             variant="outline"
-            size="icon"
-            className="size-10"
+            size="icon-lg"
+            icon={RefreshCw}
+            loading={loading}
             onClick={() => void refresh()}
-            disabled={loading}
-            title={t('common:actions.refresh')}
-          >
-            <RefreshCw className={`size-4 ${loading ? 'animate-spin' : ''}`} />
-          </Button>
+            aria-label={t('common:actions.refresh')}
+          />
         </div>
       </div>
 
@@ -671,526 +1089,295 @@ export default function POSCaisseTab({
         </div>
       ) : null}
 
-      {(!session || !session.opening_cash_set) && !isClosed ? (
-        <Card className="p-5 sm:p-6">
-          <div className="grid gap-5 lg:grid-cols-[1fr_320px] lg:items-end">
-            <div>
-              <p className="text-base font-semibold">
-                {t('caisse.summary.opening')}
-              </p>
-              <p className="mt-1 max-w-2xl text-sm leading-6 text-muted-foreground">
-                {t('caisse.opening.text')}
-              </p>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="opening-cash">{t('caisse.opening.amount')}</Label>
-              <div className="flex gap-2">
-                <div className="relative flex-1">
-                  <Input
-                    id="opening-cash"
-                    value={openingAmount}
-                    onChange={event => setOpeningAmount(event.target.value)}
-                    inputMode="decimal"
-                    placeholder="0.000"
-                    className="h-12 pr-12 text-lg font-semibold tabular-nums"
-                  />
-                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-muted-foreground">
-                    TND
-                  </span>
-                </div>
-                <Button
-                  className="h-12 px-5"
-                  onClick={() => void openSession()}
-                  disabled={opening || !online}
-                >
-                  {opening ? (
-                    <Loader2 className="size-4 animate-spin" />
-                  ) : (
-                    <Wallet className="size-4" />
-                  )}{' '}
-                  {t('caisse.opening.open')}
-                </Button>
-              </div>
-              {!online ? (
-                <p className="text-xs text-amber-700">
-                  {t('caisse.opening.connectionRequired')}
-                </p>
-              ) : null}
-            </div>
-          </div>
-        </Card>
-      ) : null}
-
-      <Card className="p-5 sm:p-6">
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="text-base font-semibold">
-              {t('caisse.today.title')}
-            </p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              {t('caisse.today.subtitle')}
-            </p>
-          </div>
-          {canOperate ? (
-            <Button
-              variant="outline"
-              className="h-11"
-              onClick={() => {
-                setClosingAmount(summary.cash_balance);
-                setCloseOpen(true);
-              }}
-            >
-              <LockKeyhole className="size-4" /> {t('caisse.today.close')}
-            </Button>
-          ) : null}
+      {!ready ? (
+        <div
+          role="status"
+          className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground"
+        >
+          <Loader2 className="size-5 animate-spin" />
+          {t('common:states.loading')}
         </div>
-        <SessionSummary summary={summary} />
-        {isClosed && session ? (
-          <>
-            <Separator className="my-5" />
-            <div className="grid gap-4 sm:grid-cols-3">
-              <Metric
-                label={t('caisse.today.lockedExpected')}
-                value={`${fmtTND(session.closing_cash_expected || 0)} TND`}
-              />
-              <Metric
-                label={t('caisse.today.counted')}
-                value={`${fmtTND(session.closing_cash_actual || 0)} TND`}
-              />
-              <Metric
-                label={t('caisse.today.difference')}
-                value={`${Number(session.cash_difference || 0) >= 0 ? '+' : ''}${fmtTND(session.cash_difference || 0)} TND`}
-                tone={
-                  Number(session.cash_difference || 0) === 0
-                    ? 'default'
-                    : Number(session.cash_difference || 0) > 0
-                      ? 'positive'
-                      : 'negative'
-                }
-              />
-            </div>
-          </>
-        ) : null}
-      </Card>
-
-      <Tabs defaultValue="movements" className="space-y-4">
-        <TabsList className="h-11 w-full justify-start overflow-x-auto">
-          <TabsTrigger value="movements" className="h-9 gap-2">
-            <Banknote className="size-4" /> {t('caisse.tabs.movements')}
-          </TabsTrigger>
-          <TabsTrigger value="journal" className="h-9 gap-2">
-            <Receipt className="size-4" /> {t('caisse.tabs.journal')}
-          </TabsTrigger>
-          <TabsTrigger value="history" className="h-9 gap-2">
-            <History className="size-4" /> {t('caisse.tabs.history')}
-          </TabsTrigger>
-        </TabsList>
-
-        <TabsContent value="movements" className="space-y-4">
-          {!canOperate ? (
-            <div className="rounded-md border border-dashed px-5 py-8 text-center text-sm text-muted-foreground">
-              {isClosed
-                ? t('caisse.movements.dayClosed')
-                : t('caisse.movements.openFirst')}
-            </div>
-          ) : (
-            <div className="grid gap-4 lg:grid-cols-2">
-              <Card className="p-5">
-                <div className="mb-4 flex items-center gap-3">
-                  <span className="flex size-10 items-center justify-center rounded-md bg-emerald-50 text-emerald-700">
-                    <ArrowDownToLine className="size-5" />
-                  </span>
-                  <div>
-                    <p className="font-semibold">
-                      {t('caisse.movements.manualIn')}
-                    </p>
-                    <p className="text-sm text-muted-foreground">
-                      {t('caisse.movements.manualInHint')}
-                    </p>
-                  </div>
+      ) : (
+        <>
+          {(!session || !session.opening_cash_set) && !isClosed ? (
+            <Card className="p-5 sm:p-6">
+              <div className="grid gap-5 lg:grid-cols-[1fr_320px] lg:items-end">
+                <div>
+                  <p className="text-base font-semibold">
+                    {t('caisse.summary.opening')}
+                  </p>
+                  <p className="mt-1 max-w-2xl text-sm leading-6 text-muted-foreground">
+                    {t('caisse.opening.text')}
+                  </p>
                 </div>
-                <MovementForm
-                  type="deposit"
-                  disabled={!canOperate}
-                  submitting={movementSubmitting}
-                  onSubmit={values => createMovement('deposit', values)}
-                />
-              </Card>
-              <Card className="p-5">
-                <div className="mb-4 flex items-center gap-3">
-                  <span className="flex size-10 items-center justify-center rounded-md bg-red-50 text-red-700">
-                    <ArrowUpFromLine className="size-5" />
-                  </span>
-                  <div>
-                    <p className="font-semibold">
-                      {t('caisse.movements.manualOut')}
-                    </p>
-                    <p className="text-sm text-muted-foreground">
-                      {t('caisse.movements.manualOutHint')}
-                    </p>
-                  </div>
-                </div>
-                <MovementForm
-                  type="expense"
-                  disabled={!canOperate}
-                  submitting={movementSubmitting}
-                  onSubmit={values => createMovement('expense', values)}
-                />
-              </Card>
-            </div>
-          )}
-
-          {manualMovements.length > 0 || pending.length > 0 ? (
-            <Card className="overflow-hidden">
-              <div className="border-b px-5 py-4">
-                <p className="font-semibold">
-                  {t('caisse.movements.listTitle')}
-                </p>
-              </div>
-              <div className="divide-y">
-                {pending.map(operation => (
-                  <div
-                    key={operation.local_id}
-                    className="flex items-center gap-3 px-5 py-3"
-                  >
-                    <CloudOff className="size-4 shrink-0 text-amber-600" />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium">
-                        {pendingOperationLabel(operation)}
-                      </p>
-                      <p className="truncate text-xs text-muted-foreground">
-                        {t('caisse.movements.pending', {
-                          note: operation.note || t('caisse.movements.noNote'),
-                        })}
-                      </p>
+                <div className="space-y-2">
+                  <Label htmlFor="opening-cash">
+                    {t('caisse.opening.amount')}
+                  </Label>
+                  <div className="flex gap-2">
+                    <div className="relative flex-1">
+                      <Input
+                        id="opening-cash"
+                        value={openingAmount}
+                        onChange={event => setOpeningAmount(event.target.value)}
+                        inputMode="decimal"
+                        placeholder="0.000"
+                        className="h-12 pr-12 text-lg font-semibold tabular-nums"
+                      />
+                      <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-muted-foreground">
+                        TND
+                      </span>
                     </div>
-                    <span
-                      className={`font-semibold tabular-nums ${operation.kind === 'deposit' ? 'text-emerald-700' : 'text-destructive'}`}
-                    >
-                      {operation.kind === 'deposit' ? '+' : '-'}
-                      {fmtTND(operation.amount)} TND
-                    </span>
                     <Button
-                      variant="ghost"
-                      size="icon"
-                      className="size-9"
-                      onClick={() => {
-                        void offlineCaisseService
-                          .remove(operation.local_id)
-                          .then(refresh);
-                      }}
-                      title={t('caisse.movements.removeFromQueue')}
+                      className="h-12 px-5"
+                      icon={Wallet}
+                      loading={opening}
+                      onClick={() => void openSession()}
+                      disabled={!online}
                     >
-                      <Trash2 className="size-4" />
+                      {t('caisse.opening.open')}
                     </Button>
                   </div>
-                ))}
-                {manualMovements.map(movement => (
-                  <div
-                    key={movement.id}
-                    className="flex items-center gap-3 px-5 py-3"
-                  >
-                    {movement.movement_type === 'deposit' ? (
-                      <ArrowDownToLine className="size-4 shrink-0 text-emerald-700" />
-                    ) : (
-                      <ArrowUpFromLine className="size-4 shrink-0 text-destructive" />
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium">
-                        {movement.category_display}
-                      </p>
-                      <p className="truncate text-xs text-muted-foreground">
-                        {movement.created_by_name ||
-                          t('caisse.movements.unknownUser')}{' '}
-                        ·{' '}
-                        {movement.note || t('caisse.movements.noNote')}
-                      </p>
-                    </div>
-                    <span
-                      className={`font-semibold tabular-nums ${movement.movement_type === 'deposit' ? 'text-emerald-700' : 'text-destructive'}`}
-                    >
-                      {movement.movement_type === 'deposit' ? '+' : '-'}
-                      {fmtTND(movement.amount)} TND
-                    </span>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="size-9"
-                      onClick={() => void removeMovement(movement.id)}
-                      disabled={isClosed}
-                      title={t('caisse.movements.cancel')}
-                    >
-                      <Trash2 className="size-4" />
-                    </Button>
-                  </div>
-                ))}
+                  {!online ? (
+                    <p className="text-xs text-amber-700">
+                      {t('caisse.opening.connectionRequired')}
+                    </p>
+                  ) : null}
+                </div>
               </div>
             </Card>
           ) : null}
-        </TabsContent>
 
-        <TabsContent value="journal">
-          <Card className="overflow-hidden">
-            <div className="border-b px-5 py-4">
-              <p className="font-semibold">{t('caisse.journal.title')}</p>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {t('caisse.journal.subtitle')}
-              </p>
-            </div>
-            {journal.length === 0 ? (
-              <p className="px-5 py-10 text-center text-sm text-muted-foreground">
-                {t('caisse.journal.empty')}
-              </p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[680px] text-sm">
-                  <thead>
-                    <tr className="border-b bg-muted/30 text-left text-xs text-muted-foreground">
-                      <th className="px-5 py-3 font-medium">
-                        {t('caisse.journal.time')}
-                      </th>
-                      <th className="px-4 py-3 font-medium">
-                        {t('common:fields.type')}
-                      </th>
-                      <th className="px-4 py-3 font-medium">
-                        {t('caisse.journal.detail')}
-                      </th>
-                      <th className="px-4 py-3 font-medium">
-                        {t('caisse.journal.user')}
-                      </th>
-                      <th className="px-5 py-3 text-right font-medium">
-                        {t('common:fields.amount')}
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {journal.map(row => (
-                      <tr key={row.id} className="border-b last:border-0">
-                        <td className="whitespace-nowrap px-5 py-3 text-muted-foreground">
-                          {formatTime(row.occurred_at)}
-                        </td>
-                        <td className="px-4 py-3">
-                          <Badge variant="outline">{row.type_display}</Badge>
-                        </td>
-                        <td className="max-w-80 break-words px-4 py-3">
-                          {row.detail}
-                        </td>
-                        <td className="px-4 py-3 text-muted-foreground">
-                          {row.created_by_name || '—'}
-                        </td>
-                        <td
-                          className={`px-5 py-3 text-right font-semibold tabular-nums ${row.direction === 'in' ? 'text-emerald-700' : 'text-destructive'}`}
-                        >
-                          {row.direction === 'in' ? '+' : '-'}
-                          {fmtTND(row.amount)} TND
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+          <Card className="p-5 sm:p-6">
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-base font-semibold">
+                  {t('caisse.today.title')}
+                </p>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {t('caisse.today.subtitle')}
+                </p>
               </div>
-            )}
-          </Card>
-        </TabsContent>
-
-        <TabsContent value="history">
-          <Card className="overflow-hidden">
-            <div className="border-b px-5 py-4">
-              <p className="font-semibold">{t('caisse.history.title')}</p>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {t('caisse.history.subtitle')}
-              </p>
+              {canOperate ? (
+                <Button
+                  variant="outline"
+                  className="h-11"
+                  icon={LockKeyhole}
+                  onClick={() => {
+                    setClosingAmount(summary.cash_balance);
+                    setCloseError('');
+                    setCloseOpen(true);
+                  }}
+                >
+                  {t('caisse.today.close')}
+                </Button>
+              ) : null}
             </div>
-            {history.length === 0 ? (
-              <p className="px-5 py-10 text-center text-sm text-muted-foreground">
-                {t('caisse.history.empty')}
-              </p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[1240px] text-sm">
-                  <thead>
-                    <tr className="border-b bg-muted/30 text-left text-xs text-muted-foreground">
-                      <th className="px-5 py-3 font-medium">
-                        {t('common:fields.date')}
-                      </th>
-                      <th className="px-4 py-3 text-right font-medium">
-                        {t('caisse.history.opening')}
-                      </th>
-                      <th className="px-4 py-3 text-right font-medium">
-                        {t('caisse.history.cash')}
-                      </th>
-                      <th className="px-4 py-3 text-right font-medium">
-                        {t('caisse.history.card')}
-                      </th>
-                      <th className="px-4 py-3 text-right font-medium">
-                        {t('caisse.history.netRevenue')}
-                      </th>
-                      <th className="px-4 py-3 text-right font-medium">
-                        {t('caisse.history.expected')}
-                      </th>
-                      <th className="px-4 py-3 text-right font-medium">
-                        {t('caisse.history.counted')}
-                      </th>
-                      <th className="px-4 py-3 text-right font-medium">
-                        {t('caisse.history.difference')}
-                      </th>
-                      <th className="px-4 py-3 text-right font-medium">
-                        {t('caisse.history.tickets')}
-                      </th>
-                      <th className="px-4 py-3 font-medium">
-                        {t('caisse.history.cashier')}
-                      </th>
-                      <th className="px-4 py-3 font-medium">
-                        {t('common:fields.status')}
-                      </th>
-                      <th className="px-5 py-3"></th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {history.map(row => (
-                      <tr
-                        key={row.id}
-                        className="border-b last:border-0 hover:bg-muted/20"
-                      >
-                        <td className="whitespace-nowrap px-5 py-3 font-medium">
-                          {formatBusinessDate(row.business_date)}
-                        </td>
-                        <td className="px-4 py-3 text-right tabular-nums">
-                          {fmtTND(row.opening_cash)}
-                        </td>
-                        <td className="px-4 py-3 text-right tabular-nums">
-                          {fmtTND(row.summary.cash_sales)}
-                        </td>
-                        <td className="px-4 py-3 text-right tabular-nums">
-                          {fmtTND(row.summary.card_sales)}
-                        </td>
-                        <td className="px-4 py-3 text-right font-semibold tabular-nums">
-                          {fmtTND(row.summary.revenue)}
-                        </td>
-                        <td className="px-4 py-3 text-right tabular-nums">
-                          {fmtTND(
-                            row.closing_cash_expected ??
-                              row.summary.cash_balance
-                          )}
-                        </td>
-                        <td className="px-4 py-3 text-right tabular-nums">
-                          {row.closing_cash_actual == null
-                            ? '—'
-                            : fmtTND(row.closing_cash_actual)}
-                        </td>
-                        <td
-                          className={`px-4 py-3 text-right font-semibold tabular-nums ${Number(row.cash_difference || 0) < 0 ? 'text-destructive' : Number(row.cash_difference || 0) > 0 ? 'text-emerald-700' : ''}`}
-                        >
-                          {row.cash_difference == null
-                            ? '—'
-                            : `${Number(row.cash_difference) > 0 ? '+' : ''}${fmtTND(row.cash_difference)}`}
-                        </td>
-                        <td className="px-4 py-3 text-right">
-                          {row.summary.revenue_count}
-                        </td>
-                        <td className="max-w-44 truncate px-4 py-3">
-                          {row.closed_by_name ||
-                            row.opened_by_name ||
-                            t('caisse.history.automatic')}
-                        </td>
-                        <td className="px-4 py-3">
-                          <Badge
-                            variant={
-                              row.status === 'CLOSED' ? 'secondary' : 'outline'
-                            }
-                          >
-                            {row.status === 'CLOSED'
-                              ? t('caisse.state.closed')
-                              : t('caisse.state.open')}
-                          </Badge>
-                        </td>
-                        <td className="px-5 py-3 text-right">
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="size-9"
-                            onClick={() => void openHistoryDetail(row)}
-                            title={t('caisse.history.viewDetail')}
-                          >
-                            <Eye className="size-4" />
-                          </Button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+            <SessionSummary summary={summary} />
+            {isClosed && session ? (
+              <>
+                <Separator className="my-5" />
+                <div className="grid gap-4 sm:grid-cols-3">
+                  <Metric
+                    label={t('caisse.today.lockedExpected')}
+                    value={`${fmtTND(session.closing_cash_expected || 0)} TND`}
+                  />
+                  <Metric
+                    label={t('caisse.today.counted')}
+                    value={`${fmtTND(session.closing_cash_actual || 0)} TND`}
+                  />
+                  <Metric
+                    label={t('caisse.today.difference')}
+                    value={`${fmtDifference(session.cash_difference || 0)} TND`}
+                    tone={differenceTone(session.cash_difference)}
+                  />
+                </div>
+              </>
+            ) : null}
           </Card>
-        </TabsContent>
-      </Tabs>
 
-      <Dialog
-        open={closeOpen}
-        onOpenChange={next => !closing && setCloseOpen(next)}
-      >
-        <POSDialogContent size="compact">
-          <POSDialogHeader
-            title={t('caisse.close.title')}
-            description={t('caisse.businessDay', {
-              date: current ? formatBusinessDate(current.business_date) : '',
-            })}
-            aside={<LockKeyhole className="size-6" />}
-          />
-          <POSDialogBody className="space-y-5">
-            <div className="flex items-end justify-between gap-4 border-b pb-4">
-              <span className="text-sm text-muted-foreground">
-                {t('caisse.summary.expectedCash')}
-              </span>
-              <span className="text-2xl font-bold tabular-nums">
-                {fmtTND(summary.cash_balance)} TND
-              </span>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="closing-cash">
-                {t('caisse.close.countedLabel')}
-              </Label>
-              <div className="relative">
-                <Input
-                  id="closing-cash"
-                  value={closingAmount}
-                  onChange={event => setClosingAmount(event.target.value)}
-                  inputMode="decimal"
-                  autoFocus
-                  className="h-12 pr-12 text-xl font-semibold tabular-nums"
+          <Tabs defaultValue="movements" className="space-y-4">
+            <TabsList className="h-11 w-full justify-start overflow-x-auto">
+              <TabsTrigger value="movements" className="h-9 gap-2">
+                <Banknote className="size-4" /> {t('caisse.tabs.movements')}
+              </TabsTrigger>
+              <TabsTrigger value="journal" className="h-9 gap-2">
+                <Receipt className="size-4" /> {t('caisse.tabs.journal')}
+              </TabsTrigger>
+              <TabsTrigger value="history" className="h-9 gap-2">
+                <History className="size-4" /> {t('caisse.tabs.history')}
+              </TabsTrigger>
+            </TabsList>
+
+            <TabsContent value="movements" className="space-y-4">
+              {!canOperate ? (
+                <div className="rounded-md border border-dashed px-5 py-8 text-center text-sm text-muted-foreground">
+                  {isClosed
+                    ? t('caisse.movements.dayClosed')
+                    : t('caisse.movements.openFirst')}
+                </div>
+              ) : (
+                <div className="grid gap-4 lg:grid-cols-2">
+                  <Card className="p-5">
+                    <div className="mb-4 flex items-center gap-3">
+                      <span className="flex size-10 items-center justify-center rounded-md bg-emerald-50 text-emerald-700">
+                        <ArrowDownToLine className="size-5" />
+                      </span>
+                      <div>
+                        <p className="font-semibold">
+                          {t('caisse.movements.manualIn')}
+                        </p>
+                        <p className="text-sm text-muted-foreground">
+                          {t('caisse.movements.manualInHint')}
+                        </p>
+                      </div>
+                    </div>
+                    <MovementForm
+                      type="deposit"
+                      disabled={!canOperate}
+                      submitting={movementSubmitting}
+                      onSubmit={values => createMovement('deposit', values)}
+                    />
+                  </Card>
+                  <Card className="p-5">
+                    <div className="mb-4 flex items-center gap-3">
+                      <span className="flex size-10 items-center justify-center rounded-md bg-red-50 text-red-700">
+                        <ArrowUpFromLine className="size-5" />
+                      </span>
+                      <div>
+                        <p className="font-semibold">
+                          {t('caisse.movements.manualOut')}
+                        </p>
+                        <p className="text-sm text-muted-foreground">
+                          {t('caisse.movements.manualOutHint')}
+                        </p>
+                      </div>
+                    </div>
+                    <MovementForm
+                      type="expense"
+                      disabled={!canOperate}
+                      submitting={movementSubmitting}
+                      onSubmit={values => createMovement('expense', values)}
+                    />
+                  </Card>
+                </div>
+              )}
+
+              {movementRows.length > 0 ? (
+                <Card className="gap-0 overflow-hidden py-0">
+                  <p className="border-b px-4 py-4 font-semibold sm:px-5">
+                    {t('caisse.movements.listTitle')}
+                  </p>
+                  <ul className="divide-y">
+                    {movementPage.map(row =>
+                      'local_id' in row ? (
+                        <MovementRow
+                          key={row.local_id}
+                          icon={
+                            <CloudOff className="size-4 shrink-0 text-amber-600" />
+                          }
+                          title={pendingOperationLabel(row)}
+                          detail={t('caisse.movements.pending', {
+                            note: row.note || t('caisse.movements.noNote'),
+                          })}
+                          incoming={row.kind === 'deposit'}
+                          amount={row.amount}
+                          removeLabel={t('caisse.movements.removeFromQueue')}
+                          onRemove={() => {
+                            void offlineCaisseService
+                              .remove(row.local_id)
+                              .then(refresh);
+                          }}
+                        />
+                      ) : (
+                        <MovementRow
+                          key={row.id}
+                          icon={
+                            row.movement_type === 'deposit' ? (
+                              <ArrowDownToLine className="size-4 shrink-0 text-emerald-700" />
+                            ) : (
+                              <ArrowUpFromLine className="size-4 shrink-0 text-destructive" />
+                            )
+                          }
+                          title={row.category_display}
+                          detail={`${row.created_by_name || t('caisse.movements.unknownUser')} · ${row.note || t('caisse.movements.noNote')}`}
+                          incoming={row.movement_type === 'deposit'}
+                          amount={row.amount}
+                          removeLabel={t('caisse.movements.cancel')}
+                          onRemove={() => setMovementToCancel(row)}
+                          removeDisabled={isClosed}
+                        />
+                      )
+                    )}
+                  </ul>
+                  <TablePagination {...movementPaging} />
+                </Card>
+              ) : null}
+            </TabsContent>
+
+            <TabsContent value="journal">
+              <Card className="gap-0 overflow-hidden py-0">
+                <div className="border-b px-4 py-4 sm:px-5">
+                  <p className="font-semibold">{t('caisse.journal.title')}</p>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    {t('caisse.journal.subtitle')}
+                  </p>
+                </div>
+                <JournalTable rows={journal} table="caisseJournal" />
+              </Card>
+            </TabsContent>
+
+            <TabsContent value="history">
+              <Card className="@container gap-0 overflow-hidden py-0">
+                <div className="border-b px-4 py-4 sm:px-5">
+                  <p className="font-semibold">{t('caisse.history.title')}</p>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    {t('caisse.history.subtitle')}
+                  </p>
+                </div>
+                {historyQuery.data &&
+                historyCount > 0 &&
+                !historyPageMissing ? (
+                  <HistoryTable
+                    rows={historyQuery.data.results}
+                    onView={row => void openHistoryDetail(row)}
+                  />
+                ) : (
+                  <p className="px-5 py-10 text-center text-sm text-muted-foreground">
+                    {historyPageMissing
+                      ? t('caisse.history.offline')
+                      : historyQuery.data
+                        ? t('caisse.history.empty')
+                        : historyQuery.isError
+                          ? requestErrorMessage(
+                              historyQuery.error,
+                              t('caisse.history.loadFailed')
+                            )
+                          : t('common:states.loading')}
+                  </p>
+                )}
+                <TablePagination
+                  {...historyPaging}
+                  count={historyCount}
+                  disabled={online && historyQuery.isPlaceholderData}
                 />
-                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-muted-foreground">
-                  TND
-                </span>
-              </div>
-            </div>
-            <div className="flex items-center justify-between rounded-md border px-4 py-3">
-              <span className="font-semibold">
-                {t('caisse.today.difference')}
-              </span>
-              <span
-                className={`text-xl font-bold tabular-nums ${liveDifference < 0 ? 'text-destructive' : liveDifference > 0 ? 'text-emerald-700' : ''}`}
-              >
-                {liveDifference > 0 ? '+' : ''}
-                {fmtTND(liveDifference)} TND
-              </span>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="closing-note">
-                {t('caisse.close.noteLabel')}{' '}
-                <span className="font-normal text-muted-foreground">
-                  {t('caisse.form.optional')}
-                </span>
-              </Label>
-              <Textarea
-                id="closing-note"
-                value={closingNote}
-                onChange={event => setClosingNote(event.target.value)}
-                placeholder={t('caisse.close.notePlaceholder')}
-              />
-            </div>
-          </POSDialogBody>
-          <POSDialogFooter>
+              </Card>
+            </TabsContent>
+          </Tabs>
+        </>
+      )}
+
+      <AppDialog
+        open={closeOpen}
+        onOpenChange={setCloseOpen}
+        size="lg"
+        busy={closing}
+        title={t('caisse.close.title')}
+        description={t('caisse.businessDay', {
+          date: current ? formatBusinessDate(current.business_date) : '',
+        })}
+        footer={
+          <>
             <POSSecondaryButton
               onClick={() => setCloseOpen(false)}
               disabled={closing}
@@ -1198,167 +1385,194 @@ export default function POSCaisseTab({
               {t('common:actions.cancel')}
             </POSSecondaryButton>
             <POSPrimaryButton
+              icon={LockKeyhole}
+              loading={closing}
               onClick={() => void closeSession()}
-              disabled={closing || closingAmount.trim() === ''}
+              disabled={closingAmount.trim() === ''}
             >
-              {closing ? (
-                <Loader2 className="size-4 animate-spin" />
-              ) : (
-                <LockKeyhole className="size-4" />
-              )}{' '}
               {t('caisse.today.close')}
             </POSPrimaryButton>
-          </POSDialogFooter>
-        </POSDialogContent>
-      </Dialog>
+          </>
+        }
+      >
+        <div className="space-y-5">
+          <div className="flex items-end justify-between gap-4 border-b pb-4">
+            <span className="text-sm text-muted-foreground">
+              {t('caisse.summary.expectedCash')}
+            </span>
+            <span className="text-2xl font-bold tabular-nums">
+              {fmtTND(summary.cash_balance)} TND
+            </span>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="closing-cash">
+              {t('caisse.close.countedLabel')}
+            </Label>
+            <div className="relative">
+              <Input
+                id="closing-cash"
+                value={closingAmount}
+                onChange={event => setClosingAmount(event.target.value)}
+                inputMode="decimal"
+                autoFocus
+                className="h-12 pr-12 text-xl font-semibold tabular-nums"
+              />
+              <span className="absolute top-1/2 right-3 -translate-y-1/2 text-xs font-semibold text-muted-foreground">
+                TND
+              </span>
+            </div>
+          </div>
+          <div className="flex items-center justify-between rounded-md border px-4 py-3">
+            <span className="font-semibold">
+              {t('caisse.today.difference')}
+            </span>
+            <span
+              className={cn(
+                'text-xl font-bold tabular-nums',
+                TONE_CLASS[differenceTone(liveDifference)]
+              )}
+            >
+              {fmtDifference(liveDifference)} TND
+            </span>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="closing-note">
+              {t('caisse.close.noteLabel')}{' '}
+              <span className="font-normal text-muted-foreground">
+                {t('caisse.form.optional')}
+              </span>
+            </Label>
+            <Textarea
+              id="closing-note"
+              value={closingNote}
+              onChange={event => setClosingNote(event.target.value)}
+              placeholder={t('caisse.close.notePlaceholder')}
+            />
+          </div>
+          {closeError ? (
+            <p
+              role="alert"
+              className="rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive"
+            >
+              {closeError}
+            </p>
+          ) : null}
+        </div>
+      </AppDialog>
 
-      <Dialog
+      <ConfirmDialog
+        open={movementToCancel !== null}
+        onOpenChange={next => {
+          if (!next) setMovementToCancel(null);
+        }}
+        title={t('caisse.cancelMovement.title')}
+        description={t('caisse.cancelMovement.description')}
+        cancelLabel={t('caisse.cancelMovement.keep')}
+        confirmLabel={t('caisse.movements.cancel')}
+        icon={Trash2}
+        destructive
+        busy={cancelling}
+        onConfirm={() => void cancelMovement()}
+      />
+
+      <AppDialog
         open={Boolean(selectedHistory)}
         onOpenChange={next => {
-          if (!next) {
-            setSelectedHistory(null);
-            setSelectedHistoryJournal([]);
-          }
+          if (!next) setSelectedHistory(null);
         }}
+        size="xl"
+        title={t('caisse.detail.title')}
+        description={
+          selectedHistory
+            ? `${formatBusinessDate(selectedHistory.business_date)} · ${selectedHistory.sales_channel_name}`
+            : ''
+        }
+        footer={
+          <POSPrimaryButton onClick={() => setSelectedHistory(null)}>
+            {t('common:actions.close')}
+          </POSPrimaryButton>
+        }
       >
-        <POSDialogContent size="default">
-          <POSDialogHeader
-            title={t('caisse.detail.title')}
-            description={
-              selectedHistory
-                ? `${formatBusinessDate(selectedHistory.business_date)} · ${selectedHistory.sales_channel_name}`
-                : ''
-            }
-            aside={<CalendarDays className="size-6" />}
-          />
-          {selectedHistory ? (
-            <POSDialogBody className="space-y-6">
-              <SessionSummary summary={selectedHistory.summary} />
-              <Separator />
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Metric
-                  label={t('caisse.detail.openedBy')}
-                  value={
-                    selectedHistory.opened_by_name ||
-                    t('caisse.history.automatic')
-                  }
-                  hint={formatDateTime(selectedHistory.opened_at)}
-                />
-                <Metric
-                  label={t('caisse.detail.closedBy')}
-                  value={selectedHistory.closed_by_name || '—'}
-                  hint={
-                    selectedHistory.closed_at
-                      ? formatDateTime(selectedHistory.closed_at)
-                      : t('caisse.detail.stillOpen')
-                  }
-                />
-                <Metric
-                  label={t('caisse.today.counted')}
-                  value={
-                    selectedHistory.closing_cash_actual == null
-                      ? '—'
-                      : `${fmtTND(selectedHistory.closing_cash_actual)} TND`
-                  }
-                />
-                <Metric
-                  label={t('caisse.detail.finalDifference')}
-                  value={
-                    selectedHistory.cash_difference == null
-                      ? '—'
-                      : `${Number(selectedHistory.cash_difference) > 0 ? '+' : ''}${fmtTND(selectedHistory.cash_difference)} TND`
-                  }
-                  tone={
-                    Number(selectedHistory.cash_difference || 0) < 0
-                      ? 'negative'
-                      : Number(selectedHistory.cash_difference || 0) > 0
-                        ? 'positive'
-                        : 'default'
-                  }
-                />
-              </div>
-              {selectedHistory.closing_note ? (
-                <div className="rounded-md border p-4">
-                  <p className="text-xs font-semibold uppercase text-muted-foreground">
-                    {t('caisse.close.noteLabel')}
-                  </p>
-                  <p className="mt-2 whitespace-pre-wrap text-sm">
-                    {selectedHistory.closing_note}
-                  </p>
-                </div>
-              ) : null}
-              <section>
-                <h3 className="font-semibold">
-                  {t('caisse.detail.journalTitle')}
-                </h3>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  {t('caisse.detail.journalSubtitle')}
+        {selectedHistory ? (
+          <div className="space-y-6">
+            <SessionSummary summary={selectedHistory.summary} />
+            <Separator />
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Metric
+                label={t('caisse.detail.openedBy')}
+                value={
+                  selectedHistory.opened_by_name ||
+                  t('caisse.history.automatic')
+                }
+                hint={formatDateTime(selectedHistory.opened_at)}
+              />
+              <Metric
+                label={t('caisse.detail.closedBy')}
+                value={selectedHistory.closed_by_name || '—'}
+                hint={
+                  selectedHistory.closed_at
+                    ? formatDateTime(selectedHistory.closed_at)
+                    : t('caisse.detail.stillOpen')
+                }
+              />
+              <Metric
+                label={t('caisse.today.counted')}
+                value={
+                  selectedHistory.closing_cash_actual == null
+                    ? '—'
+                    : `${fmtTND(selectedHistory.closing_cash_actual)} TND`
+                }
+              />
+              <Metric
+                label={t('caisse.detail.finalDifference')}
+                value={
+                  selectedHistory.cash_difference == null
+                    ? '—'
+                    : `${fmtDifference(selectedHistory.cash_difference)} TND`
+                }
+                tone={differenceTone(selectedHistory.cash_difference)}
+              />
+            </div>
+            {selectedHistory.closing_note ? (
+              <div className="rounded-md border p-4">
+                <p className="text-sm font-semibold">
+                  {t('caisse.close.noteLabel')}
                 </p>
-                {historyDetailLoading ? (
-                  <div className="flex items-center justify-center py-8">
-                    <Loader2 className="size-5 animate-spin" />
-                  </div>
-                ) : selectedHistoryJournal.length === 0 ? (
-                  <p className="py-8 text-center text-sm text-muted-foreground">
-                    {t('caisse.journal.empty')}
-                  </p>
-                ) : (
-                  <div className="mt-4 overflow-x-auto border-y">
-                    <table className="w-full min-w-[620px] text-sm">
-                      <thead>
-                        <tr className="border-b bg-muted/30 text-left text-xs text-muted-foreground">
-                          <th className="px-3 py-2 font-medium">
-                            {t('caisse.journal.time')}
-                          </th>
-                          <th className="px-3 py-2 font-medium">
-                            {t('common:fields.type')}
-                          </th>
-                          <th className="px-3 py-2 font-medium">
-                            {t('caisse.journal.detail')}
-                          </th>
-                          <th className="px-3 py-2 font-medium">
-                            {t('caisse.journal.user')}
-                          </th>
-                          <th className="px-3 py-2 text-right font-medium">
-                            {t('common:fields.amount')}
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {selectedHistoryJournal.map(row => (
-                          <tr key={row.id} className="border-b last:border-0">
-                            <td className="whitespace-nowrap px-3 py-2 text-muted-foreground">
-                              {formatTime(row.occurred_at)}
-                            </td>
-                            <td className="px-3 py-2">{row.type_display}</td>
-                            <td className="max-w-72 break-words px-3 py-2">
-                              {row.detail}
-                            </td>
-                            <td className="px-3 py-2 text-muted-foreground">
-                              {row.created_by_name || '—'}
-                            </td>
-                            <td
-                              className={`px-3 py-2 text-right font-semibold tabular-nums ${row.direction === 'in' ? 'text-emerald-700' : 'text-destructive'}`}
-                            >
-                              {row.direction === 'in' ? '+' : '-'}
-                              {fmtTND(row.amount)}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </section>
-            </POSDialogBody>
-          ) : null}
-          <POSDialogFooter className="sm:justify-end">
-            <POSPrimaryButton onClick={() => setSelectedHistory(null)}>
-              {t('common:actions.close')}
-            </POSPrimaryButton>
-          </POSDialogFooter>
-        </POSDialogContent>
-      </Dialog>
+                <p className="mt-2 text-sm whitespace-pre-wrap">
+                  {selectedHistory.closing_note}
+                </p>
+              </div>
+            ) : null}
+            <section>
+              <h3 className="font-semibold">
+                {t('caisse.detail.journalTitle')}
+              </h3>
+              <p className="mt-1 text-sm text-muted-foreground">
+                {t('caisse.detail.journalSubtitle')}
+              </p>
+              {historyDetailLoading ? (
+                <div className="flex items-center justify-center py-8">
+                  <Loader2 className="size-5 animate-spin" />
+                </div>
+              ) : historyDetailError ? (
+                <p
+                  role="alert"
+                  className="py-8 text-center text-sm text-destructive"
+                >
+                  {historyDetailError}
+                </p>
+              ) : (
+                <div className="mt-4 border-t">
+                  <JournalTable
+                    rows={selectedHistoryJournal}
+                    table="caisseDayJournal"
+                  />
+                </div>
+              )}
+            </section>
+          </div>
+        ) : null}
+      </AppDialog>
     </div>
   );
 }

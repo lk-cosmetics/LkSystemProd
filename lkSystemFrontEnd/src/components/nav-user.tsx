@@ -14,7 +14,7 @@ import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { UserAvatar } from '@/components/users/UserAvatar';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -33,6 +33,7 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from '@/components/ui/sidebar';
+import { apiErrorMessage } from '@/utils/apiError';
 import { getMediaUrl } from '@/utils/helpers';
 import { LanguageSubMenu } from '@/components/LanguageMenu';
 import { useAuthStore } from '@/store/authStore';
@@ -41,10 +42,6 @@ import {
   workspaceService,
   type Workspace,
 } from '@/services/workspace.service';
-
-/** Two-letter initials from a display name, e.g. "Saker Hajji" → "SH". */
-const getInitials = (name: string): string =>
-  name.trim().split(/\s+/).slice(0, 2).map(p => p[0]?.toUpperCase() ?? '').join('') || 'U';
 
 export function NavUser({
   user,
@@ -110,11 +107,9 @@ export function NavUser({
       const name = brandId ? target?.brands.find(b => b.id === brandId)?.name : target?.name;
       toast.success(t('userMenu.switched', { name: name ?? '' }));
       // Land on the dashboard of the new workspace.
-      navigate('/dashboard');
+      void navigate('/dashboard');
     } catch (err) {
-      toast.error(
-        err instanceof Error ? err.message : t('userMenu.switchFailed'),
-      );
+      toast.error(apiErrorMessage(err, { fallback: t('userMenu.switchFailed') }));
     } finally {
       setSwitching(false);
     }
@@ -123,7 +118,7 @@ export function NavUser({
   const handleLogout = () => {
     logout();
     queryClient.clear();
-    navigate('/login');
+    void navigate('/login');
   };
 
   return (
@@ -135,10 +130,7 @@ export function NavUser({
               size="lg"
               className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
             >
-              <Avatar className="h-8 w-8 rounded-full">
-                <AvatarImage src={getMediaUrl(user.avatar) || ''} alt={user.name} />
-                <AvatarFallback className="rounded-full">{getInitials(user.name)}</AvatarFallback>
-              </Avatar>
+              <UserAvatar name={user.name} src={user.avatar} />
               <div className="grid flex-1 text-left text-sm leading-tight">
                 <span className="truncate font-medium">{user.name}</span>
                 {activeCompanyName ? (
@@ -162,10 +154,7 @@ export function NavUser({
           >
             <DropdownMenuLabel className="p-0 font-normal">
               <div className="flex items-center gap-2 px-1 py-1.5 text-left text-sm">
-                <Avatar className="h-8 w-8 rounded-full">
-                  <AvatarImage src={getMediaUrl(user.avatar) || ''} alt={user.name} />
-                  <AvatarFallback className="rounded-full">{getInitials(user.name)}</AvatarFallback>
-                </Avatar>
+                <UserAvatar name={user.name} src={user.avatar} />
                 <div className="grid flex-1 text-left text-sm leading-tight">
                   <span className="truncate font-medium">{user.name}</span>
                   <span className="text-muted-foreground truncate text-xs">

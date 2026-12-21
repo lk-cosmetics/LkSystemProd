@@ -36,17 +36,6 @@ export function useSalesChannels(enablePolling = true, pollingInterval = 30_000)
   });
 }
 
-/**
- * Fetch single sales channel by ID.
- */
-export function useSalesChannel(id: number | null) {
-  return useQuery({
-    queryKey: salesChannelsKeys.detail(id!),
-    queryFn: () => salesChannelService.getChannelById(id!),
-    enabled: id != null && id > 0,
-  });
-}
-
 // ============================================================================
 // MUTATIONS
 // ============================================================================
@@ -62,38 +51,6 @@ export function useCreateSalesChannel() {
     mutationFn: (data: CreateSalesChannelRequest) =>
       salesChannelService.createChannel(data),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: salesChannelsKeys.lists() });
-    },
-  });
-}
-
-/**
- * Full update sales channel.
- */
-export function useUpdateSalesChannel() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationKey: ['salesChannels'],
-    mutationFn: ({ id, data }: { id: number; data: Partial<CreateSalesChannelRequest> }) =>
-      salesChannelService.updateChannel(id, data),
-    onMutate: async ({ id, data }) => {
-      await queryClient.cancelQueries({ queryKey: salesChannelsKeys.lists() });
-      const previous = queryClient.getQueryData<SalesChannel[]>(salesChannelsKeys.lists());
-
-      queryClient.setQueryData<SalesChannel[]>(salesChannelsKeys.lists(), (old = []) =>
-        old.map(ch => (ch.id === id ? { ...ch, ...data } : ch)),
-      );
-
-      return { previous };
-    },
-    onError: (_error, _variables, context) => {
-      if (context?.previous) {
-        queryClient.setQueryData(salesChannelsKeys.lists(), context.previous);
-      }
-    },
-    onSettled: (_data, _error, variables) => {
-      queryClient.invalidateQueries({ queryKey: salesChannelsKeys.detail(variables.id) });
       queryClient.invalidateQueries({ queryKey: salesChannelsKeys.lists() });
     },
   });

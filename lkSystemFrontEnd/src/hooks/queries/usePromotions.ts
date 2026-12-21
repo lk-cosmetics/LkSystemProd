@@ -6,11 +6,9 @@ import {
   type PromotionGroupQueryParams,
 } from '@/services/promotion.service';
 import type {
-  CreatePromotionRequest,
   PromotionGroupDetail,
   PromotionGroupListItem,
   UpdatePromotionGroupRequest,
-  UpdatePromotionRequest,
 } from '@/types';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -60,61 +58,11 @@ export const PROMOTION_MUTATION_KEY = ['promotions'] as const;
 // Queries
 // ─────────────────────────────────────────────────────────────────────────────
 
-export function usePromotions() {
-  return useQuery({
-    queryKey: promotionsKeys.lists(),
-    queryFn: () => promotionService.getAllPromotions(),
-    staleTime: 3 * 60 * 1000,
-  });
-}
-
-export function usePromotion(id: number) {
-  return useQuery({
-    queryKey: promotionsKeys.detail(id),
-    queryFn: () => promotionService.getPromotionById(id),
-    enabled: !!id,
-  });
-}
-
-export function usePromotionChannelRules(id: number) {
-  return useQuery({
-    queryKey: promotionsKeys.channelRules(id),
-    queryFn: () => promotionService.getChannelRules(id),
-    enabled: !!id,
-  });
-}
-
-export function usePromotionAnalytics() {
-  return useQuery({
-    queryKey: promotionsKeys.all,
-    queryFn: () => promotionService.getAnalytics(),
-  });
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Mutations — every onSuccess goes through ``invalidatePromotions`` so the
 // Promotions page, details dialog, POS product grid and analytics widgets
 // all stay in lock-step after any change.
 // ─────────────────────────────────────────────────────────────────────────────
-
-export function useCreatePromotion() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationKey: [...PROMOTION_MUTATION_KEY, 'create'],
-    mutationFn: (data: CreatePromotionRequest) => promotionService.createPromotion(data),
-    onSuccess: () => invalidatePromotions(queryClient),
-  });
-}
-
-export function useUpdatePromotion() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationKey: [...PROMOTION_MUTATION_KEY, 'update'],
-    mutationFn: ({ id, data }: { id: number; data: UpdatePromotionRequest }) =>
-      promotionService.updatePromotion(id, data),
-    onSuccess: () => invalidatePromotions(queryClient),
-  });
-}
 
 export function useDeletePromotion() {
   const queryClient = useQueryClient();
@@ -140,23 +88,6 @@ export function useDeactivatePromotion() {
     mutationKey: [...PROMOTION_MUTATION_KEY, 'deactivate'],
     mutationFn: (id: number) => promotionService.deactivatePromotion(id),
     onSuccess: () => invalidatePromotions(queryClient),
-  });
-}
-
-export function useDuplicatePromotion() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationKey: [...PROMOTION_MUTATION_KEY, 'duplicate'],
-    mutationFn: (id: number) => promotionService.duplicatePromotion(id),
-    onSuccess: () => invalidatePromotions(queryClient),
-  });
-}
-
-export function useCalculateDiscount() {
-  // Pure RPC — doesn't mutate server state, so no invalidation.
-  return useMutation({
-    mutationFn: (data: { promotion_id: number; sales_channel_id: number; product_id: number }) =>
-      promotionService.calculateDiscount(data),
   });
 }
 

@@ -5,7 +5,7 @@
 
 import { apiClient } from './axios';
 import type { Company, CompanyListItem, CreateCompanyRequest, PaginatedResponse } from '@/types';
-import { AUTH_CONFIG } from '@/utils/constants';
+import { ALL_ROWS, AUTH_CONFIG } from '@/utils/constants';
 import i18n from '@/i18n';
 
 /** Company API field → key of its label in the `companies` namespace. */
@@ -85,7 +85,8 @@ class CompanyService {
    */
   async getAllCompanies(): Promise<CompanyListItem[]> {
     const response = await apiClient.get<PaginatedResponse<CompanyListItem>>(
-      AUTH_CONFIG.COMPANY_ENDPOINT
+      AUTH_CONFIG.COMPANY_ENDPOINT,
+      { params: { page_size: ALL_ROWS } }
     );
     if (response.data && 'results' in response.data) {
       return response.data.results.map((c) =>
@@ -102,7 +103,8 @@ class CompanyService {
    */
   async getActiveCompanies(): Promise<CompanyListItem[]> {
     const response = await apiClient.get<PaginatedResponse<CompanyListItem>>(
-      `${AUTH_CONFIG.COMPANY_ENDPOINT}active/`
+      `${AUTH_CONFIG.COMPANY_ENDPOINT}active/`,
+      { params: { page_size: ALL_ROWS } }
     );
     if (response.data && 'results' in response.data) {
       return response.data.results.map((c) =>

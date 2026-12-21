@@ -23,6 +23,12 @@ const roles = {
     users: 'Users',
     type: 'Type',
   },
+  counts: {
+    permissions_one: '{{count}} permission',
+    permissions_other: '{{count}} permissions',
+    users_one: '{{count}} user',
+    users_other: '{{count}} users',
+  },
   types: {
     system: 'System',
     custom: 'Custom',
@@ -67,6 +73,7 @@ const roles = {
     manufacturing: 'Manufacturing',
   },
   permissionPicker: {
+    selected: '{{shown}} of {{count}} selected',
     selectAll: 'Select All',
     clear: 'Clear',
     expand: 'Expand',
@@ -75,8 +82,8 @@ const roles = {
     noMatch: 'No permissions match your filter.',
   },
   pageAccess: {
-    total_one: '/ {{count}} page',
-    total_other: '/ {{count}} pages',
+    selected_one: '{{shown}} of {{count}} page',
+    selected_other: '{{shown}} of {{count}} pages',
     enableAll: 'Enable all',
     disableAll: 'Disable all',
     confirmDisableAll: {
@@ -177,8 +184,6 @@ const roles = {
   },
   detail: {
     noDescription: 'No description provided',
-    scope: 'Scope',
-    type: 'Type',
     accessiblePages: 'Accessible Pages',
     noPages: "This role can't open any page.",
     permissions: 'Permissions',
@@ -191,7 +196,6 @@ const roles = {
   dialog: {
     editTitle: 'Edit Role',
     createTitle: 'Create New Role',
-    editDescription: 'Update the role settings and permissions.',
     createDescription: 'Define a new role with specific permissions.',
     tabs: {
       general: 'General',
@@ -219,7 +223,6 @@ const roles = {
   },
   assign: {
     title: 'Assign Role',
-    description: 'Select a user and optionally a scope entity.',
     user: 'User',
     selectUser: 'Select a user...',
     selectBrand: 'Select a brand...',
@@ -245,7 +248,6 @@ const roles = {
     deleted: 'Role deleted',
     deleteFailed: 'Failed to delete role',
     assignLoadFailed: 'Failed to load data for assignment',
-    selectUser: 'Select a user',
     assigned: 'Role assigned successfully',
     assignFailed: 'Failed to assign role',
     revoked: 'Assignment revoked',

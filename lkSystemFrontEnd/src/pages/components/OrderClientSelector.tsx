@@ -13,39 +13,25 @@
  * The selected client is surfaced to the parent via ``onChange``; the parent
  * sends its id + a billing block to the order endpoint.
  */
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { isAxiosError } from 'axios';
-import {
-  AlertTriangle,
-  Building2,
-  Check,
-  Loader2,
-  Mail,
-  MapPin,
-  Phone,
-  Search,
-  Truck,
-  User,
-  UserPlus,
-  X,
-} from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Building2, Mail, MapPin, Phone, User, UserPlus, X } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { SearchSelect } from '@/components/ui/search-select';
+import { SearchSelect, type SearchSelectOption } from '@/components/ui/search-select';
 import { useClients, useCreateClient } from '@/hooks/queries/useClients';
 import { useDebounce } from '@/hooks/useDebounce';
 import { TUNISIA_GOVERNORATE_OPTIONS } from '@/constants/tunisia';
 import i18n from '@/i18n';
 import type { Client, CreateClientRequest, PaginatedResponse } from '@/types';
+import { apiErrorMessage } from '@/utils/apiError';
+import { ChoiceSelect } from '@/components/common/ChoiceSelect';
+import { FormField } from '@/components/common/FormField';
+import { Notice } from '@/components/common/Notice';
+
+/** The server is only searched from this many letters. */
+const MIN_SEARCH_LENGTH = 2;
 
 interface OrderClientSelectorProps {
   value: Client | null;
@@ -60,32 +46,20 @@ interface OrderClientSelectorProps {
   disabled?: boolean;
 }
 
-/** Pull a human-readable message out of an unknown (often Axios) error. */
-function readApiError(err: unknown, fallback: string): string {
-  if (isAxiosError(err)) {
-    const data: unknown = err.response?.data;
-    if (typeof data === 'string') return data;
-    if (data && typeof data === 'object') {
-      const record = data as Record<string, unknown>;
-      if (typeof record.detail === 'string') return record.detail;
-      const firstKey = Object.keys(record)[0];
-      if (firstKey) {
-        const val = record[firstKey];
-        const msg = Array.isArray(val) ? String(val[0]) : String(val);
-        // Friendly rewrite of the most common uniqueness clashes.
-        if (/phone/i.test(firstKey) || /phone/i.test(msg)) {
-          return i18n.t('orderDialogs:clientSelector.phoneTaken');
-        }
-        if (/email/i.test(firstKey) && /exist|registered|unique/i.test(msg)) {
-          return i18n.t('orderDialogs:clientSelector.emailTaken');
-        }
-        return firstKey === 'detail' ? msg : `${firstKey}: ${msg}`;
-      }
-    }
-  }
-  if (err instanceof Error) return err.message;
-  return fallback;
-}
+// Fields the API may refuse, named as on the form.
+const FIELD_LABELS = {
+  email: 'common:fields.email',
+  phone: 'common:fields.phone',
+  first_name: 'orderDialogs:fields.firstName',
+  last_name: 'orderDialogs:fields.lastName',
+  matricule_fiscale: 'orderDialogs:clientSelector.matricule',
+  state: 'orderDialogs:fields.governorate',
+  city: 'orderDialogs:clientSelector.delegationCity',
+  address: 'orderDialogs:fields.deliveryAddress',
+} as const;
+
+const fieldLabel = (field: string) =>
+  field in FIELD_LABELS ? i18n.t(FIELD_LABELS[field as keyof typeof FIELD_LABELS]) : undefined;
 
 function normalizeClients(
   data: PaginatedResponse<Client> | Client[] | undefined
@@ -120,33 +94,52 @@ export function OrderClientSelector({
   brandId,
   disabled = false,
 }: OrderClientSelectorProps) {
-  const { t } = useTranslation('orderDialogs');
+  const { t } = useTranslation(['orderDialogs', 'common']);
   const [mode, setMode] = useState<'search' | 'create'>('search');
   const [search, setSearch] = useState('');
-  const debouncedSearch = useDebounce(search.trim(), 300);
+  const term = search.trim();
+  const debouncedTerm = useDebounce(term, 300);
+  const lastTermRef = useRef('');
 
   const [createForm, setCreateForm] = useState(EMPTY_CREATE_FORM);
   const [createError, setCreateError] = useState('');
 
   const createMutation = useCreateClient();
 
-  const searchEnabled = !value && mode === 'search' && debouncedSearch.length >= 2;
   const { data, isFetching } = useClients(
-    { search: debouncedSearch, page_size: 8 },
-    { enabled: searchEnabled }
+    { search: debouncedTerm, page_size: 8 },
+    { enabled: !value && mode === 'search' && debouncedTerm.length >= MIN_SEARCH_LENGTH }
   );
   const results = useMemo(() => normalizeClients(data), [data]);
+  const searchable = term.length >= MIN_SEARCH_LENGTH;
+  const searching = searchable && (isFetching || term !== debouncedTerm);
+
+  const clientOptions: SearchSelectOption[] = searchable
+    ? (searching ? [] : results.map(client => ({
+      value: String(client.id),
+      label: clientLabel(client),
+      hint: [client.phone, client.email, client.is_blocked && t('customer.blocked')].filter(Boolean).join(' · '),
+    })))
+    : [{ value: 'min-chars', label: t('clientSelector.minChars'), disabled: true }];
+
+  const handleSearch = (text: string) => {
+    setSearch(text);
+    // The list empties its search box when it closes: keep the last words, they
+    // prefill the "new client" form. A single letter means they were erased.
+    const typed = text.trim();
+    if (typed) lastTermRef.current = typed.length >= MIN_SEARCH_LENGTH ? typed : '';
+  };
 
   const setField = (field: keyof typeof createForm, val: string) =>
     setCreateForm(prev => ({ ...prev, [field]: val }));
 
   const openCreate = () => {
     // Pre-fill from whatever the user already typed so search→create is smooth.
-    const term = search.trim();
+    const typed = lastTermRef.current;
     const prefill = { ...EMPTY_CREATE_FORM };
-    if (term.includes('@')) prefill.email = term;
-    else if (/^[+\d][\d\s-]{4,}$/.test(term)) prefill.phone = term;
-    else if (term) prefill.first_name = term;
+    if (typed.includes('@')) prefill.email = typed;
+    else if (/^[+\d][\d\s-]{4,}$/.test(typed)) prefill.phone = typed;
+    else if (typed) prefill.first_name = typed;
     setCreateForm(prefill);
     setCreateError('');
     setMode('create');
@@ -197,9 +190,9 @@ export function OrderClientSelector({
       onChange(created);
       setCreateForm(EMPTY_CREATE_FORM);
       setMode('search');
-      setSearch('');
+      lastTermRef.current = '';
     } catch (err) {
-      setCreateError(readApiError(err, t('clientSelector.createFailed')));
+      setCreateError(apiErrorMessage(err, { fallback: t('clientSelector.createFailed'), label: fieldLabel }));
     }
   };
 
@@ -209,25 +202,18 @@ export function OrderClientSelector({
       .map(part => (part || '').trim())
       .filter(Boolean)
       .join(', ');
+    const TypeIcon = value.client_type === 'COMPANY' ? Building2 : User;
     return (
-      <div className="rounded-lg border bg-muted/30 p-3">
+      <div className="space-y-2 rounded-lg border bg-muted/30 p-3">
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 items-start gap-2">
             <span className="mt-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
-              {value.client_type === 'COMPANY' ? (
-                <Building2 className="size-4" />
-              ) : (
-                <User className="size-4" />
-              )}
+              <TypeIcon className="size-4" />
             </span>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <span className="truncate text-sm font-medium">{clientLabel(value)}</span>
-                {value.is_blocked && (
-                  <span className="rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-semibold text-red-700">
-                    {t('customer.blocked')}
-                  </span>
-                )}
+                {value.is_blocked && <Badge variant="destructive">{t('customer.blocked')}</Badge>}
               </div>
               <div className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
                 {value.phone && (
@@ -237,9 +223,9 @@ export function OrderClientSelector({
                   </span>
                 )}
                 {value.email && (
-                  <span className="inline-flex items-center gap-1">
-                    <Mail className="size-3" />
-                    {value.email}
+                  <span className="inline-flex min-w-0 items-center gap-1">
+                    <Mail className="size-3 shrink-0" />
+                    <span className="truncate">{value.email}</span>
                   </span>
                 )}
               </div>
@@ -251,36 +237,15 @@ export function OrderClientSelector({
               )}
             </div>
           </div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="h-7 shrink-0 gap-1 px-2 text-xs"
-            onClick={() => onChange(null)}
-            disabled={disabled}
-          >
-            <X className="size-3.5" />
+          <Button variant="ghost" size="sm" icon={X} className="-mt-1 -mr-1 max-sm:h-10" onClick={() => onChange(null)} disabled={disabled}>
             {t('clientSelector.change')}
           </Button>
         </div>
-        {!addressLine && (
-          <div className="mt-2 flex gap-1.5 text-xs text-amber-700">
-            <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-            <span>
-              {t('clientSelector.noAddress')}
-            </span>
-          </div>
-        )}
+        {!addressLine && <Notice>{t('clientSelector.noAddress')}</Notice>}
         {value.is_blocked && (
-          <div className="mt-2 flex items-start gap-2 rounded-md border border-red-300 bg-red-50 px-2.5 py-2 text-xs dark:border-red-500/40 dark:bg-red-500/10">
-            <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-red-600 dark:text-red-400" />
-            <div className="min-w-0">
-              <p className="font-semibold text-red-800 dark:text-red-300">{t('customer.blockedTitle')}</p>
-              <p className="mt-0.5 break-words text-red-700/90 dark:text-red-300/80">
-                {value.blocked_reason || t('customer.noReason')} {t('clientSelector.reviewBeforeCompleting')}
-              </p>
-            </div>
-          </div>
+          <Notice tone="danger" icon={AlertTriangle} title={t('customer.blockedTitle')}>
+            {value.blocked_reason || t('customer.noReason')} {t('clientSelector.reviewBeforeCompleting')}
+          </Notice>
         )}
       </div>
     );
@@ -288,166 +253,126 @@ export function OrderClientSelector({
 
   // ── Inline create form ─────────────────────────────────────────────────────
   if (mode === 'create') {
+    const isCompany = createForm.client_type === 'COMPANY';
     return (
-      <div className="space-y-3 rounded-lg border p-3">
-        <div className="flex items-center justify-between">
-          <span className="flex items-center gap-1.5 text-sm font-medium">
+      <div className="space-y-4 rounded-lg border p-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="flex items-center gap-1.5 text-sm font-semibold">
             <UserPlus className="size-4" />
             {t('clientSelector.newClient')}
           </span>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="h-7 px-2 text-xs"
-            onClick={cancelCreate}
-            disabled={createMutation.isPending}
-          >
+          <Button variant="ghost" size="sm" icon={ArrowLeft} className="max-sm:h-10" onClick={cancelCreate} disabled={createMutation.isPending}>
             {t('clientSelector.backToSearch')}
           </Button>
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
-          <div className="col-span-2">
-            <Label className="text-xs">{t('clientSelector.clientType')}</Label>
-            <Select
-              value={createForm.client_type}
-              onValueChange={val => setField('client_type', val as 'PERSON' | 'COMPANY')}
-            >
-              <SelectTrigger className="mt-1 h-10">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="PERSON">{t('clientSelector.typePerson')}</SelectItem>
-                <SelectItem value="COMPANY">{t('clientSelector.typeCompany')}</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="col-span-2">
-            <Label className="text-xs">{t('clientSelector.emailLabel')}</Label>
-            <Input
-              type="email"
-              inputMode="email"
-              autoComplete="email"
-              value={createForm.email}
-              onChange={e => setField('email', e.target.value)}
-              placeholder="client@example.com"
-              className="mt-1 h-10"
-            />
-          </div>
-          <div>
-            <Label className="text-xs">
-              {createForm.client_type === 'COMPANY' ? t('clientSelector.contactFirstName') : t('fields.firstName')}
-            </Label>
-            <Input
-              value={createForm.first_name}
-              onChange={e => setField('first_name', e.target.value)}
-              placeholder={t('fields.firstName')}
-              className="mt-1 h-10"
-            />
-          </div>
-          <div>
-            <Label className="text-xs">
-              {createForm.client_type === 'COMPANY' ? t('clientSelector.companyName') : t('fields.lastName')}
-            </Label>
-            <Input
-              value={createForm.last_name}
-              onChange={e => setField('last_name', e.target.value)}
-              placeholder={createForm.client_type === 'COMPANY' ? t('clientSelector.typeCompany') : t('fields.lastName')}
-              className="mt-1 h-10"
-            />
-          </div>
-          {createForm.client_type === 'COMPANY' && (
-            <div className="col-span-2">
-              <Label className="text-xs">{t('clientSelector.matricule')}</Label>
-              <Input
-                value={createForm.matricule_fiscale}
-                onChange={e => setField('matricule_fiscale', e.target.value)}
-                placeholder={t('clientSelector.matriculePlaceholder')}
-                className="mt-1 h-10"
+        <div className="grid gap-3 sm:grid-cols-2">
+          <FormField label={t('clientSelector.clientType')} className="sm:col-span-2">
+            {id => (
+              <ChoiceSelect
+                id={id}
+                value={createForm.client_type}
+                onChange={val => setField('client_type', val)}
+                options={[
+                  { value: 'PERSON', label: t('clientSelector.typePerson') },
+                  { value: 'COMPANY', label: t('clientSelector.typeCompany') },
+                ]}
               />
-            </div>
+            )}
+          </FormField>
+          <FormField label={t('common:fields.email')} required>
+            {id => (
+              <Input
+                id={id}
+                type="email"
+                inputMode="email"
+                autoComplete="email"
+                value={createForm.email}
+                onChange={e => setField('email', e.target.value)}
+                placeholder="client@example.com"
+              />
+            )}
+          </FormField>
+          <FormField label={t('common:fields.phone')} required>
+            {id => (
+              <Input
+                id={id}
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
+                value={createForm.phone}
+                onChange={e => setField('phone', e.target.value)}
+                placeholder="+216 XX XXX XXX"
+              />
+            )}
+          </FormField>
+          <FormField label={isCompany ? t('clientSelector.contactFirstName') : t('fields.firstName')}>
+            {id => <Input id={id} value={createForm.first_name} onChange={e => setField('first_name', e.target.value)} />}
+          </FormField>
+          <FormField label={isCompany ? t('clientSelector.companyName') : t('fields.lastName')}>
+            {id => <Input id={id} value={createForm.last_name} onChange={e => setField('last_name', e.target.value)} />}
+          </FormField>
+          {isCompany && (
+            <FormField label={t('clientSelector.matricule')} className="sm:col-span-2">
+              {id => (
+                <Input
+                  id={id}
+                  value={createForm.matricule_fiscale}
+                  onChange={e => setField('matricule_fiscale', e.target.value)}
+                  placeholder={t('clientSelector.matriculePlaceholder')}
+                />
+              )}
+            </FormField>
           )}
-          <div className="col-span-2">
-            <Label className="text-xs">{t('clientSelector.phoneLabel')}</Label>
-            <Input
-              type="tel"
-              inputMode="tel"
-              autoComplete="tel"
-              value={createForm.phone}
-              onChange={e => setField('phone', e.target.value)}
-              placeholder="+216 XX XXX XXX"
-              className="mt-1 h-10"
-            />
-          </div>
+          <p className="text-xs text-muted-foreground sm:col-span-2">{t('clientSelector.phoneMatchHint')}</p>
 
-          <div className="col-span-2 mt-1 flex items-center gap-1.5 border-t pt-3 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-            <Truck className="size-3.5" />
-            {t('clientSelector.deliveryDetails')}
+          <div className="border-t pt-3 sm:col-span-2">
+            <p className="text-sm font-semibold">{t('clientSelector.deliveryDetails')}</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">{t('clientSelector.labelHint')}</p>
           </div>
-          <div>
-            <Label className="text-xs">{t('fields.governorate')}</Label>
-            <div className="mt-1">
+          <FormField label={t('fields.governorate')}>
+            {id => (
               <SearchSelect
+                id={id}
                 value={createForm.state}
                 onChange={val => setField('state', val)}
                 options={TUNISIA_GOVERNORATE_OPTIONS}
-                placeholder={t('fields.searchGovernorate')}
-                className="h-10"
+                clearable
               />
-            </div>
-          </div>
-          <div>
-            <Label className="text-xs">{t('clientSelector.delegationCity')}</Label>
-            <Input
-              value={createForm.city}
-              onChange={e => setField('city', e.target.value)}
-              placeholder={t('clientSelector.cityPlaceholder')}
-              className="mt-1 h-10"
-            />
-          </div>
-          <div className="col-span-2">
-            <Label className="text-xs">{t('fields.deliveryAddress')}</Label>
-            <Input
-              value={createForm.address}
-              onChange={e => setField('address', e.target.value)}
-              placeholder={t('clientSelector.addressPlaceholder')}
-              className="mt-1 h-10"
-            />
-          </div>
-          <p className="col-span-2 -mt-1 text-[11px] text-muted-foreground">
-            {t('clientSelector.labelHint')}
-          </p>
+            )}
+          </FormField>
+          <FormField label={t('clientSelector.delegationCity')}>
+            {id => (
+              <Input
+                id={id}
+                value={createForm.city}
+                onChange={e => setField('city', e.target.value)}
+                placeholder={t('clientSelector.cityPlaceholder')}
+              />
+            )}
+          </FormField>
+          <FormField label={t('fields.deliveryAddress')} className="sm:col-span-2">
+            {id => (
+              <Input
+                id={id}
+                value={createForm.address}
+                onChange={e => setField('address', e.target.value)}
+                placeholder={t('clientSelector.addressPlaceholder')}
+              />
+            )}
+          </FormField>
         </div>
 
-        <p className="text-[11px] text-muted-foreground">
-          {t('clientSelector.phoneMatchHint')}
-        </p>
-
-        {createError && (
-          <div className="flex gap-2 rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-800">
-            <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-            <span>{createError}</span>
-          </div>
-        )}
+        {createError && <Notice tone="danger">{createError}</Notice>}
 
         <Button
-          type="button"
-          className="w-full gap-1.5"
+          className="w-full"
+          icon={UserPlus}
+          loading={createMutation.isPending}
           onClick={handleCreate}
           disabled={createMutation.isPending || !createForm.email.trim() || !createForm.phone.trim()}
         >
-          {createMutation.isPending ? (
-            <>
-              <Loader2 className="size-4 animate-spin" />
-              {t('clientSelector.creating')}
-            </>
-          ) : (
-            <>
-              <UserPlus className="size-4" />
-              {t('clientSelector.create')}
-            </>
-          )}
+          {t('clientSelector.create')}
         </Button>
       </div>
     );
@@ -455,77 +380,22 @@ export function OrderClientSelector({
 
   // ── Search mode ─────────────────────────────────────────────────────────────
   return (
-    <div className="space-y-2">
-      <div className="relative">
-        <Search className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-        <Input
-          value={search}
-          onChange={e => setSearch(e.target.value)}
-          placeholder={t('clientSelector.searchPlaceholder')}
-          className="h-9 pl-8"
-          disabled={disabled}
-        />
-        {isFetching && (
-          <Loader2 className="absolute right-2.5 top-1/2 size-4 -translate-y-1/2 animate-spin text-muted-foreground" />
-        )}
-      </div>
-
-      {searchEnabled && (
-        <div className="max-h-52 overflow-y-auto rounded-md border">
-          {results.length === 0 && !isFetching ? (
-            <div className="p-3 text-center text-xs text-muted-foreground">
-              {t('clientSelector.noMatch', { term: debouncedSearch })}
-            </div>
-          ) : (
-            results.map(client => (
-              <button
-                key={client.id}
-                type="button"
-                onClick={() => {
-                  onChange(client);
-                  setSearch('');
-                }}
-                className="flex w-full items-center gap-2 border-b px-3 py-2 text-left last:border-b-0 hover:bg-muted/60"
-              >
-                <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
-                  {client.client_type === 'COMPANY' ? (
-                    <Building2 className="size-3.5" />
-                  ) : (
-                    <User className="size-3.5" />
-                  )}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-2">
-                    <span className="truncate text-sm font-medium">{clientLabel(client)}</span>
-                    {client.is_blocked && (
-                      <span className="rounded bg-red-100 px-1 text-[10px] font-semibold text-red-700">
-                        {t('customer.blocked')}
-                      </span>
-                    )}
-                  </span>
-                  <span className="block truncate text-xs text-muted-foreground">
-                    {[client.phone, client.email].filter(Boolean).join(' · ') || '—'}
-                  </span>
-                </span>
-                <Check className="size-4 shrink-0 text-transparent" />
-              </button>
-            ))
-          )}
-        </div>
-      )}
-
-      {!searchEnabled && search.trim().length > 0 && search.trim().length < 2 && (
-        <p className="text-xs text-muted-foreground">{t('clientSelector.minChars')}</p>
-      )}
-
-      <Button
-        type="button"
-        variant="outline"
-        className="w-full border-dashed"
-        onClick={openCreate}
+    <div className="flex flex-col gap-2 sm:flex-row">
+      <SearchSelect
+        value=""
+        onChange={id => {
+          const client = results.find(result => String(result.id) === id);
+          if (client) onChange(client);
+        }}
+        options={clientOptions}
+        onSearch={handleSearch}
+        loading={searching}
         disabled={disabled}
-      >
-        <UserPlus className="mr-2 size-4" />
+        placeholder={t('clientSelector.searchPlaceholder')}
+        aria-label={t('clientSelector.searchPlaceholder')}
+        className="max-sm:h-10"
+      />
+      <Button variant="outline" icon={UserPlus} className="max-sm:h-10" onClick={openCreate} disabled={disabled}>
         {t('clientSelector.createNew')}
       </Button>
     </div>

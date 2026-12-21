@@ -53,8 +53,12 @@ const pos = {
     noEditableLines: 'This order has no editable line.',
     loadFailed: 'Failed to load POS order history.',
     alreadyReturned: 'This ticket has already been returned.',
-    confirmReturn:
-      'Return POS ticket #{{ticket}}?\n\nStock will be restored for this POS location. This will not increase the client WooCommerce return count.',
+    confirmReturn: {
+      title: 'Return ticket #{{ticket}}?',
+      description:
+        'Stock will be restored for this POS location. This will not increase the client WooCommerce return count.',
+      submit: 'Return the ticket',
+    },
     returned: '✓ Ticket #{{ticket}} returned and stock restored',
     returnFailed: 'Failed to return this POS ticket.',
     editingLabel: 'Editing ticket {{ticket}}',
@@ -211,6 +215,8 @@ const pos = {
       cashier: 'Cashier',
       automatic: 'Automatic',
       viewDetail: 'View details',
+      offline: 'This page needs a connection.',
+      loadFailed: 'Could not load the past days.',
     },
     close: {
       title: 'Close register',
@@ -227,6 +233,11 @@ const pos = {
       journalTitle: 'Day journal',
       journalSubtitle: 'Sales, returns and manual movements in chronological order.',
     },
+    cancelMovement: {
+      title: 'Cancel this movement?',
+      description: 'A reversal entry will remain in the journal.',
+      keep: 'Keep the movement',
+    },
     messages: {
       loadFailed: 'Could not load the register.',
       synced_one: '{{count}} operation synced.',
@@ -240,7 +251,10 @@ const pos = {
       cashOutRecorded: 'Cash out recorded.',
       connectionLost: 'Connection lost. Operation kept offline.',
       recordFailed: 'Could not record the movement.',
-      confirmCancel: 'Cancel this movement? A reversal entry will remain in the journal.',
+      refused_one:
+        '{{count}} offline movement was refused by the server and is not in the register. Please enter it again.',
+      refused_other:
+        '{{count}} offline movements were refused by the server and are not in the register. Please enter them again.',
       cancelFailed: 'Could not cancel this movement.',
       journalLoadFailed: "Could not load this day's journal.",
     },

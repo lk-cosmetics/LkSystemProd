@@ -1,31 +1,42 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useCallback, useState, type FormEvent } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import {
   Eye,
-  Pencil,
-  Trash2,
-  Search,
-  Filter,
-  MoreVertical,
-  UserCheck,
-  UserX,
-  UserPlus,
-  Mail,
-  Shield,
-  Calendar,
-  Building2,
-  ChevronLeft,
-  ChevronRight,
+  IdCard,
   Key,
-  Loader2,
+  MoreVertical,
+  Pencil,
   Send,
+  Trash2,
+  UserCheck,
+  UserPlus,
+  Users,
+  UserX,
 } from 'lucide-react';
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router-dom';
+import { toast } from 'sonner';
+import { ChangePasswordModal } from '@/components/ChangePasswordModal';
+import { ChoiceSelect } from '@/components/common/ChoiceSelect';
+import { InfoItem } from '@/components/common/InfoItem';
+import { Page } from '@/components/common/Page';
+import { ActiveBadge } from '@/components/common/ActiveBadge';
+import { AppDialog } from '@/components/common/AppDialog';
+import { ConfirmDialog } from '@/components/common/ConfirmDialog';
+import { ListMessage } from '@/components/common/ListMessage';
+import { PageHeader } from '@/components/common/PageHeader';
+import { ServerList } from '@/components/common/ServerList';
 import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Badge } from '@/components/ui/badge';
-import { Card } from '@/components/ui/card';
+import { SearchSelect } from '@/components/ui/search-select';
 import {
   Table,
   TableBody,
@@ -34,958 +45,528 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { ChangePasswordModal } from '@/components/ChangePasswordModal';
-import { userService, type UserFilters } from '@/services/user.service';
-import { rbacService, type RBACRole } from '@/services/rbac.service';
-import { companyService } from '@/services/company.service';
-import { brandService } from '@/services/brand.service';
-import { salesChannelService } from '@/services/salesChannel.service';
-import type { UserListItem, CompanyListItem, Brand, SalesChannel, PaginatedResponse } from '@/types';
-import { Checkbox } from '@/components/ui/checkbox';
-import { useDebounce } from '@/hooks';
-import { toast } from 'sonner';
-import { useTranslation } from 'react-i18next';
+import { UserAvatar } from '@/components/users/UserAvatar';
+import { BrandPicker, RoleBadge } from '@/components/users/user-ui';
+import { brandsKeys, salesChannelsKeys, useCompanies } from '@/hooks/queries';
+import { useDialog, type DialogProps } from '@/hooks/useDialog';
+import { useServerList, type ListQuery } from '@/hooks/useServerList';
 import { Trans } from '@/i18n/Trans';
-import { getMediaUrl } from '@/utils/helpers';
 import { formatDate } from '@/i18n/format';
+import { FormField } from '@/components/common/FormField';
+import { brandService } from '@/services/brand.service';
+import { rbacService } from '@/services/rbac.service';
+import { salesChannelService } from '@/services/salesChannel.service';
+import { userService } from '@/services/user.service';
+import type { UserListItem } from '@/types';
+import { apiErrorMessage } from '@/utils/apiError';
+import { ALL_ROWS } from '@/utils/constants';
+
+type StatusFilter = 'all' | 'active' | 'inactive';
+type UserAction = 'view' | 'password' | 'toggle' | 'delete';
+
+const editPath = (user: UserListItem) => `/dashboard/users/${user.id}/edit`;
+const detailsPath = (user: UserListItem) => `/dashboard/users/${user.id}`;
 
 export default function UsersPage() {
-  const navigate = useNavigate();
   const { t } = useTranslation(['users', 'common']);
+  const [status, setStatus] = useState<StatusFilter>('all');
+  const [companyId, setCompanyId] = useState('all');
+  const { data: companies = [], isLoading: companiesLoading } = useCompanies(false);
 
-  // Data states
-  const [users, setUsers] = useState<UserListItem[]>([]);
-  const [roles, setRoles] = useState<RBACRole[]>([]);
-  const [companies, setCompanies] = useState<CompanyListItem[]>([]);
-  const [pagination, setPagination] = useState({
-    count: 0,
-    page: 1,
-    hasNext: false,
-    hasPrevious: false,
-  });
+  const fetchPage = useCallback((query: ListQuery) => userService.getUsers({
+    ...query,
+    ...(status === 'all' ? {} : { is_active: status === 'active' }),
+    ...(companyId === 'all' ? {} : { current_company: Number(companyId) }),
+  }), [companyId, status]);
+  const list = useServerList('users', fetchPage);
+  const { rows, paging, reload } = list;
 
-  // Filter states
-  const [searchQuery, setSearchQuery] = useState('');
-  const [roleFilter, setRoleFilter] = useState<string>('all');
-  const [statusFilter, setStatusFilter] = useState<string>('all');
-  const [companyFilter, setCompanyFilter] = useState<string>('all');
+  const invite = useDialog(null);
+  const view = useDialog<UserListItem | null>(null);
+  const password = useDialog<UserListItem | null>(null);
+  const toggle = useDialog<UserListItem | null>(null);
+  const deletion = useDialog<UserListItem | null>(null);
+  const [busy, setBusy] = useState(false);
 
-  const debouncedSearch = useDebounce(searchQuery, 300);
+  const onAction = (action: UserAction, user: UserListItem) =>
+    ({ view, password, toggle, delete: deletion })[action].show(user);
 
-  // Loading states
-  const [isLoading, setIsLoading] = useState(true);
-  const [isActioning, setIsActioning] = useState(false);
-
-  // Dialog states
-  const [viewDialogOpen, setViewDialogOpen] = useState(false);
-  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
-  const [statusDialogOpen, setStatusDialogOpen] = useState(false);
-  const [passwordDialogOpen, setPasswordDialogOpen] = useState(false);
-
-  // Invite dialog states
-  const [inviteDialogOpen, setInviteDialogOpen] = useState(false);
-  const [inviteEmail, setInviteEmail] = useState('');
-  const [inviteRoleId, setInviteRoleId] = useState<string>('');
-  const [inviteCompanyId, setInviteCompanyId] = useState<string>('');
-  const [inviteBrandIds, setInviteBrandIds] = useState<number[]>([]);
-  const [inviteSalesChannelId, setInviteSalesChannelId] = useState<string>('');
-  const [inviteBrands, setInviteBrands] = useState<Brand[]>([]);
-  const [inviteChannels, setInviteChannels] = useState<SalesChannel[]>([]);
-  const [isInviting, setIsInviting] = useState(false);
-
-  // Selected user states
-  const [selectedUser, setSelectedUser] = useState<UserListItem | null>(null);
-  const [userToDelete, setUserToDelete] = useState<UserListItem | null>(null);
-  const [userToToggle, setUserToToggle] = useState<UserListItem | null>(null);
-  const [userForPassword, setUserForPassword] = useState<UserListItem | null>(
-    null
-  );
-
-  // Fetch users with filters
-  const fetchUsers = useCallback(
-    async (page = 1) => {
-      setIsLoading(true);
-      try {
-        const filters: UserFilters = { page };
-
-        if (debouncedSearch) filters.search = debouncedSearch;
-        if (statusFilter !== 'all')
-          filters.is_active = statusFilter === 'active';
-        if (companyFilter !== 'all')
-          filters.current_company = parseInt(companyFilter);
-
-        const response: PaginatedResponse<UserListItem> =
-          await userService.getUsers(filters);
-
-        setUsers(response.results ?? []);
-        setPagination({
-          count: response.count ?? 0,
-          page,
-          hasNext: !!response.next,
-          hasPrevious: !!response.previous,
-        });
-      } catch (error) {
-        console.error('Failed to fetch users:', error);
-        toast.error(t('list.loadFailed'));
-        setUsers([]);
-      } finally {
-        setIsLoading(false);
-      }
-    },
-    [debouncedSearch, statusFilter, companyFilter]
-  );
-
-  // Fetch roles and companies for filters
-  useEffect(() => {
-    const fetchFiltersData = async () => {
-      try {
-        const [rolesData, companiesData] = await Promise.all([
-          // Only roles the logged-in user may actually assign (invite dialog).
-          rbacService.getRoles({ assignable: true }),
-          companyService.getAllCompanies(),
-        ]);
-        setRoles(rolesData);
-        setCompanies(companiesData);
-      } catch (error) {
-        console.error('Failed to fetch filter data:', error);
-      }
-    };
-    fetchFiltersData();
-  }, []);
-
-  // Fetch users when filters change
-  useEffect(() => {
-    fetchUsers(1);
-  }, [fetchUsers]);
-
-  // Action handlers
-  const handleView = (user: UserListItem) => {
-    setSelectedUser(user);
-    setViewDialogOpen(true);
-  };
-
-  const handleEdit = (user: UserListItem) => {
-    navigate(`/dashboard/users/${user.id}/edit`);
-  };
-
-  const handleViewDetails = (user: UserListItem) => {
-    navigate(`/dashboard/users/${user.id}`);
-  };
-
-  const handleDelete = (user: UserListItem) => {
-    setUserToDelete(user);
-    setDeleteDialogOpen(true);
-  };
-
-  const confirmDelete = async () => {
-    if (!userToDelete) return;
-
-    setIsActioning(true);
+  const toggleStatus = async (user: UserListItem) => {
+    setBusy(true);
     try {
-      await userService.deleteUser(userToDelete.id);
-      toast.success(t('list.deleted', { name: userToDelete.full_name }));
-      fetchUsers(pagination.page);
-    } catch (error) {
-      console.error('Failed to delete user:', error);
-      toast.error(t('list.deleteFailed'));
-    } finally {
-      setIsActioning(false);
-      setDeleteDialogOpen(false);
-      setUserToDelete(null);
-    }
-  };
-
-  const handleToggleStatus = (user: UserListItem) => {
-    setUserToToggle(user);
-    setStatusDialogOpen(true);
-  };
-
-  const confirmToggleStatus = async () => {
-    if (!userToToggle) return;
-
-    setIsActioning(true);
-    try {
-      await userService.toggleUserStatus(
-        userToToggle.id,
-        userToToggle.is_active
-      );
-      toast.success(
-        userToToggle.is_active
-          ? t('list.deactivated', { name: userToToggle.full_name })
-          : t('list.activated', { name: userToToggle.full_name })
-      );
-      fetchUsers(pagination.page);
+      await userService.toggleUserStatus(user.id, user.is_active);
+      toast.success(user.is_active
+        ? t('list.deactivated', { name: user.full_name })
+        : t('list.activated', { name: user.full_name }));
+      void reload();
     } catch (error) {
       console.error('Failed to toggle user status:', error);
-      toast.error(t('shared.statusUpdateFailed'));
+      toast.error(apiErrorMessage(error, { fallback: t('shared.statusUpdateFailed') }));
     } finally {
-      setIsActioning(false);
-      setStatusDialogOpen(false);
-      setUserToToggle(null);
+      setBusy(false);
+      toggle.setOpen(false);
     }
   };
 
-  const handleChangePassword = (user: UserListItem) => {
-    setUserForPassword(user);
-    setPasswordDialogOpen(true);
-  };
-
-  // Invite dialog handlers
-  const openInviteDialog = () => {
-    setInviteEmail('');
-    setInviteRoleId('');
-    setInviteCompanyId('');
-    setInviteBrandIds([]);
-    setInviteSalesChannelId('');
-    setInviteBrands([]);
-    setInviteChannels([]);
-    setInviteDialogOpen(true);
-  };
-
-  const handleInviteCompanyChange = async (companyId: string) => {
-    setInviteCompanyId(companyId);
-    setInviteBrandIds([]);
-    setInviteSalesChannelId('');
-    setInviteChannels([]);
-    if (companyId) {
-      try {
-        const brands = await brandService.getBrandsByCompany(parseInt(companyId));
-        setInviteBrands(brands);
-      } catch {
-        setInviteBrands([]);
-      }
-    } else {
-      setInviteBrands([]);
-    }
-  };
-
-  const handleInviteBrandToggle = async (brandId: number) => {
-    const updated = inviteBrandIds.includes(brandId)
-      ? inviteBrandIds.filter(id => id !== brandId)
-      : [...inviteBrandIds, brandId];
-    setInviteBrandIds(updated);
-    setInviteSalesChannelId('');
-
-    // Load sales channels for selected brands
-    if (updated.length > 0) {
-      try {
-        const allChannels = await salesChannelService.getAllChannels();
-        setInviteChannels(allChannels.filter(ch => updated.includes(ch.brand)));
-      } catch {
-        setInviteChannels([]);
-      }
-    } else {
-      setInviteChannels([]);
-    }
-  };
-
-  const handleSendInvite = async () => {
-    if (!inviteEmail || !inviteRoleId || !inviteCompanyId) {
-      toast.error(t('invite.missingFields'));
-      return;
-    }
-    // Operational roles (Employee/Cashier) must be pinned to a sales point.
-    const selectedRole = roles.find(r => String(r.id) === inviteRoleId);
-    if (selectedRole?.requires_sales_point && !inviteSalesChannelId) {
-      toast.error(t('invite.salesPointRequired'));
-      return;
-    }
-
-    setIsInviting(true);
+  const deleteUser = async (user: UserListItem) => {
+    setBusy(true);
     try {
-      await userService.inviteEmployee({
-        email: inviteEmail,
-        role_id: parseInt(inviteRoleId),
-        company_id: parseInt(inviteCompanyId),
-        brand_ids: inviteBrandIds.length > 0 ? inviteBrandIds : undefined,
-        sales_channel_id: inviteSalesChannelId ? parseInt(inviteSalesChannelId) : undefined,
-      });
-      toast.success(t('invite.sent', { email: inviteEmail }));
-      setInviteDialogOpen(false);
-    } catch (error: any) {
-      const detail = error?.response?.data;
-      if (detail && typeof detail === 'object') {
-        const messages = Object.entries(detail)
-          .map(([key, val]) => `${key}: ${Array.isArray(val) ? val.join(', ') : val}`)
-          .join('\n');
-        toast.error(messages || t('invite.failed'));
-      } else {
-        toast.error(t('invite.failed'));
-      }
+      await userService.deleteUser(user.id);
+      toast.success(t('list.deleted', { name: user.full_name }));
+      void reload();
+    } catch (error) {
+      console.error('Failed to delete user:', error);
+      toast.error(apiErrorMessage(error, { fallback: t('list.deleteFailed') }));
     } finally {
-      setIsInviting(false);
+      setBusy(false);
+      deletion.setOpen(false);
     }
-  };
-
-  const getRoleBadgeVariant = (roleName: string | null) => {
-    const name = (roleName || '').toLowerCase();
-    if (name.includes('admin') || name.includes('super')) return 'default';
-    if (name.includes('manager')) return 'secondary';
-    return 'outline';
-  };
-
-  const getInitials = (fullName: string) => {
-    const parts = fullName.split(' ');
-    if (parts.length >= 2) {
-      return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-    }
-    return fullName.substring(0, 2).toUpperCase();
   };
 
   return (
-    <div className="flex flex-1 flex-col gap-6 p-4 lg:p-6">
-      {/* Header */}
-      <div className="flex flex-col gap-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-3xl font-bold tracking-tight">
-              {t('list.title')}
-            </h1>
-            <p className="text-l-text-2 dark:text-d-text-2 mt-2">
-              {t('list.subtitle')}
-            </p>
+    <Page>
+      <PageHeader title={t('list.title')} subtitle={t('list.subtitle')}>
+        <Button variant="outline" icon={Send} onClick={() => invite.show(null)}>
+          {t('list.inviteUser')}
+        </Button>
+        <Button asChild>
+          <Link to="/dashboard/add-user">
+            <UserPlus />
+            {t('list.addUser')}
+          </Link>
+        </Button>
+      </PageHeader>
+
+      <ServerList
+        list={list}
+        searchPlaceholder={t('list.searchPlaceholder')}
+        filtered={status !== 'all' || companyId !== 'all'}
+        onClearFilters={() => {
+          setStatus('all');
+          setCompanyId('all');
+          paging.setPage(1);
+        }}
+        filters={(
+          <div className="grid grid-cols-2 gap-2 sm:flex">
+            <ChoiceSelect
+              label={t('list.filterByStatus')}
+              value={status}
+              onChange={value => {
+                setStatus(value);
+                paging.setPage(1);
+              }}
+              options={[
+                { value: 'all', label: t('list.allStatuses') },
+                { value: 'active', label: t('common:states.active') },
+                { value: 'inactive', label: t('common:states.inactive') },
+              ]}
+              className="max-sm:h-10! sm:w-40"
+            />
+            <SearchSelect
+              value={companyId}
+              onChange={value => {
+                setCompanyId(value);
+                paging.setPage(1);
+              }}
+              options={[
+                { value: 'all', label: t('list.allCompanies') },
+                ...companies.map(company => ({ value: String(company.id), label: company.name })),
+              ]}
+              loading={companiesLoading}
+              aria-label={t('list.filterByCompany')}
+              className="max-sm:h-10 sm:w-52"
+            />
           </div>
-          <div className="flex gap-2">
-            <Button variant="outline" className="gap-2" onClick={openInviteDialog}>
-              <Send className="size-4" />
-              {t('list.inviteUser')}
-            </Button>
-            <Button asChild className="gap-2">
-              <Link to="/dashboard/add-user">
-                <UserPlus className="size-4" />
-                {t('list.addUser')}
+        )}
+        empty={<ListMessage icon={Users} title={t('list.empty')} />}
+      >
+        <UserRows rows={rows} onAction={onAction} />
+      </ServerList>
+
+      <InviteDialog key={invite.key} open={invite.open} onOpenChange={invite.setOpen} />
+
+      <AppDialog
+        open={view.open}
+        onOpenChange={view.setOpen}
+        title={view.data?.full_name ?? ''}
+        description={view.data?.matricule}
+        badges={view.data && (
+          <>
+            <RoleBadge name={view.data.role_name} />
+            <ActiveBadge active={view.data.is_active} />
+          </>
+        )}
+        footer={view.data && (
+          <>
+            <Button variant="outline" asChild>
+              <Link to={editPath(view.data)}>
+                <Pencil />
+                {t('shared.editUser')}
               </Link>
             </Button>
-          </div>
-        </div>
-
-        {/* Filters */}
-        <Card className="p-4">
-          <div className="flex flex-col md:flex-row gap-4">
-            {/* Search */}
-            <div className="flex-1 relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
-              <Input
-                placeholder={t('list.searchPlaceholder')}
-                value={searchQuery}
-                onChange={e => setSearchQuery(e.target.value)}
-                className="pl-10"
-              />
-            </div>
-
-            {/* Role Filter */}
-            <Select value={roleFilter} onValueChange={setRoleFilter}>
-              <SelectTrigger className="w-full md:w-[180px]">
-                <Filter className="size-4 mr-2" />
-                <SelectValue placeholder={t('list.filterByRole')} />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">{t('list.allRoles')}</SelectItem>
-                {roles.map(role => (
-                  <SelectItem key={role.id} value={role.id.toString()}>
-                    {role.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-
-            {/* Status Filter */}
-            <Select value={statusFilter} onValueChange={setStatusFilter}>
-              <SelectTrigger className="w-full md:w-[180px]">
-                <Filter className="size-4 mr-2" />
-                <SelectValue placeholder={t('list.filterByStatus')} />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">{t('list.allStatuses')}</SelectItem>
-                <SelectItem value="active">{t('common:states.active')}</SelectItem>
-                <SelectItem value="inactive">{t('common:states.inactive')}</SelectItem>
-              </SelectContent>
-            </Select>
-
-            {/* Company Filter */}
-            <Select value={companyFilter} onValueChange={setCompanyFilter}>
-              <SelectTrigger className="w-full md:w-[180px]">
-                <Building2 className="size-4 mr-2" />
-                <SelectValue placeholder={t('list.filterByCompany')} />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">{t('list.allCompanies')}</SelectItem>
-                {companies.map(company => (
-                  <SelectItem key={company.id} value={company.id.toString()}>
-                    {company.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="mt-4 flex items-center gap-2 text-sm text-l-text-2 dark:text-d-text-2">
-            <span>
-              {t('list.showing', { shown: users.length, count: pagination.count })}
-            </span>
-          </div>
-        </Card>
-      </div>
-
-      {/* Users Table */}
-      <Card>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t('fields.user')}</TableHead>
-              <TableHead>{t('fields.matricule')}</TableHead>
-              <TableHead>{t('fields.role')}</TableHead>
-              <TableHead>{t('common:fields.company')}</TableHead>
-              <TableHead>{t('common:fields.status')}</TableHead>
-              <TableHead>{t('fields.joined')}</TableHead>
-              <TableHead className="text-right">{t('common:fields.actions')}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {isLoading ? (
-              <TableRow>
-                <TableCell colSpan={7} className="text-center py-8">
-                  <div className="flex items-center justify-center gap-2">
-                    <Loader2 className="size-5 animate-spin" />
-                    <span>{t('list.loading')}</span>
-                  </div>
-                </TableCell>
-              </TableRow>
-            ) : users.length === 0 ? (
-              <TableRow>
-                <TableCell
-                  colSpan={7}
-                  className="text-center py-8 text-l-text-2 dark:text-d-text-2"
-                >
-                  {t('list.empty')}
-                </TableCell>
-              </TableRow>
-            ) : (
-              users.map(user => (
-                <TableRow key={user.id}>
-                  {/* User Info */}
-                  <TableCell>
-                    <div className="flex items-center gap-3">
-                      <Avatar className="size-10">
-                        <AvatarImage
-                          src={getMediaUrl(user.avatar) || undefined}
-                          alt={user.full_name}
-                        />
-                        <AvatarFallback>
-                          {getInitials(user.full_name)}
-                        </AvatarFallback>
-                      </Avatar>
-                      <div>
-                        <p className="font-medium">{user.full_name}</p>
-                        <p className="text-sm text-l-text-2 dark:text-d-text-2">
-                          {user.email}
-                        </p>
-                      </div>
-                    </div>
-                  </TableCell>
-
-                  {/* Matricule */}
-                  <TableCell>
-                    <code className="text-sm bg-l-bg-2 dark:bg-d-bg-2 px-2 py-1 rounded">
-                      {user.matricule}
-                    </code>
-                  </TableCell>
-
-                  {/* Role */}
-                  <TableCell>
-                    <Badge
-                      variant={getRoleBadgeVariant(user.role_name)}
-                      className={user.role_name ? 'capitalize' : undefined}
-                    >
-                      <Shield className="size-3 mr-1" />
-                      {user.role_name || t('shared.noRole')}
-                    </Badge>
-                  </TableCell>
-
-                  {/* Company */}
-                  <TableCell>
-                    {user.company_name ? (
-                      <div className="flex items-center gap-2 text-sm">
-                        <Building2 className="size-3 text-l-text-3 dark:text-d-text-3" />
-                        <span>{user.company_name}</span>
-                      </div>
-                    ) : (
-                      <span className="text-l-text-3 dark:text-d-text-3">
-                        —
-                      </span>
-                    )}
-                  </TableCell>
-
-                  {/* Status */}
-                  <TableCell>
-                    <Badge variant={user.is_active ? 'default' : 'destructive'}>
-                      {user.is_active ? t('common:states.active') : t('common:states.inactive')}
-                    </Badge>
-                  </TableCell>
-
-                  {/* Joined Date */}
-                  <TableCell>
-                    <div className="flex items-center gap-2 text-sm text-l-text-2 dark:text-d-text-2">
-                      <Calendar className="size-3" />
-                      {formatDate(user.date_joined)}
-                    </div>
-                  </TableCell>
-
-                  {/* Actions */}
-                  <TableCell className="text-right">
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button variant="ghost" size="icon">
-                          <MoreVertical className="size-4" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuLabel>{t('common:fields.actions')}</DropdownMenuLabel>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem onClick={() => handleView(user)}>
-                          <Eye className="size-4 mr-2" />
-                          {t('list.quickView')}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={() => handleViewDetails(user)}
-                        >
-                          <Eye className="size-4 mr-2" />
-                          {t('shared.viewDetails')}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => handleEdit(user)}>
-                          <Pencil className="size-4 mr-2" />
-                          {t('shared.editUser')}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={() => handleChangePassword(user)}
-                        >
-                          <Key className="size-4 mr-2" />
-                          {t('shared.resetPassword')}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={() => handleToggleStatus(user)}
-                        >
-                          {user.is_active ? (
-                            <>
-                              <UserX className="size-4 mr-2" />
-                              {t('shared.deactivate')}
-                            </>
-                          ) : (
-                            <>
-                              <UserCheck className="size-4 mr-2" />
-                              {t('shared.activate')}
-                            </>
-                          )}
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                          onClick={() => handleDelete(user)}
-                          className="text-red-600 dark:text-red-400"
-                        >
-                          <Trash2 className="size-4 mr-2" />
-                          {t('list.deleteUser')}
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </TableCell>
-                </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
-
-        {/* Pagination */}
-        {!isLoading && pagination.count > 0 && (
-          <div className="flex items-center justify-between px-4 py-3 border-t">
-            <p className="text-sm text-l-text-2 dark:text-d-text-2">
-              {t('common:pagination.pageOf', {
-                page: pagination.page,
-                pages: Math.ceil(pagination.count / 10),
-              })}
-            </p>
-            <div className="flex gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => fetchUsers(pagination.page - 1)}
-                disabled={!pagination.hasPrevious}
-              >
-                <ChevronLeft className="size-4 mr-1" />
-                {t('common:actions.previous')}
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => fetchUsers(pagination.page + 1)}
-                disabled={!pagination.hasNext}
-              >
-                {t('common:actions.next')}
-                <ChevronRight className="size-4 ml-1" />
-              </Button>
+            <Button asChild>
+              <Link to={detailsPath(view.data)}>
+                <IdCard />
+                {t('list.quick.viewFullDetails')}
+              </Link>
+            </Button>
+          </>
+        )}
+      >
+        {view.data && (
+          <div className="flex flex-col gap-5 sm:flex-row">
+            <UserAvatar name={view.data.full_name} src={view.data.avatar} className="size-16 text-lg" />
+            <div className="grid min-w-0 flex-1 gap-4 sm:grid-cols-2">
+              <InfoItem label={t('common:fields.email')}>{view.data.email}</InfoItem>
+              <InfoItem label={t('common:fields.company')}>{view.data.company_name}</InfoItem>
+              <InfoItem label={t('fields.brandAccess')}>
+                {view.data.allowed_brand_names?.join(', ')}
+              </InfoItem>
+              <InfoItem label={t('fields.joinedDate')}>{formatDate(view.data.date_joined)}</InfoItem>
             </div>
           </div>
         )}
-      </Card>
+      </AppDialog>
 
-      {/* Quick View Dialog */}
-      <Dialog open={viewDialogOpen} onOpenChange={setViewDialogOpen}>
-        <DialogContent className="max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>{t('list.quick.title')}</DialogTitle>
-            <DialogDescription>
-              {t('list.quick.description')}
-            </DialogDescription>
-          </DialogHeader>
-
-          {selectedUser && (
-            <div className="space-y-6">
-              {/* Avatar and Name */}
-              <div className="flex items-center gap-4 pb-4 border-b">
-                <Avatar className="size-20">
-                  <AvatarImage
-                    src={getMediaUrl(selectedUser.avatar) || undefined}
-                    alt={selectedUser.full_name}
-                  />
-                  <AvatarFallback className="text-lg">
-                    {getInitials(selectedUser.full_name)}
-                  </AvatarFallback>
-                </Avatar>
-                <div>
-                  <h3 className="text-2xl font-semibold">
-                    {selectedUser.full_name}
-                  </h3>
-                  <p className="text-sm text-l-text-2 dark:text-d-text-2">
-                    {selectedUser.matricule}
-                  </p>
-                  <div className="flex items-center gap-2 mt-2">
-                    <Badge
-                      variant={getRoleBadgeVariant(selectedUser.role_name)}
-                    >
-                      {selectedUser.role_name || t('shared.noRole')}
-                    </Badge>
-                    <Badge
-                      variant={
-                        selectedUser.is_active ? 'default' : 'destructive'
-                      }
-                    >
-                      {selectedUser.is_active
-                        ? t('common:states.active')
-                        : t('common:states.inactive')}
-                    </Badge>
-                  </div>
-                </div>
-              </div>
-
-              {/* User Information */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label className="text-l-text-2 dark:text-d-text-2">
-                    {t('common:fields.email')}
-                  </Label>
-                  <div className="flex items-center gap-2 p-3 bg-l-bg-2 dark:bg-d-bg-2 rounded-lg">
-                    <Mail className="size-4 text-l-text-3 dark:text-d-text-3" />
-                    <span className="text-sm">{selectedUser.email}</span>
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <Label className="text-l-text-2 dark:text-d-text-2">
-                    {t('common:fields.company')}
-                  </Label>
-                  <div className="flex items-center gap-2 p-3 bg-l-bg-2 dark:bg-d-bg-2 rounded-lg">
-                    <Building2 className="size-4 text-l-text-3 dark:text-d-text-3" />
-                    <span className="text-sm">
-                      {selectedUser.company_name || t('shared.notAssigned')}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <Label className="text-l-text-2 dark:text-d-text-2">
-                    {t('list.quick.brandsAccess')}
-                  </Label>
-                  <div className="flex items-center gap-2 p-3 bg-l-bg-2 dark:bg-d-bg-2 rounded-lg">
-                    <span className="text-sm">
-                      {(selectedUser.allowed_brand_names?.length ?? 0) > 0
-                        ? selectedUser.allowed_brand_names.join(', ')
-                        : t('list.quick.noBrands')}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <Label className="text-l-text-2 dark:text-d-text-2">
-                    {t('fields.joinedDate')}
-                  </Label>
-                  <div className="flex items-center gap-2 p-3 bg-l-bg-2 dark:bg-d-bg-2 rounded-lg">
-                    <Calendar className="size-4 text-l-text-3 dark:text-d-text-3" />
-                    <span className="text-sm">
-                      {formatDate(selectedUser.date_joined)}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Action Buttons */}
-              <div className="flex gap-3 pt-4 border-t">
-                <Button
-                  onClick={() => handleViewDetails(selectedUser)}
-                  className="flex-1 gap-2"
-                >
-                  <Eye className="size-4" />
-                  {t('list.quick.viewFullDetails')}
-                </Button>
-                <Button
-                  variant="outline"
-                  onClick={() => handleEdit(selectedUser)}
-                  className="flex-1 gap-2"
-                >
-                  <Pencil className="size-4" />
-                  {t('shared.editUser')}
-                </Button>
-              </div>
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
-
-      {/* Delete Confirmation Dialog */}
-      <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('list.deleteDialog.title')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              <Trans
-                t={t}
-                i18nKey="list.deleteDialog.description"
-                values={{ name: userToDelete?.full_name ?? '' }}
-                components={{ b: <strong /> }}
-              />
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={isActioning}>{t('common:actions.cancel')}</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={confirmDelete}
-              disabled={isActioning}
-              className="bg-red-600 hover:bg-red-700"
-            >
-              {isActioning ? t('common:states.deleting') : t('list.deleteUser')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      {/* Status Toggle Confirmation Dialog */}
-      <AlertDialog open={statusDialogOpen} onOpenChange={setStatusDialogOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {userToToggle?.is_active
-                ? t('list.statusDialog.deactivateTitle')
-                : t('list.statusDialog.activateTitle')}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              <Trans
-                t={t}
-                i18nKey={
-                  userToToggle?.is_active
-                    ? 'list.statusDialog.deactivateDescription'
-                    : 'list.statusDialog.activateDescription'
-                }
-                values={{ name: userToToggle?.full_name ?? '' }}
-                components={{ b: <strong /> }}
-              />
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={isActioning}>{t('common:actions.cancel')}</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={confirmToggleStatus}
-              disabled={isActioning}
-            >
-              {isActioning
-                ? t('list.statusDialog.updating')
-                : userToToggle?.is_active
-                  ? t('shared.deactivate')
-                  : t('shared.activate')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      {/* Change Password Modal */}
-      {userForPassword && (
+      {password.data && (
         <ChangePasswordModal
-          open={passwordDialogOpen}
-          onOpenChange={setPasswordDialogOpen}
-          userId={userForPassword.id}
-          userName={userForPassword.full_name}
-          isAdminReset={true}
+          key={password.key}
+          open={password.open}
+          onOpenChange={password.setOpen}
+          userId={password.data.id}
+          userName={password.data.full_name}
+          isAdminReset
           onSuccess={() => {
-            toast.success(
-              t('shared.passwordUpdated', { name: userForPassword.full_name }),
-              {
-                description: t('shared.passwordUpdatedHint'),
-                duration: 5000,
-              }
-            );
+            toast.success(t('shared.passwordUpdated', { name: password.data?.full_name ?? '' }), {
+              description: t('shared.passwordUpdatedHint'),
+              duration: 5000,
+            });
           }}
         />
       )}
 
-      {/* Invite User Dialog */}
-      <Dialog open={inviteDialogOpen} onOpenChange={setInviteDialogOpen}>
-        <DialogContent className="sm:max-w-[500px]">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Send className="size-5" />
-              {t('invite.title')}
-            </DialogTitle>
-            <DialogDescription>
-              {t('invite.description')}
-            </DialogDescription>
-          </DialogHeader>
+      <ConfirmDialog
+        open={toggle.open}
+        onOpenChange={toggle.setOpen}
+        title={toggle.data?.is_active
+          ? t('list.statusDialog.deactivateTitle')
+          : t('list.statusDialog.activateTitle')}
+        description={(
+          <Trans
+            t={t}
+            i18nKey={toggle.data?.is_active
+              ? 'list.statusDialog.deactivateDescription'
+              : 'list.statusDialog.activateDescription'}
+            values={{ name: toggle.data?.full_name ?? '' }}
+            components={{ b: <strong /> }}
+          />
+        )}
+        confirmLabel={toggle.data?.is_active ? t('shared.deactivate') : t('shared.activate')}
+        busy={busy}
+        onConfirm={() => toggle.data && void toggleStatus(toggle.data)}
+      />
 
-          <div className="space-y-4 py-2">
-            {/* Email */}
-            <div className="space-y-2">
-              <Label htmlFor="invite-email">{t('common:fields.email')} *</Label>
-              <Input
-                id="invite-email"
-                type="email"
-                placeholder={t('placeholders.inviteEmail')}
-                value={inviteEmail}
-                onChange={e => setInviteEmail(e.target.value)}
-              />
-            </div>
+      <ConfirmDialog
+        open={deletion.open}
+        onOpenChange={deletion.setOpen}
+        destructive
+        icon={Trash2}
+        title={t('list.deleteDialog.title')}
+        description={(
+          <Trans
+            t={t}
+            i18nKey="list.deleteDialog.description"
+            values={{ name: deletion.data?.full_name ?? '' }}
+            components={{ b: <strong /> }}
+          />
+        )}
+        confirmLabel={t('list.deleteUser')}
+        busy={busy}
+        onConfirm={() => deletion.data && void deleteUser(deletion.data)}
+      />
+    </Page>
+  );
+}
 
-            {/* Role */}
-            <div className="space-y-2">
-              <Label>{t('fields.role')} *</Label>
-              <Select value={inviteRoleId} onValueChange={setInviteRoleId}>
-                <SelectTrigger>
-                  <SelectValue placeholder={t('placeholders.selectRole')} />
-                </SelectTrigger>
-                <SelectContent>
-                  {roles.map(role => (
-                    <SelectItem key={role.id} value={role.id.toString()}>
-                      {role.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+/** The users: rows on a phone, a table from tablet up. */
+function UserRows({ rows, onAction }: {
+  rows: UserListItem[];
+  onAction: (action: UserAction, user: UserListItem) => void;
+}) {
+  const { t } = useTranslation(['users', 'common']);
 
-            {/* Company */}
-            <div className="space-y-2">
-              <Label>{t('common:fields.company')} *</Label>
-              <Select value={inviteCompanyId} onValueChange={handleInviteCompanyChange}>
-                <SelectTrigger>
-                  <SelectValue placeholder={t('placeholders.selectCompany')} />
-                </SelectTrigger>
-                <SelectContent>
-                  {companies.map(company => (
-                    <SelectItem key={company.id} value={company.id.toString()}>
-                      {company.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+  const menuOf = (user: UserListItem) => (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          icon={MoreVertical}
+          className="shrink-0 max-md:size-10"
+          aria-label={`${t('common:fields.actions')} – ${user.full_name}`}
+        />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem onClick={() => onAction('view', user)}>
+          <Eye />
+          {t('list.quickView')}
+        </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <Link to={detailsPath(user)}>
+            <IdCard />
+            {t('shared.viewDetails')}
+          </Link>
+        </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <Link to={editPath(user)}>
+            <Pencil />
+            {t('shared.editUser')}
+          </Link>
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => onAction('password', user)}>
+          <Key />
+          {t('shared.resetPassword')}
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => onAction('toggle', user)}>
+          {user.is_active ? <UserX /> : <UserCheck />}
+          {user.is_active ? t('shared.deactivate') : t('shared.activate')}
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem variant="destructive" onClick={() => onAction('delete', user)}>
+          <Trash2 />
+          {t('list.deleteUser')}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
 
-            {/* Brands (shown after company is selected) */}
-            {inviteBrands.length > 0 && (
-              <div className="space-y-2">
-                <Label>{t('fields.brands')}</Label>
-                <div className="border rounded-md p-3 space-y-2 max-h-[140px] overflow-y-auto">
-                  {inviteBrands.map(brand => (
-                    <div key={brand.id} className="flex items-center gap-2">
-                      <Checkbox
-                        id={`brand-${brand.id}`}
-                        checked={inviteBrandIds.includes(brand.id)}
-                        onCheckedChange={() => handleInviteBrandToggle(brand.id)}
-                      />
-                      <Label htmlFor={`brand-${brand.id}`} className="cursor-pointer font-normal">
-                        {brand.name}
-                      </Label>
-                    </div>
-                  ))}
+  return (
+    <>
+      <Table className="max-md:hidden">
+        <TableHeader>
+          <TableRow>
+            <TableHead className="pl-4">{t('fields.user')}</TableHead>
+            <TableHead className="max-lg:hidden">{t('fields.matricule')}</TableHead>
+            <TableHead>{t('fields.role')}</TableHead>
+            <TableHead>{t('common:fields.company')}</TableHead>
+            <TableHead>{t('common:fields.status')}</TableHead>
+            <TableHead className="max-lg:hidden">{t('fields.joined')}</TableHead>
+            <TableHead className="w-px pr-4">
+              <span className="sr-only">{t('common:fields.actions')}</span>
+            </TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {rows.map(user => (
+            <TableRow key={user.id} className="cursor-pointer" onClick={() => onAction('view', user)}>
+              <TableCell className="pl-4">
+                <div className="flex items-center gap-3">
+                  <UserAvatar name={user.full_name} src={user.avatar} className="size-9" />
+                  <div className="min-w-0">
+                    <p className="font-medium">{user.full_name}</p>
+                    <p className="text-sm text-muted-foreground">{user.email}</p>
+                  </div>
                 </div>
-              </div>
-            )}
+              </TableCell>
+              <TableCell className="tabular-nums max-lg:hidden">{user.matricule}</TableCell>
+              <TableCell><RoleBadge name={user.role_name} /></TableCell>
+              <TableCell>{user.company_name ?? '—'}</TableCell>
+              <TableCell><ActiveBadge active={user.is_active} /></TableCell>
+              <TableCell className="text-muted-foreground tabular-nums max-lg:hidden">
+                {formatDate(user.date_joined)}
+              </TableCell>
+              <TableCell className="pr-4" onClick={event => event.stopPropagation()}>
+                {menuOf(user)}
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
 
-            {/* Sales Channel (shown after brands are selected) */}
-            {inviteChannels.length > 0 && (
-              <div className="space-y-2">
-                <Label>
-                  {t('common:fields.salesChannel')}
-                  {roles.find(r => String(r.id) === inviteRoleId)?.requires_sales_point ? ' *' : ''}
-                </Label>
-                <Select value={inviteSalesChannelId} onValueChange={setInviteSalesChannelId}>
-                  <SelectTrigger>
-                    <SelectValue placeholder={t('placeholders.selectSalesChannel')} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {inviteChannels.map(ch => (
-                      <SelectItem key={ch.id} value={ch.id.toString()}>
-                        {ch.name} ({ch.brand_name})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
+      <ul className="divide-y md:hidden">
+        {rows.map(user => (
+          <li key={user.id} className="flex items-center gap-1 py-2 pr-2 pl-4">
+            <button
+              type="button"
+              onClick={() => onAction('view', user)}
+              className="flex min-w-0 flex-1 items-center gap-3 py-1 text-left"
+            >
+              <UserAvatar name={user.full_name} src={user.avatar} className="size-10" />
+              <span className="min-w-0 flex-1">
+                <span className="flex items-center gap-2">
+                  <span className="truncate font-medium">{user.full_name}</span>
+                  {!user.is_active && <ActiveBadge active={false} />}
+                </span>
+                <span className="block truncate text-sm text-muted-foreground">{user.email}</span>
+                <span className="block truncate text-sm text-muted-foreground">
+                  {[user.role_name ?? t('shared.noRole'), user.company_name].filter(Boolean).join(' · ')}
+                </span>
+              </span>
+            </button>
+            {menuOf(user)}
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+const INVITE_FORM_ID = 'invite-user-form';
+
+/** Give it a new `key` each time it opens: the form starts empty. */
+function InviteDialog({ open, onOpenChange }: DialogProps) {
+  const { t } = useTranslation(['users', 'common']);
+  const [email, setEmail] = useState('');
+  const [roleId, setRoleId] = useState('');
+  const [companyId, setCompanyId] = useState('');
+  const [brandIds, setBrandIds] = useState<number[]>([]);
+  const [channelId, setChannelId] = useState('');
+  const [sending, setSending] = useState(false);
+
+  const { data: companies = [], isLoading: companiesLoading } = useCompanies(false);
+  const { data: roles = [], isLoading: rolesLoading } = useQuery({
+    queryKey: ['roles', 'assignable'],
+    // Only the roles this person may give.
+    queryFn: () => rbacService.getRoles({ assignable: true, page_size: ALL_ROWS }),
+    enabled: open,
+    staleTime: 0,
+  });
+  const { data: brands = [] } = useQuery({
+    queryKey: [...brandsKeys.lists(), { company: Number(companyId) }],
+    queryFn: () => brandService.getBrandsByCompany(Number(companyId)),
+    enabled: companyId !== '',
+  });
+  const { data: allChannels = [] } = useQuery({
+    queryKey: salesChannelsKeys.lists(),
+    queryFn: () => salesChannelService.getAllChannels(),
+    enabled: brandIds.length > 0,
+  });
+  const channels = allChannels.filter(channel => brandIds.includes(channel.brand));
+  const needsSalesPoint = !!roles.find(role => String(role.id) === roleId)?.requires_sales_point;
+
+  const send = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!email || !roleId || !companyId) {
+      toast.error(t('invite.missingFields'));
+      return;
+    }
+    if (needsSalesPoint && !channelId) {
+      toast.error(t('invite.salesPointRequired'));
+      return;
+    }
+
+    setSending(true);
+    try {
+      await userService.inviteEmployee({
+        email,
+        role_id: Number(roleId),
+        company_id: Number(companyId),
+        brand_ids: brandIds.length > 0 ? brandIds : undefined,
+        sales_channel_id: channelId ? Number(channelId) : undefined,
+      });
+      toast.success(t('invite.sent', { email }));
+      onOpenChange(false);
+    } catch (error) {
+      toast.error(apiErrorMessage(error, { fallback: t('invite.failed') }));
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <AppDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      busy={sending}
+      title={t('invite.title')}
+      description={t('invite.description')}
+      footer={(
+        <>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={sending}>
+            {t('common:actions.cancel')}
+          </Button>
+          <Button type="submit" form={INVITE_FORM_ID} icon={Send} loading={sending}>
+            {t('invite.send')}
+          </Button>
+        </>
+      )}
+    >
+      <form id={INVITE_FORM_ID} onSubmit={event => void send(event)} noValidate className="space-y-4">
+        <FormField label={t('common:fields.email')} required>
+          {id => (
+            <Input
+              id={id}
+              type="email"
+              value={email}
+              onChange={event => setEmail(event.target.value)}
+              placeholder={t('placeholders.inviteEmail')}
+            />
+          )}
+        </FormField>
+        <FormField label={t('fields.role')} required>
+          {id => (
+            <SearchSelect
+              id={id}
+              value={roleId}
+              onChange={setRoleId}
+              options={roles.map(role => ({
+                value: String(role.id),
+                label: role.name,
+                hint: role.company_name ?? undefined,
+              }))}
+              loading={rolesLoading}
+              placeholder={t('placeholders.selectRole')}
+            />
+          )}
+        </FormField>
+        <FormField label={t('common:fields.company')} required>
+          {id => (
+            <SearchSelect
+              id={id}
+              value={companyId}
+              onChange={value => {
+                setCompanyId(value);
+                setBrandIds([]);
+                setChannelId('');
+              }}
+              options={companies.map(company => ({ value: String(company.id), label: company.name }))}
+              loading={companiesLoading}
+              placeholder={t('placeholders.selectCompany')}
+            />
+          )}
+        </FormField>
+        {brands.length > 0 && (
+          <div className="space-y-1.5">
+            <Label>{t('fields.brands')}</Label>
+            <BrandPicker
+              brands={brands}
+              selected={brandIds}
+              onChange={ids => {
+                setBrandIds(ids);
+                setChannelId('');
+              }}
+            />
           </div>
-
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setInviteDialogOpen(false)} disabled={isInviting}>
-              {t('common:actions.cancel')}
-            </Button>
-            <Button onClick={handleSendInvite} disabled={isInviting} className="gap-2">
-              {isInviting ? (
-                <Loader2 className="size-4 animate-spin" />
-              ) : (
-                <Send className="size-4" />
-              )}
-              {isInviting ? t('invite.sending') : t('invite.send')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </div>
+        )}
+        {channels.length > 0 && (
+          <FormField label={t('common:fields.salesChannel')} required={needsSalesPoint}>
+            {id => (
+              <SearchSelect
+                id={id}
+                value={channelId}
+                onChange={setChannelId}
+                clearable
+                options={channels.map(channel => ({
+                  value: String(channel.id),
+                  label: channel.name,
+                  hint: channel.brand_name,
+                }))}
+                placeholder={t('placeholders.selectSalesChannel')}
+              />
+            )}
+          </FormField>
+        )}
+      </form>
+    </AppDialog>
   );
 }

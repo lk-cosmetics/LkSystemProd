@@ -1,14 +1,17 @@
 /**
- * OrderDialogs — Clean, production-ready dialog system for order management.
+ * OrderDialogs — every popup around an order.
  *
- * Components exported:
- *   - OrderDetailDialog  — View + edit order (responsive: Dialog desktop / Drawer mobile)
- *   - SyncDialog         — WooCommerce import
- *   - PreviewDialog      — WC order preview + selective sync
- *   - LogsDialog         — Audit trail timeline
- *   - MessageAlert       — Success / error feedback
+ *   - OrderDetailDialog  — view + edit one order, with its delay / cancel / delete popups
+ *   - PackagingDialog    — what to pack, then scan or tick the packaging used
+ *   - SendToPOSDialog    — choose the store that will cash the order in
+ *   - ReturnLookupDialog — find an order by scan or by code
+ *   - ReturnDialog       — classify every returned unit
+ *   - CreateOrderDialog  — manual order
+ *   - SyncDialog / PreviewDialog — WooCommerce import
+ *   - LogsDialog         — audit trail timeline
+ *   - SyncErrorsDialog   — what an import could not bring in
  */
-import { useMemo, useState, useCallback, useRef, useEffect } from 'react';
+import { useMemo, useState, useCallback, useRef, useEffect, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Trans } from '@/i18n/Trans';
 import i18n from '@/i18n';
@@ -16,310 +19,409 @@ import { formatDate, formatDateTime } from '@/i18n/format';
 import {
   CheckCircle, XCircle, RefreshCw, Eye, History, Undo2,
   Trash2, Plus, Loader2, Pencil, Store, Globe, Check,
-  Package, Boxes, AlertCircle, TrendingUp, Search, ChevronDown,
-  CreditCard, Calendar, User, MapPin, Percent, MessageSquare,
+  Package, Boxes, AlertCircle, TrendingUp,
+  User, MapPin, Percent, MessageSquare,
   Phone, MessageCircleMore, CalendarClock, Ban, ThumbsUp, Clock,
-  ChevronLeft, ChevronRight, Truck, ShieldAlert, ScanLine,
+  ChevronLeft, ChevronRight, Truck, ShieldAlert, ScanLine, Search,
   Lock, Unlock, RotateCcw, Send, PackageCheck, AlertTriangle,
-  Award, Link2, Unlink, ArrowRight, Tag, FileText,
+  Award, Link2, Unlink, ArrowRight, Tag, FileText, CreditCard, SearchX,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
+import {
+  AppDialog, AppDialogBody, AppDialogFooter, AppDialogHeader,
+} from '@/components/common/AppDialog';
+import { ChoiceSelect } from '@/components/common/ChoiceSelect';
+import { ListLoading, ListMessage } from '@/components/common/ListMessage';
+import { SearchInput } from '@/components/common/SearchInput';
+import { InvoicePreviewDialog, invoiceFromOrder } from '@/components/invoice';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Switch } from '@/components/ui/switch';
-import { Separator } from '@/components/ui/separator';
-import { Skeleton } from '@/components/ui/skeleton';
-import {
-  Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
-} from '@/components/ui/table';
-import {
-  Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
-} from '@/components/ui/dialog';
-import {
-  Drawer, DrawerContent, DrawerHeader, DrawerTitle,
-} from '@/components/ui/drawer';
+import { Input } from '@/components/ui/input';
+import { SearchSelect } from '@/components/ui/search-select';
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
-import { SearchSelect } from '@/components/ui/search-select';
-import { TUNISIA_GOVERNORATE_OPTIONS } from '@/constants/tunisia';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Switch } from '@/components/ui/switch';
 import {
-  AlertDialog, AlertDialogAction, AlertDialogContent,
-  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+  Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
+} from '@/components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Textarea } from '@/components/ui/textarea';
+import { Thumbnail } from '@/components/ui/thumbnail';
+import { TUNISIA_GOVERNORATE_OPTIONS } from '@/constants/tunisia';
+import { useCurrentCompany } from '@/hooks/queries/useCompanies';
 import { useIsMobile } from '@/hooks/use-mobile';
-import { useThumbnail } from '@/hooks/useThumbnail';
+import { cn } from '@/lib/utils';
 import { productService } from '@/services/product.service';
 import { promotionService } from '@/services/promotion.service';
-import { useAuthStore } from '@/store/authStore';
-import { POSCameraScanner } from '../pos/POSCameraScanner';
-import { OrderClientSelector } from './OrderClientSelector';
-import { useCurrentCompany } from '@/hooks/queries/useCompanies';
-import { InvoicePreviewDialog, invoiceFromOrder } from '@/components/invoice';
-import { ClientInfoDialog } from './ClientInfoDialog';
-import { OrderStatusBadge, SyncStatusBadge } from './orderStatusBadges';
-import { manualTargetsFor, moveBackLabel } from './OrderMoveBackDialog';
-import { OrderDeleteDialog } from './OrderDeleteDialog';
-import type {
-  OrderDetail, OrderLine, OrderEditRequest, OrderLogEntry, OrderDiscountType,
-  ProductListItem, SalesChannel, OrderStockByChannel,
-  POSOrderCreateRequest, Client, OrderSocialSource, DiscountCalculationResult,
-  OrderChannelStock,
-} from '@/types';
-import { ORDER_SOCIAL_SOURCES, SELLABLE_PRODUCT_TYPES } from '@/types';
-import {
-  getFulfilmentChannelStock, stockItemFor, stockStatusOf, worstStatus,
-  type StockStatus,
-} from './orderStock';
 import type {
   InvoiceMutationPayload,
   ReturnLineCondition,
   WooCommerceOrderPreviewResponse,
 } from '@/services/order.service';
+import { useAuthStore } from '@/store/authStore';
+import type {
+  OrderDetail, OrderLine, OrderEditRequest, OrderLogEntry, OrderDiscountType,
+  ProductListItem, SalesChannel, OrderStockByChannel, OrderChannelStockItem,
+  POSOrderCreateRequest, Client, OrderSocialSource, DiscountCalculationResult,
+  OrderChannelStock,
+} from '@/types';
+import { ORDER_SOCIAL_SOURCES, SELLABLE_PRODUCT_TYPES } from '@/types';
+import { formatMoney } from '@/utils/money';
+import { telLink, whatsAppLink } from '@/utils/phone';
+import { POSCameraScanner } from '../pos/POSCameraScanner';
+import { ClientInfoDialog } from './ClientInfoDialog';
+import { FormField } from '@/components/common/FormField';
+import { Notice } from '@/components/common/Notice';
+import { Section } from '@/components/common/Section';
+import { OrderClientSelector } from './OrderClientSelector';
+import { OrderDeleteDialog } from './OrderDeleteDialog';
+import { manualTargetsFor, moveBackLabel } from './OrderMoveBackDialog';
+import {
+  OrderStatusBadge, PaymentBadge, SourceBadge, SyncStatusBadge, humanizeCode, orderStatusLabel,
+} from './orderStatusBadges';
+import {
+  customerLinesOf, getFulfilmentChannelStock, isPackLine, packagingLinesOf,
+  stockItemFor, stockStatusOf, worstStatus, type StockStatus,
+} from './orderStock';
 
 /* ═══════════════════════════════════════════════════════════════════════════ */
-/* RESPONSIVE SHEET                                                          */
+/* BUILDING BLOCKS                                                           */
 /* ═══════════════════════════════════════════════════════════════════════════ */
 
-function ResponsiveSheet({
-  open, onOpenChange, title, description, children,
-  wide = false, footer,
-}: Readonly<{
-  open: boolean;
-  onOpenChange: (v: boolean) => void;
-  title: string;
-  description?: string;
-  children: React.ReactNode;
-  wide?: boolean;
-  footer?: React.ReactNode;
+/** Sections of a form, one under the other with a line between them. */
+const FORM_SECTIONS = 'divide-y *:py-5 *:first:pt-0 *:last:pb-0';
+
+/** A picture, the full name (it wraps, never cut) and a small second line. */
+function ProductCell({ image, name, badge, detail, small = false }: Readonly<{
+  image?: string | null;
+  name: string;
+  badge?: ReactNode;
+  detail?: ReactNode;
+  small?: boolean;
 }>) {
-  const mobile = useIsMobile();
-
-  if (mobile) {
-    return (
-      <Drawer open={open} onOpenChange={onOpenChange}>
-        <DrawerContent className="h-[95dvh] max-h-[95dvh] flex flex-col rounded-t-2xl">
-
-          {/* Header */}
-          <DrawerHeader className="text-left px-4 pt-4 pb-3 border-b bg-background/80 backdrop-blur supports-[backdrop-filter]:bg-background/60">
-            <DrawerTitle className="text-base font-semibold tracking-tight">
-              {title}
-            </DrawerTitle>
-            {description && (
-              <p className="text-xs text-muted-foreground mt-1 leading-relaxed">
-                {description}
-              </p>
-            )}
-          </DrawerHeader>
-
-          {/* Content */}
-          <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
-            {children}
-          </div>
-
-          {/* Footer — sticky bottom bar, kept clear of the device safe area */}
-          {footer && (
-            <div className="border-t px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-background/95 backdrop-blur">
-              {footer}
-            </div>
-          )}
-        </DrawerContent>
-      </Drawer>
-    );
-  }
-
+  const box = small ? 'size-8' : 'size-10';
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        className={`
-          ${wide ? 'max-w-3xl lg:max-w-4xl w-[96vw]' : 'max-w-lg'}
-          max-h-[90vh]
-          flex flex-col
-          p-0
-          gap-0
-          rounded-xl
-          overflow-hidden
-          shadow-2xl
-        `}
-      >
-        {/* Dialog Header - Sticky */}
-        <div className="border-b border-border px-4 sm:px-6 py-3 sm:py-4 bg-gradient-to-r from-background to-muted/20 backdrop-blur-sm supports-[backdrop-filter]:bg-background/60 sticky top-0 z-20 flex-shrink-0">
-          <DialogHeader>
-            <DialogTitle className="text-base sm:text-lg font-semibold tracking-tight text-foreground">
-              {title}
-            </DialogTitle>
-            {description && (
-              <DialogDescription className="text-xs sm:text-sm mt-1 text-muted-foreground leading-relaxed">
-                {description}
-              </DialogDescription>
-            )}
-          </DialogHeader>
+    <div className="flex min-w-0 flex-1 items-center gap-2.5">
+      <Thumbnail
+        src={image}
+        width={small ? 32 : 40}
+        className={cn(box, 'shrink-0 rounded-lg border object-cover')}
+        fallback={
+          <span className={cn(box, 'flex shrink-0 items-center justify-center rounded-lg bg-muted')}>
+            <Package className="size-4 text-muted-foreground/50" />
+          </span>
+        }
+      />
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <p className="min-w-0 text-sm leading-snug font-medium break-words">{name}</p>
+          {badge}
         </div>
-
-        {/* Scrollable Content Area */}
-        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
-          <div className="px-4 sm:px-6 py-4 sm:py-5 space-y-5">
-            {children}
-          </div>
-        </div>
-
-        {/* Dialog Footer - Sticky */}
-        {footer && (
-          <div className="border-t border-border px-4 sm:px-6 py-3 sm:py-4 bg-gradient-to-t from-muted/30 to-background sticky bottom-0 z-20 flex-shrink-0">
-            {footer}
-          </div>
-        )}
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-/* ═══════════════════════════════════════════════════════════════════════════ */
-/* TOKENS                                                                    */
-/* ═══════════════════════════════════════════════════════════════════════════ */
-
-
-
-
-/* ═══════════════════════════════════════════════════════════════════════════ */
-/* PRODUCT IMAGE                                                             */
-/* ═══════════════════════════════════════════════════════════════════════════ */
-
-function ProductImage({ src, alt, size = 'sm' }: { src?: string | null; alt: string; size?: 'sm' | 'md' }) {
-  const dims = size === 'sm' ? 'size-8' : 'size-10';
-  const image = useThumbnail(src, size === 'sm' ? 32 : 40);
-
-  if (!image.src) {
-    return (
-      <div className={`${dims} rounded-lg bg-muted flex items-center justify-center flex-shrink-0`}>
-        <Package className="size-3.5 text-muted-foreground/40" />
+        {detail && <div className="text-xs text-muted-foreground tabular-nums">{detail}</div>}
       </div>
-    );
-  }
-  return (
-    <img
-      src={image.src} alt={alt}
-      className={`${dims} rounded-lg border object-cover flex-shrink-0`}
-      loading="lazy"
-      decoding="async"
-      onError={image.onError}
-    />
-  );
-}
-
-function titleCase(value: string): string {
-  if (!value) return '';
-  return value.charAt(0).toUpperCase() + value.slice(1).toLowerCase();
-}
-
-/** Compact metric cell used by the mobile stock cards. */
-function StockStat({
-  label, value, tone = 'neutral',
-}: Readonly<{ label: string; value: number; tone?: 'neutral' | 'ok' | 'bad' }>) {
-  const color =
-    tone === 'ok' ? 'text-emerald-700' : tone === 'bad' ? 'text-red-700' : 'text-foreground';
-  return (
-    <div className="rounded-md bg-muted/40 px-1.5 py-1">
-      <p className="text-[9px] uppercase tracking-wide text-muted-foreground">{label}</p>
-      <p className={`text-xs font-semibold tabular-nums ${color}`}>{value}</p>
     </div>
   );
 }
 
-/* ── Stock badge + Customer overview tab ──────────────────────────────────── */
+/** Order lines with their quantity, read only. */
+function LineList({ lines, empty }: Readonly<{ lines: OrderLine[]; empty: string }>) {
+  if (lines.length === 0) return <EmptyBox>{empty}</EmptyBox>;
+  return (
+    <ul className="divide-y rounded-lg border">
+      {lines.map(line => (
+        <li key={line.id} className="flex items-center gap-3 px-3 py-2.5">
+          <ProductCell image={line.product_image} name={line.product_name} detail={line.barcode} />
+          <span className="shrink-0 text-sm font-semibold tabular-nums">×{line.quantity}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function EmptyBox({ children }: Readonly<{ children: ReactNode }>) {
+  return <p className="rounded-lg border border-dashed px-3 py-6 text-center text-sm text-muted-foreground">{children}</p>;
+}
+
+function AmountRow({ label, value, strong = false }: Readonly<{ label: ReactNode; value: string; strong?: boolean }>) {
+  return (
+    <div className={cn('flex items-baseline justify-between gap-3 text-sm', strong && 'border-t pt-2 font-semibold')}>
+      <span className={strong ? undefined : 'text-muted-foreground'}>{label}</span>
+      <span className={cn('tabular-nums', strong && 'text-lg')}>{value}</span>
+    </div>
+  );
+}
+
+/** Tabs that scroll sideways when the popup is too narrow for all of them (words only on a phone). */
+function TabBar({ children }: Readonly<{ children: ReactNode }>) {
+  return (
+    <div className="-mx-1 overflow-x-auto px-1">
+      <TabsList className="h-10 w-max min-w-full max-sm:[&_svg]:hidden sm:h-9">{children}</TabsList>
+    </div>
+  );
+}
+
+function PhoneLink({ phone }: Readonly<{ phone: string }>) {
+  return (
+    <a
+      href={telLink(phone)}
+      className="inline-flex items-center gap-1.5 font-medium text-primary underline-offset-4 hover:underline"
+    >
+      <Phone className="size-3.5" /> {phone}
+    </a>
+  );
+}
+
+interface ScanResult { message: string; type: 'success' | 'error' }
+
+function ScanFeedback({ result }: Readonly<{ result: ScanResult | null }>) {
+  if (!result) return null;
+  return (
+    <p
+      role="status"
+      className={cn('text-sm', result.type === 'success' ? 'text-emerald-700 dark:text-emerald-400' : 'text-destructive')}
+    >
+      {result.message}
+    </p>
+  );
+}
+
+function ScanButton({ onClick }: Readonly<{ onClick: () => void }>) {
+  const { t } = useTranslation('orderDialogs');
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="icon"
+      icon={ScanLine}
+      aria-label={t('create.scanBarcode')}
+      onClick={onClick}
+    />
+  );
+}
+
+/** The product whose barcode is exactly this one. */
+const productByBarcode = (products: ProductListItem[], code: string) =>
+  products.find(p => p.barcode && p.barcode.toLowerCase() === code.toLowerCase());
+
+const productOptions = (products: ProductListItem[]) => products.map(product => ({
+  value: String(product.id),
+  label: product.name,
+  hint: [product.barcode, formatMoney(product.sales_price)].filter(Boolean).join(' · '),
+}));
+
+/** Amounts read "12,000 DT": the fields they are typed in say the same. */
+const currencyLabel = (currency = 'TND') => (currency === 'TND' ? 'DT' : currency);
+
+const DISCOUNT_LABEL = {
+  NONE: 'edit.noDiscount',
+  FIXED: 'edit.fixedAmount',
+  PERCENTAGE: 'edit.percentage',
+} as const satisfies Record<OrderDiscountType, string>;
+
+const DISCOUNT_TYPES: OrderDiscountType[] = ['NONE', 'FIXED', 'PERCENTAGE'];
+
+const isDiscountInvalid = (type: OrderDiscountType, value: number) =>
+  type !== 'NONE' && (value < 0 || (type === 'PERCENTAGE' && value > 100));
+
+/** Discount on the whole order: its type, then its value. */
+function DiscountFields({ type, value, currency, disabled, onTypeChange, onValueChange }: Readonly<{
+  type: OrderDiscountType;
+  value: string;
+  currency?: string;
+  disabled?: boolean;
+  onTypeChange: (type: OrderDiscountType) => void;
+  onValueChange: (value: string) => void;
+}>) {
+  const { t } = useTranslation('orderDialogs');
+  const isPercentage = type === 'PERCENTAGE';
+  const invalid = isDiscountInvalid(type, parseFloat(value) || 0);
+  return (
+    <div className="grid gap-3 sm:grid-cols-2">
+      <FormField label={t('view.discount')}>
+        {id => (
+          <ChoiceSelect
+            id={id}
+            value={type}
+            onChange={onTypeChange}
+            options={DISCOUNT_TYPES.map(option => ({ value: option, label: t(DISCOUNT_LABEL[option]) }))}
+            disabled={disabled}
+          />
+        )}
+      </FormField>
+      {type !== 'NONE' && (
+        <FormField
+          label={isPercentage ? t('create.percentRange') : t('edit.amountCurrency', { currency: currencyLabel(currency) })}
+          error={invalid && (isPercentage ? t('create.percentInvalid') : t('create.amountNegative'))}
+        >
+          {id => (
+            <Input
+              id={id}
+              type="number"
+              inputMode="decimal"
+              min={0}
+              max={isPercentage ? 100 : undefined}
+              step="0.01"
+              value={value}
+              onChange={event => onValueChange(event.target.value)}
+              placeholder="0"
+              aria-invalid={invalid}
+              disabled={disabled}
+              className="tabular-nums"
+            />
+          )}
+        </FormField>
+      )}
+    </div>
+  );
+}
+
+/** An on/off row; the amount appears once the fee is charged. */
+function DeliveryFeeField({ enabled, amount, currency, disabled, onEnabledChange, onAmountChange }: Readonly<{
+  enabled: boolean;
+  amount: string;
+  currency?: string;
+  disabled?: boolean;
+  onEnabledChange: (enabled: boolean) => void;
+  onAmountChange: (amount: string) => void;
+}>) {
+  const { t } = useTranslation('orderDialogs');
+  return (
+    <div className="space-y-3">
+      <label className="flex min-h-10 cursor-pointer items-center justify-between gap-3">
+        <span className="min-w-0">
+          <span className="block text-sm font-medium">{t('view.deliveryFee')}</span>
+          <span className="block text-xs text-muted-foreground">{t('edit.deliveryFeeHint')}</span>
+        </span>
+        <Switch checked={enabled} onCheckedChange={onEnabledChange} disabled={disabled} />
+      </label>
+      {enabled && (
+        <FormField label={t('edit.amountCurrency', { currency: currencyLabel(currency) })} className="sm:max-w-56">
+          {id => (
+            <Input
+              id={id}
+              type="number"
+              inputMode="decimal"
+              min={0}
+              step="0.001"
+              value={amount}
+              onChange={event => onAmountChange(event.target.value)}
+              placeholder="7.000"
+              disabled={disabled}
+              className="tabular-nums"
+            />
+          )}
+        </FormField>
+      )}
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════ */
+/* ORDER DETAIL — CUSTOMER TAB                                               */
+/* ═══════════════════════════════════════════════════════════════════════════ */
 
 const STOCK_BADGE = {
-  in:      { labelKey: 'stockBadge.in',      cls: 'border-emerald-300 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400', icon: CheckCircle },
-  low:     { labelKey: 'stockBadge.low',     cls: 'border-amber-300 bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400',          icon: AlertTriangle },
-  out:     { labelKey: 'stockBadge.out',     cls: 'border-rose-300 bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-400',                icon: Ban },
-  unknown: { labelKey: 'stockBadge.unknown', cls: 'border-slate-300 bg-slate-50 text-slate-600 dark:bg-slate-900/40 dark:text-slate-400',           icon: AlertCircle },
+  in:      { labelKey: 'stockBadge.in',      cls: 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-300', icon: CheckCircle },
+  low:     { labelKey: 'stockBadge.low',     cls: 'bg-amber-500/10 text-amber-800 dark:text-amber-300',       icon: AlertTriangle },
+  out:     { labelKey: 'stockBadge.out',     cls: 'bg-red-500/10 text-red-800 dark:text-red-300',             icon: Ban },
+  unknown: { labelKey: 'stockBadge.unknown', cls: 'bg-muted text-muted-foreground',                           icon: AlertCircle },
 } as const satisfies Record<StockStatus, { labelKey: string; cls: string; icon: LucideIcon }>;
 
 /** Clear stock chip: state colour + (when tracked) available/required counts. */
-function StockBadge({ status, available, required }: Readonly<{ status: StockStatus; available?: number; required?: number }>) {
+function StockBadge({ status, item }: Readonly<{ status: StockStatus; item?: OrderChannelStockItem }>) {
   const { t } = useTranslation('orderDialogs');
-  const cfg = STOCK_BADGE[status];
-  const Icon = cfg.icon;
+  const { labelKey, cls, icon: Icon } = STOCK_BADGE[status];
   return (
-    <Badge variant="outline" className={`shrink-0 gap-1 text-[10px] font-medium ${cfg.cls}`}>
-      <Icon className="size-3" />
-      {t(cfg.labelKey)}
-      {status !== 'unknown' && available != null && required != null && (
-        <span className="font-normal opacity-75 tabular-nums">· {available}/{required}</span>
+    <Badge variant="outline" className={cn('border-transparent', cls)}>
+      <Icon />
+      {t(labelKey)}
+      {status !== 'unknown' && item && (
+        <span className="font-normal tabular-nums">· {item.available_quantity}/{item.required_quantity}</span>
       )}
     </Badge>
   );
 }
 
 /** One product (or pack) in the Customer tab, with its live stock status. */
-function OrderProductCard({ line, stock, currency }: Readonly<{ line: OrderLine; stock: OrderChannelStock | null; currency: string }>) {
+function OrderProductRow({ line, stock, currency }: Readonly<{ line: OrderLine; stock: OrderChannelStock | null; currency: string }>) {
   const { t } = useTranslation('orderDialogs');
-  const isPack = Boolean(line.is_pack || line.product_type === 'pack');
+  const isPack = isPackLine(line);
   const components = isPack ? (line.pack_items_detail ?? []) : [];
   const lineItem = stockItemFor(stock, line.product_id ?? line.product);
-  const packStatus = worstStatus(components.map(c => stockStatusOf(stockItemFor(stock, c.product_id))));
+  const status = isPack
+    ? worstStatus(components.map(c => stockStatusOf(stockItemFor(stock, c.product_id))))
+    : stockStatusOf(lineItem);
 
   return (
-    <div className="rounded-lg border bg-card p-3">
-      <div className="flex items-start gap-3">
-        <ProductImage src={line.product_image} alt={line.product_name} size="md" />
-        <div className="min-w-0 flex-1">
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <p className="whitespace-normal break-words text-sm font-medium leading-snug">{line.product_name}</p>
-                {isPack && <Badge variant="secondary" className="text-[9px]">{t('productCard.pack')}</Badge>}
-              </div>
-              {line.barcode && <p className="font-mono text-[11px] text-muted-foreground">{line.barcode}</p>}
-            </div>
-            <StockBadge
-              status={isPack ? packStatus : stockStatusOf(lineItem)}
-              available={isPack ? undefined : lineItem?.available_quantity}
-              required={isPack ? undefined : lineItem?.required_quantity}
-            />
-          </div>
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-            <span>{t('shared.qty')} <span className="font-semibold text-foreground tabular-nums">{line.quantity}</span></span>
-            <span aria-hidden>·</span>
-            <span className="tabular-nums">{t('productCard.each', { currency, price: line.unit_price })}</span>
-            <span className="ml-auto font-semibold text-foreground tabular-nums">{currency} {line.total}</span>
-          </div>
-        </div>
+    <li className="space-y-2 p-3">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+        <ProductCell
+          image={line.product_image}
+          name={line.product_name}
+          badge={isPack && <Badge variant="secondary">{t('productCard.pack')}</Badge>}
+          detail={line.barcode}
+        />
+        <StockBadge status={status} item={isPack ? undefined : lineItem} />
+      </div>
+      <div className="flex flex-wrap items-baseline gap-x-2 text-sm text-muted-foreground tabular-nums">
+        <span>{t('shared.qty')} <span className="font-semibold text-foreground">{line.quantity}</span></span>
+        <span aria-hidden>·</span>
+        <span>{t('productCard.each', { price: formatMoney(line.unit_price, currency) })}</span>
+        <span className="ml-auto font-semibold text-foreground">{formatMoney(line.total, currency)}</span>
       </div>
 
-      {isPack && components.length > 0 && (
-        <div className="mt-2.5 rounded-md border bg-muted/20 p-2">
-          <p className="mb-1.5 px-0.5 text-[11px] font-semibold text-muted-foreground">{t('productCard.contains')}</p>
+      {components.length > 0 && (
+        <div className="space-y-1.5 border-t pt-2">
+          <p className="text-xs text-muted-foreground">{t('productCard.contains')}</p>
           <ul className="space-y-1.5">
-            {components.map(comp => {
-              const compItem = stockItemFor(stock, comp.product_id);
+            {components.map(component => {
+              const item = stockItemFor(stock, component.product_id);
               return (
-                <li key={comp.product_id} className="flex items-center justify-between gap-2">
-                  <span className="flex min-w-0 items-center gap-2">
-                    <ProductImage src={comp.product_image} alt={comp.product_name} size="sm" />
-                    <span className="truncate text-xs">
-                      {comp.product_name}
-                      <span className="ml-1 font-semibold tabular-nums">×{comp.quantity * line.quantity}</span>
-                    </span>
-                  </span>
-                  <StockBadge
-                    status={stockStatusOf(compItem)}
-                    available={compItem?.available_quantity}
-                    required={compItem?.required_quantity}
+                <li key={component.product_id} className="flex items-center justify-between gap-2">
+                  <ProductCell
+                    small
+                    image={component.product_image}
+                    name={component.product_name}
+                    detail={`×${component.quantity * line.quantity}`}
                   />
+                  <StockBadge status={stockStatusOf(item)} item={item} />
                 </li>
               );
             })}
           </ul>
         </div>
       )}
-    </div>
+    </li>
   );
+}
+
+/** "Can this order be confirmed?" from the stock of the channel that will ship it. */
+function StockReadiness({ stock }: Readonly<{ stock: OrderChannelStock | null }>) {
+  const { t } = useTranslation('orderDialogs');
+  if (!stock) return <Notice tone="neutral">{t('customer.stockNotTracked')}</Notice>;
+
+  // Only a tracked product can be proven short; an untracked one gets a soft note.
+  const shortCount = stock.items.filter(item => item.has_inventory_row && !item.is_sufficient).length;
+  if (shortCount > 0) {
+    return (
+      <Notice>
+        <Trans
+          t={t}
+          i18nKey="customer.shortBanner"
+          count={shortCount}
+          values={{ channel: stock.sales_channel.name }}
+          components={{ b: <span className="font-semibold" /> }}
+        />
+      </Notice>
+    );
+  }
+  if (stock.items.some(item => !item.has_inventory_row)) {
+    return <Notice tone="neutral">{t('customer.partlyUntracked')}</Notice>;
+  }
+  return <Notice tone="success">{t('customer.allInStock')}</Notice>;
 }
 
 /**
@@ -327,482 +429,553 @@ function OrderProductCard({ line, stock, currency }: Readonly<{ line: OrderLine;
  * customer is, their history, then every ordered product with its stock status
  * (packs expanded inline) and a clear "safe to confirm?" banner.
  */
-function CustomerOverviewTab({
-  order, customerLines, currency, hasClient, onOpenClient,
-}: Readonly<{
+function CustomerOverviewTab({ order, onOpenClient }: Readonly<{
   order: OrderDetail;
-  customerLines: OrderLine[];
-  currency: string;
-  hasClient: boolean;
-  onOpenClient: () => void;
+  /** Absent when the order has no client record. */
+  onOpenClient?: () => void;
 }>) {
   const { t } = useTranslation('orderDialogs');
   const stock = getFulfilmentChannelStock(order);
-  // Genuine shortages (tracked but insufficient) drive the warning + amber
-  // banner; untracked products can't be verified so they only get a soft note.
-  const shortCount = stock ? stock.items.filter(it => it.has_inventory_row && !it.is_sufficient).length : 0;
-  const hasUntracked = stock ? stock.items.some(it => !it.has_inventory_row) : false;
-  const customerName = order.client_name || order.delivery_name || order.client_email || t('customer.walkIn');
+  const lines = customerLinesOf(order);
+  const returnCount = order.client_return_count ?? 0;
   const phone = order.delivery_phone || order.client_phone || '';
-  const address = order.delivery_address || '';
+  const stats = [
+    { label: t('customer.statOrders'), value: order.client_order_count ?? 0 },
+    { label: t('customer.statPoints'), value: order.client_points ?? 0 },
+    { label: t('customer.statReturns'), value: returnCount, alert: returnCount > 0 },
+  ];
 
   return (
-    <div className="space-y-3">
-      {/* ── Blocked-client warning ───────────────────────────────────── */}
+    <div className="space-y-4">
       {order.client_is_blocked && (
-        <div className="flex items-start gap-2.5 rounded-lg border border-red-300 bg-red-50 px-3.5 py-3 dark:border-red-500/40 dark:bg-red-500/10">
-          <ShieldAlert className="mt-0.5 size-4 shrink-0 text-red-600 dark:text-red-400" />
-          <div className="min-w-0 text-sm">
-            <p className="font-semibold text-red-800 dark:text-red-300">{t('customer.blockedTitle')}</p>
-            <p className="mt-0.5 break-words text-red-700/90 dark:text-red-300/80">
-              {order.client_blocked_reason || t('customer.noReason')}
+        <Notice tone="danger" icon={ShieldAlert} title={t('customer.blockedTitle')}>
+          <p>{order.client_blocked_reason || t('customer.noReason')}</p>
+          {returnCount > 0 && <p>{t('customer.returnsOnRecord', { count: returnCount })}</p>}
+        </Notice>
+      )}
+
+      <div className="rounded-lg border">
+        <div className="flex items-start justify-between gap-3 p-3">
+          <div className="min-w-0 space-y-1 text-sm">
+            <p className="font-semibold break-words">
+              {order.client_name || order.delivery_name || order.client_email || t('customer.walkIn')}
             </p>
-            {(order.client_return_count ?? 0) > 0 && (
-              <p className="mt-0.5 text-xs text-red-600/80 dark:text-red-400/70">
-                {t('customer.returnsOnRecord', { count: order.client_return_count ?? 0 })}
+            {phone && <PhoneLink phone={phone} />}
+            {order.delivery_address && (
+              <p className="flex items-start gap-1.5 text-muted-foreground">
+                <MapPin className="mt-0.5 size-3.5 shrink-0" />
+                <span className="min-w-0 break-words">{order.delivery_address}</span>
               </p>
             )}
+            {!phone && !order.delivery_address && <p className="text-muted-foreground">{t('customer.noContact')}</p>}
           </div>
-        </div>
-      )}
-
-      {/* ── Customer summary ─────────────────────────────────────────── */}
-      <div className={`rounded-lg border p-3.5 ${order.client_is_blocked ? 'border-red-200 bg-red-50/60' : 'bg-card'}`}>
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex min-w-0 items-start gap-3">
-            <span className={`flex size-9 shrink-0 items-center justify-center rounded-lg ${order.client_is_blocked ? 'bg-red-100 text-red-700' : 'bg-indigo-600/10 text-indigo-600'}`}>
-              {order.client_is_blocked ? <ShieldAlert className="size-4" /> : <User className="size-4" />}
-            </span>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <p className="truncate text-sm font-semibold">{customerName}</p>
-                {order.client_is_blocked && (
-                  <Badge variant="destructive" className="h-4 px-1 text-[9px]">{t('customer.blocked')}</Badge>
-                )}
-              </div>
-              <div className="mt-1 space-y-0.5 text-xs text-muted-foreground">
-                {phone && (
-                  <p className="flex items-center gap-1.5"><Phone className="size-3 shrink-0" /><span className="truncate">{phone}</span></p>
-                )}
-                {address && (
-                  <p className="flex items-start gap-1.5"><MapPin className="mt-0.5 size-3 shrink-0" /><span className="min-w-0 break-words">{address}</span></p>
-                )}
-                {!phone && !address && <p className="italic">{t('customer.noContact')}</p>}
-              </div>
-            </div>
-          </div>
-          {hasClient && (
-            <button
-              type="button"
-              onClick={onOpenClient}
-              className="flex shrink-0 items-center gap-0.5 text-xs text-muted-foreground transition-colors hover:text-indigo-600"
-            >
-              <span className="hidden sm:inline">{t('customer.profile')}</span><ChevronRight className="size-4" />
-            </button>
+          {onOpenClient && (
+            <Button variant="ghost" size="sm" icon={User} className="max-sm:h-10" onClick={onOpenClient}>
+              {t('customer.profile')}
+            </Button>
           )}
         </div>
-        {/* History stats */}
-        <div className="mt-3 grid grid-cols-3 gap-2">
-          {[
-            { id: 'orders', icon: Package, label: t('customer.statOrders'), value: order.client_order_count ?? 0, tone: 'text-foreground' },
-            { id: 'points', icon: Award, label: t('customer.statPoints'), value: order.client_points ?? 0, tone: 'text-amber-600' },
-            { id: 'returns', icon: RotateCcw, label: t('customer.statReturns'), value: order.client_return_count ?? 0, tone: (order.client_return_count ?? 0) > 0 ? 'text-rose-600' : 'text-foreground' },
-          ].map(stat => (
-            <div key={stat.id} className="rounded-md border bg-muted/20 px-2 py-1.5 text-center">
-              <p className={`flex items-center justify-center gap-1 text-sm font-bold tabular-nums ${stat.tone}`}>
-                <stat.icon className="size-3.5 opacity-70" />{stat.value}
-              </p>
-              <p className="text-[10px] uppercase tracking-wide text-muted-foreground">{stat.label}</p>
+        <dl className="grid grid-cols-3 divide-x border-t text-center">
+          {stats.map(stat => (
+            <div key={stat.label} className="flex flex-col-reverse px-2 py-2">
+              <dt className="text-xs text-muted-foreground">{stat.label}</dt>
+              <dd className={cn('font-semibold tabular-nums', stat.alert && 'text-red-700 dark:text-red-400')}>{stat.value}</dd>
             </div>
           ))}
-        </div>
+        </dl>
       </div>
 
-      {/* ── Stock readiness banner ───────────────────────────────────── */}
-      {!stock ? (
-        <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
-          <AlertCircle className="size-4 shrink-0" />
-          {t('customer.stockNotTracked')}
-        </div>
-      ) : shortCount > 0 ? (
-        <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-          <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-          <span>
-            <Trans
-              t={t}
-              i18nKey="customer.shortBanner"
-              count={shortCount}
-              values={{ channel: stock.sales_channel.name }}
-              components={{ b: <span className="font-semibold" /> }}
-            />
-          </span>
-        </div>
-      ) : hasUntracked ? (
-        <div className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
-          <AlertCircle className="mt-0.5 size-4 shrink-0" />
-          {t('customer.partlyUntracked')}
-        </div>
-      ) : (
-        <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700">
-          <CheckCircle className="size-4 shrink-0" />
-          {t('customer.allInStock')}
-        </div>
-      )}
+      <StockReadiness stock={stock} />
 
-      {/* ── Ordered products ─────────────────────────────────────────── */}
-      <div className="flex items-center gap-2 pt-1 text-xs font-semibold text-muted-foreground">
-        <Package className="size-3.5" /> {t('customer.orderedProducts')}
-        <Badge variant="secondary" className="text-[10px]">{customerLines.length}</Badge>
-      </div>
-      {customerLines.length === 0 ? (
-        <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">{t('customer.noProducts')}</div>
-      ) : (
-        <div className="space-y-2">
-          {customerLines.map(line => (
-            <OrderProductCard key={line.id} line={line} stock={stock} currency={currency} />
-          ))}
-        </div>
+      <Section title={t('customer.orderedProducts')} count={lines.length}>
+        {lines.length === 0 ? <EmptyBox>{t('customer.noProducts')}</EmptyBox> : (
+          <ul className="divide-y rounded-lg border">
+            {lines.map(line => (
+              <OrderProductRow key={line.id} line={line} stock={stock} currency={order.currency} />
+            ))}
+          </ul>
+        )}
+      </Section>
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════ */
+/* ORDER DETAIL — STOCK TAB                                                  */
+/* ═══════════════════════════════════════════════════════════════════════════ */
+
+/** "OK", or how many are missing. */
+function ShortfallBadge({ item }: Readonly<{ item: OrderChannelStockItem }>) {
+  const { t } = useTranslation('orderDialogs');
+  return (
+    <Badge variant="outline" className={cn('border-transparent', STOCK_BADGE[item.is_sufficient ? 'in' : 'out'].cls)}>
+      {item.is_sufficient ? <><Check /> {t('channelStock.ok')}</> : t('channelStock.short', { qty: item.shortfall })}
+    </Badge>
+  );
+}
+
+/** The product of a stock row and, when the channel does not hold it at all, a word about it. */
+function StockProduct({ item }: Readonly<{ item: OrderChannelStockItem }>) {
+  const { t } = useTranslation('orderDialogs');
+  return (
+    <div className="min-w-0 whitespace-normal">
+      <p className="text-sm leading-snug font-medium break-words">{item.product_name}</p>
+      {item.barcode && <p className="text-xs text-muted-foreground tabular-nums">{item.barcode}</p>}
+      {!item.has_inventory_row && (
+        <p className="text-xs text-amber-700 dark:text-amber-400">{t('channelStock.noInventoryRow')}</p>
       )}
     </div>
   );
 }
 
-/**
- * ChannelStockPanel — per-sales-channel stock breakdown.
- * Each channel is a sub-tab (horizontally scrollable on small screens).
- * Desktop renders a dense table; mobile renders stacked metric cards.
- */
+const STOCK_FIGURES = [
+  { labelKey: 'channelStock.required', field: 'required_quantity' },
+  { labelKey: 'channelStock.onHand', field: 'quantity' },
+  { labelKey: 'channelStock.reserved', field: 'reserved_quantity' },
+  { labelKey: 'channelStock.saleStock', field: 'available_quantity' },
+] as const;
+
+/** What can be sold decides whether the order can leave: it is the only coloured figure. */
+const stockFigureClass = (item: OrderChannelStockItem, field: (typeof STOCK_FIGURES)[number]['field']) =>
+  field === 'available_quantity' && (item.is_sufficient
+    ? 'font-semibold text-emerald-700 dark:text-emerald-400'
+    : 'font-semibold text-red-700 dark:text-red-400');
+
+/** Stock of the order's products, one tab per sales channel: a table on a computer, a list on a phone. */
 function ChannelStockPanel({ data }: Readonly<{ data?: OrderStockByChannel }>) {
   const { t } = useTranslation(['orderDialogs', 'common']);
+  const [chosen, setChosen] = useState('');
   const channels = data?.channels ?? [];
-  const [active, setActive] = useState<string>(
-    () => (channels[0] ? String(channels[0].sales_channel.id) : ''),
-  );
-
-  // Keep the selected sub-tab valid if the payload changes (e.g. after a refetch).
-  useEffect(() => {
-    if (channels.length && !channels.some(c => String(c.sales_channel.id) === active)) {
-      setActive(String(channels[0].sales_channel.id));
-    }
-  }, [channels, active]);
+  const unlinked = data?.unlinked_lines ?? [];
 
   if (!data || channels.length === 0) {
     return (
-      <div className="rounded-lg border border-dashed p-8 text-center">
-        <Boxes className="mx-auto size-8 text-muted-foreground/40" />
-        <p className="mt-3 text-sm font-medium">{t('channelStock.emptyTitle')}</p>
-        <p className="mx-auto mt-1 max-w-sm text-xs text-muted-foreground">
-          {t('channelStock.emptyText')}
-          {data && data.unlinked_lines.length > 0 &&
-            ` ${t('channelStock.emptyUnlinked', { count: data.unlinked_lines.length })}`}
-        </p>
-      </div>
+      <ListMessage
+        icon={Boxes}
+        title={t('channelStock.emptyTitle')}
+        hint={[
+          t('channelStock.emptyText'),
+          unlinked.length > 0 && t('channelStock.emptyUnlinked', { count: unlinked.length }),
+        ].filter(Boolean).join(' ')}
+      />
     );
   }
 
-  const hasUnlinked = data.unlinked_lines.length > 0;
+  // The chosen channel can disappear after a refetch: fall back to the first one.
+  const active = channels.find(c => String(c.sales_channel.id) === chosen) ?? channels[0];
 
   return (
-    <div className="space-y-3">
-      <div className="space-y-1">
-        <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-          {t('channelStock.title')}
-        </h4>
-        <p className="text-xs text-muted-foreground">
-          {t('channelStock.summary', {
-            products: t('channelStock.productsChecked', { count: data.tracked_product_count }),
-            channels: t('channelStock.channels', { count: channels.length }),
-          })}
-        </p>
-      </div>
-
-      {hasUnlinked && (
-        <div className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2">
-          <AlertCircle className="mt-0.5 size-4 flex-shrink-0 text-amber-600" />
-          <p className="text-xs text-amber-800">
-            <Trans
-              t={t}
-              i18nKey="channelStock.unlinked"
-              count={data.unlinked_lines.length}
-              values={{ names: data.unlinked_lines.map(l => l.product_name).join(', ') }}
-              components={{ b: <span className="font-medium" /> }}
-            />
-          </p>
-        </div>
+    <Section
+      title={t('channelStock.title')}
+      hint={t('channelStock.summary', {
+        products: t('channelStock.productsChecked', { count: data.tracked_product_count }),
+        channels: t('channelStock.channels', { count: channels.length }),
+      })}
+    >
+      {unlinked.length > 0 && (
+        <Notice>
+          <Trans
+            t={t}
+            i18nKey="channelStock.unlinked"
+            count={unlinked.length}
+            values={{ names: unlinked.map(line => line.product_name).join(', ') }}
+            components={{ b: <span className="font-medium" /> }}
+          />
+        </Notice>
       )}
 
-      <Tabs value={active} onValueChange={setActive} className="gap-3">
-        {/* Channel selector — scrolls horizontally when channels overflow. */}
-        <div className="-mx-1 overflow-x-auto px-1 pb-1">
-          <TabsList className="inline-flex h-auto w-max gap-1">
-            {channels.map(ch => {
-              const ChannelIcon = ch.sales_channel.channel_type === 'POS' ? Store : Globe;
-              return (
-                <TabsTrigger
-                  key={ch.sales_channel.id}
-                  value={String(ch.sales_channel.id)}
-                  className="gap-1.5 text-xs"
-                >
-                  <ChannelIcon className="size-3.5" />
-                  <span className="max-w-[120px] truncate">{ch.sales_channel.name}</span>
-                  <span
-                    className={`ml-0.5 inline-block size-2 rounded-full ${ch.can_fulfill ? 'bg-emerald-500' : 'bg-red-500'}`}
-                    aria-hidden
-                  />
-                </TabsTrigger>
-              );
-            })}
-          </TabsList>
-        </div>
+      <Tabs value={String(active.sales_channel.id)} onValueChange={setChosen} className="gap-3">
+        <TabBar>
+          {channels.map(({ sales_channel: channel, can_fulfill }) => (
+            <TabsTrigger key={channel.id} value={String(channel.id)}>
+              {channel.channel_type === 'POS' ? <Store /> : <Globe />}
+              <span className="max-w-40 truncate">{channel.name}</span>
+              <span className={cn('size-2 rounded-full', can_fulfill ? 'bg-emerald-500' : 'bg-red-500')} aria-hidden />
+            </TabsTrigger>
+          ))}
+        </TabBar>
 
-        {channels.map(ch => {
-          const ChannelIcon = ch.sales_channel.channel_type === 'POS' ? Store : Globe;
+        {channels.map(stock => {
+          const channel = stock.sales_channel;
           return (
-            <TabsContent key={ch.sales_channel.id} value={String(ch.sales_channel.id)} className="space-y-3">
-              {/* Channel header */}
-              <div className="flex flex-col gap-2 rounded-lg border p-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex min-w-0 items-center gap-2">
-                  <div className={`flex size-9 flex-shrink-0 items-center justify-center rounded-lg ${ch.can_fulfill ? 'bg-emerald-600/10' : 'bg-red-600/10'}`}>
-                    <ChannelIcon className={`size-4 ${ch.can_fulfill ? 'text-emerald-600' : 'text-red-600'}`} />
+            <TabsContent key={channel.id} value={String(channel.id)} className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <p className="text-sm font-medium break-words">{channel.name}</p>
+                    {stock.is_order_channel && <Badge variant="secondary">{t('channelStock.orderChannel')}</Badge>}
+                    {stock.is_pos_channel && <Badge variant="secondary">{t('channelStock.assignedPos')}</Badge>}
+                    {!channel.is_active && <Badge variant="outline">{t('common:states.inactive')}</Badge>}
                   </div>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <p className="truncate text-sm font-medium">{ch.sales_channel.name}</p>
-                      {ch.is_order_channel && (
-                        <Badge variant="secondary" className="text-[10px]">{t('channelStock.orderChannel')}</Badge>
-                      )}
-                      {ch.is_pos_channel && (
-                        <Badge variant="secondary" className="text-[10px]">{t('channelStock.assignedPos')}</Badge>
-                      )}
-                      {!ch.sales_channel.is_active && (
-                        <Badge variant="outline" className="text-[10px] text-muted-foreground">{t('common:states.inactive')}</Badge>
-                      )}
-                    </div>
-                    <p className="text-[11px] text-muted-foreground">
-                      {ch.sales_channel.channel_type}
-                      {ch.sales_channel.code ? ` · ${ch.sales_channel.code}` : ''}
-                      {ch.sales_channel.store_type ? ` · ${titleCase(ch.sales_channel.store_type)}` : ''}
-                    </p>
-                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    {[channel.channel_type, channel.code, channel.store_type && humanizeCode(channel.store_type.toLowerCase())]
+                      .filter(Boolean).join(' · ')}
+                  </p>
                 </div>
-                <Badge variant={ch.can_fulfill ? 'default' : 'destructive'} className="w-fit gap-1 text-[11px]">
-                  {ch.can_fulfill ? <CheckCircle className="size-3" /> : <XCircle className="size-3" />}
-                  {ch.can_fulfill ? t('channelStock.canFulfil') : t('channelStock.insufficient')}
+                <Badge variant="outline" className={cn('border-transparent', STOCK_BADGE[stock.can_fulfill ? 'in' : 'out'].cls)}>
+                  {stock.can_fulfill ? <CheckCircle /> : <XCircle />}
+                  {stock.can_fulfill ? t('channelStock.canFulfil') : t('channelStock.insufficient')}
                 </Badge>
               </div>
 
-              {/* Desktop table */}
               <div className="hidden overflow-hidden rounded-lg border sm:block">
                 <Table>
                   <TableHeader>
                     <TableRow className="hover:bg-transparent">
-                      <TableHead className="h-8 text-xs">{t('shared.product')}</TableHead>
-                      <TableHead className="h-8 w-16 text-center text-xs">{t('channelStock.required')}</TableHead>
-                      <TableHead className="h-8 w-16 text-center text-xs">{t('channelStock.onHand')}</TableHead>
-                      <TableHead className="h-8 w-16 text-center text-xs">{t('channelStock.reserved')}</TableHead>
-                      <TableHead className="h-8 w-20 text-center text-xs">{t('channelStock.saleStock')}</TableHead>
-                      <TableHead className="h-8 w-24 text-center text-xs">{t('common:fields.status')}</TableHead>
+                      <TableHead>{t('shared.product')}</TableHead>
+                      {STOCK_FIGURES.map(({ field, labelKey }) => (
+                        <TableHead key={field} className="text-right">{t(labelKey)}</TableHead>
+                      ))}
+                      <TableHead className="text-right">{t('common:fields.status')}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {ch.items.map(item => (
-                      <TableRow key={item.product_id} className={item.is_sufficient ? '' : 'bg-red-50/50'}>
-                        <TableCell className="py-2">
-                          <p className="break-words text-xs font-medium leading-snug">{item.product_name}</p>
-                          {item.barcode && (
-                            <p className="mt-0.5 font-mono text-[10px] text-muted-foreground">{item.barcode}</p>
-                          )}
-                          {!item.has_inventory_row && (
-                            <p className="mt-0.5 text-[10px] text-amber-700">{t('channelStock.noInventoryRow')}</p>
-                          )}
-                        </TableCell>
-                        <TableCell className="text-center text-xs tabular-nums">{item.required_quantity}</TableCell>
-                        <TableCell className="text-center text-xs tabular-nums">{item.quantity}</TableCell>
-                        <TableCell className="text-center text-xs tabular-nums text-muted-foreground">{item.reserved_quantity}</TableCell>
-                        <TableCell className={`text-center text-xs font-semibold tabular-nums ${item.is_sufficient ? 'text-emerald-700' : 'text-red-700'}`}>
-                          {item.available_quantity}
-                        </TableCell>
-                        <TableCell className="text-center">
-                          {item.is_sufficient ? (
-                            <Badge variant="outline" className="gap-1 border-emerald-200 text-[10px] text-emerald-700">
-                              <Check className="size-3" />{t('channelStock.ok')}
-                            </Badge>
-                          ) : (
-                            <Badge variant="destructive" className="text-[10px]">{t('channelStock.short', { qty: item.shortfall })}</Badge>
-                          )}
-                        </TableCell>
+                    {stock.items.map(item => (
+                      <TableRow key={item.product_id}>
+                        <TableCell><StockProduct item={item} /></TableCell>
+                        {STOCK_FIGURES.map(({ field }) => (
+                          <TableCell key={field} className={cn('text-right tabular-nums', stockFigureClass(item, field))}>
+                            {item[field]}
+                          </TableCell>
+                        ))}
+                        <TableCell className="text-right"><ShortfallBadge item={item} /></TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
                 </Table>
               </div>
 
-              {/* Mobile cards */}
-              <div className="space-y-2 sm:hidden">
-                {ch.items.map(item => (
-                  <div key={item.product_id} className={`rounded-lg border p-3 ${item.is_sufficient ? '' : 'border-red-200 bg-red-50/50'}`}>
+              <ul className="divide-y rounded-lg border sm:hidden">
+                {stock.items.map(item => (
+                  <li key={item.product_id} className="space-y-2 p-3">
                     <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="break-words text-xs font-medium leading-snug">{item.product_name}</p>
-                        {item.barcode && (
-                          <p className="mt-0.5 font-mono text-[10px] text-muted-foreground">{item.barcode}</p>
-                        )}
-                      </div>
-                      {item.is_sufficient ? (
-                        <Badge variant="outline" className="gap-1 border-emerald-200 text-[10px] text-emerald-700">
-                          <Check className="size-3" />{t('channelStock.ok')}
-                        </Badge>
-                      ) : (
-                        <Badge variant="destructive" className="flex-shrink-0 text-[10px]">{t('channelStock.short', { qty: item.shortfall })}</Badge>
-                      )}
+                      <StockProduct item={item} />
+                      <ShortfallBadge item={item} />
                     </div>
-                    <div className="mt-2 grid grid-cols-4 gap-1 text-center">
-                      <StockStat label={t('channelStock.requiredShort')} value={item.required_quantity} />
-                      <StockStat label={t('channelStock.onHand')} value={item.quantity} />
-                      <StockStat label={t('channelStock.reserved')} value={item.reserved_quantity} />
-                      <StockStat label={t('channelStock.saleShort')} value={item.available_quantity} tone={item.is_sufficient ? 'ok' : 'bad'} />
-                    </div>
-                    {!item.has_inventory_row && (
-                      <p className="mt-1.5 text-[10px] text-amber-700">{t('channelStock.noInventoryRow')}</p>
-                    )}
-                  </div>
+                    <dl className="grid grid-cols-4 gap-1 text-center">
+                      {STOCK_FIGURES.map(({ field, labelKey }) => (
+                        <div key={field} className="flex min-w-0 flex-col-reverse">
+                          <dt className="truncate text-xs text-muted-foreground">{t(labelKey)}</dt>
+                          <dd className={cn('text-sm tabular-nums', stockFigureClass(item, field))}>{item[field]}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </li>
                 ))}
-              </div>
+              </ul>
             </TabsContent>
           );
         })}
       </Tabs>
-    </div>
+    </Section>
   );
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════ */
-/* PRODUCT SEARCH SELECT (edit mode)                                         */
+/* PACKAGING ITEMS PICKER — shared between the detail dialog's Packaging tab    */
+/* and the dedicated PackagingDialog. Self-contained: tracks its own selection, */
+/* search and scanner state so it can be dropped in anywhere.                   */
 /* ═══════════════════════════════════════════════════════════════════════════ */
 
-function ProductSearchSelect({
-  products, value, onChange, loading, allowManual = true,
-}: Readonly<{
-  products: ProductListItem[];
-  value: number | null | undefined;
-  onChange: (productId: string) => void;
-  loading?: boolean;
-  allowManual?: boolean;
+interface PackagingItemsPickerProps {
+  order: OrderDetail;
+  packagingProducts: ProductListItem[];
+  loadingPackagingProducts?: boolean;
+  isLoading?: boolean;
+  canPackage: boolean;
+  onPackageOrder: (items: Array<{ product_id: number; quantity: number }>, allowUpdate: boolean) => void;
+  onUnpackageOrder: () => void;
+}
+
+function PackagingItemsPicker({
+  order,
+  packagingProducts,
+  loadingPackagingProducts,
+  isLoading,
+  canPackage,
+  onPackageOrder,
+  onUnpackageOrder,
+  children,
+}: Readonly<PackagingItemsPickerProps & {
+  /** Places the picker and its buttons (null when the user may not pack). */
+  children: (picker: ReactNode, buttons: ReactNode) => ReactNode;
 }>) {
   const { t } = useTranslation(['orderDialogs', 'common']);
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState('');
-  const inputRef = useRef<HTMLInputElement>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
+  const packagingLines = packagingLinesOf(order);
+  const canEdit = canPackage && !order.is_deleted;
 
-  const filtered = useMemo(() => {
-    if (!query.trim()) return products.slice(0, 40);
-    const q = query.toLowerCase();
-    return products.filter(
-      p => p.name.toLowerCase().includes(q) || (p.barcode?.toLowerCase().includes(q))
-    ).slice(0, 40);
-  }, [products, query]);
+  // Multi-select packaging: product_id → quantity. Lets the user tick (or scan)
+  // several packaging products and Save them all in one shot.
+  const [selection, setSelection] = useState<Record<number, number>>({});
+  const [search, setSearch] = useState('');
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [scanResult, setScanResult] = useState<ScanResult | null>(null);
+  const scanInputRef = useRef<HTMLInputElement>(null);
 
-  const selected = products.find(p => p.id === value);
+  const filteredProducts = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const matches = q
+      ? packagingProducts.filter(p => p.name.toLowerCase().includes(q) || p.barcode?.toLowerCase().includes(q))
+      : packagingProducts;
+    return matches.slice(0, 100);
+  }, [packagingProducts, search]);
 
-  const handleSelect = useCallback((pid: string) => {
-    onChange(pid);
-    setOpen(false);
-    setQuery('');
-  }, [onChange]);
+  const selectedCount = Object.keys(selection).length;
+  const allFilteredSelected = filteredProducts.length > 0 && filteredProducts.every(p => selection[p.id] !== undefined);
 
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, [open]);
+  const addProduct = (product: ProductListItem) => {
+    setSelection(prev => ({ ...prev, [product.id]: (prev[product.id] ?? 0) + 1 }));
+    setScanResult({ message: t('packaging.added', { name: product.name }), type: 'success' });
+  };
 
-  return (
-    <div className="relative" ref={containerRef}>
-      <button
-        type="button"
-        onClick={() => { setOpen(!open); setTimeout(() => inputRef.current?.focus(), 60); }}
-        className="flex min-h-9 items-center gap-2 w-full px-3 py-1.5 border rounded-md text-sm bg-background hover:bg-muted/30 transition-colors text-left"
-      >
-        {selected ? (
-          <>
-            <ProductImage src={selected.image_url} alt={selected.name} />
-            {/* Long product names must wrap inside the trigger button. */}
-            <span className="flex-1 min-w-0 font-medium whitespace-normal break-words leading-snug text-left">
-              {selected.name}
+  const toggleProduct = (productId: number) => {
+    setSelection(prev => {
+      const next = { ...prev };
+      if (next[productId] !== undefined) delete next[productId];
+      else next[productId] = 1;
+      return next;
+    });
+  };
+
+  const toggleAll = () => {
+    setSelection(prev => {
+      const next = { ...prev };
+      for (const product of filteredProducts) {
+        if (allFilteredSelected) delete next[product.id];
+        else next[product.id] ??= 1;
+      }
+      return next;
+    });
+  };
+
+  // Camera scan → exact barcode match adds +1.
+  const handleScan = (rawCode: string) => {
+    const code = rawCode.trim();
+    if (!code) return;
+    const match = productByBarcode(packagingProducts, code);
+    if (match) addProduct(match);
+    else setScanResult({ message: t('packaging.noMatch', { code }), type: 'error' });
+  };
+
+  // Smart search/scan box. A hardware barcode reader types the full code then
+  // fires Enter; pressing Enter adds an exact barcode match (the scanner case)
+  // or the single remaining filtered product, otherwise it just narrows the
+  // list. This keeps one field for both "scan with a reader" and "type to find".
+  const handleSearchEnter = () => {
+    const code = search.trim();
+    if (!code) return;
+    const match = productByBarcode(packagingProducts, code)
+      ?? (filteredProducts.length === 1 ? filteredProducts[0] : undefined);
+    if (match) {
+      addProduct(match);
+      setSearch('');
+    } else if (filteredProducts.length === 0) {
+      setScanResult({ message: t('packaging.noMatch', { code }), type: 'error' });
+    }
+  };
+
+  const submit = () => {
+    if (selectedCount === 0) return;
+    // Merge the selected packaging products onto whatever is already on the
+    // order: the server replaces the whole list with what it receives.
+    const merged = new Map<number, number>();
+    for (const line of packagingLines) {
+      if (line.product_id) merged.set(Number(line.product_id), Number(line.quantity));
+    }
+    for (const [productId, quantity] of Object.entries(selection)) {
+      const id = Number(productId);
+      merged.set(id, (merged.get(id) ?? 0) + quantity);
+    }
+    const items = Array.from(merged, ([product_id, quantity]) => ({ product_id, quantity }));
+    onPackageOrder(items, packagingLines.length > 0 || Boolean(order.packaged_at));
+    setSelection({});
+    setSearch('');
+    setScanResult(null);
+    // Keep focus on the scan box so a hardware reader can fire the next code.
+    scanInputRef.current?.focus();
+  };
+
+  const picker = (
+    <div className="space-y-5">
+      <div className="space-y-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant={order.packaged_at ? 'default' : 'outline'}>
+            {order.packaged_at ? t('packaging.packaged') : t('packaging.waiting')}
+          </Badge>
+          {order.packaged_at && (
+            <span className="text-sm text-muted-foreground">
+              {order.packaged_by_name
+                ? t('packaging.packagedAtBy', { date: formatDateTime(order.packaged_at), name: order.packaged_by_name })
+                : t('packaging.packagedAt', { date: formatDateTime(order.packaged_at) })}
             </span>
-          </>
-        ) : (
-          <span className="text-muted-foreground flex-1">{t('productSelect.placeholder')}</span>
-        )}
-        <ChevronDown className={`size-3.5 text-muted-foreground flex-shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
-      </button>
-
-      {open && (
-        <div className="absolute z-50 top-full left-0 right-0 mt-1 bg-popover border rounded-lg shadow-lg max-h-64 flex flex-col overflow-hidden">
-          <div className="p-2 border-b flex-shrink-0">
-            <div className="relative">
-              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground" />
-              <Input
-                ref={inputRef}
-                value={query}
-                onChange={e => setQuery(e.target.value)}
-                placeholder={t('productSelect.search')}
-                className="h-8 pl-8 text-sm border-0 bg-muted/40 focus-visible:ring-0"
-              />
-            </div>
-          </div>
-          <div className="flex-1 overflow-y-auto">
-            {allowManual && (
-              <button
-                type="button"
-                onClick={() => handleSelect('__manual__')}
-                className="flex items-center gap-2 w-full px-3 py-2 text-sm hover:bg-muted/50 transition-colors text-left border-b"
-              >
-                <div className="size-8 rounded-lg bg-muted flex items-center justify-center">
-                  <Plus className="size-3.5 text-muted-foreground" />
-                </div>
-                <span className="text-muted-foreground">{t('productSelect.manualEntry')}</span>
-              </button>
-            )}
-
-            {loading ? (
-              <div className="flex items-center justify-center py-6 gap-2">
-                <Loader2 className="size-4 animate-spin text-muted-foreground" />
-                <span className="text-xs text-muted-foreground">{t('common:states.loading')}</span>
-              </div>
-            ) : filtered.length === 0 ? (
-              <div className="text-center py-6 text-xs text-muted-foreground">{t('productSelect.noProducts')}</div>
-            ) : (
-              filtered.map(p => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => handleSelect(String(p.id))}
-                  className={`flex items-center gap-2 w-full px-3 py-2 text-sm hover:bg-muted/40 transition-colors text-left ${value === p.id ? 'bg-primary/5' : ''}`}
-                >
-                  <ProductImage src={p.image_url} alt={p.name} />
-                  <div className="min-w-0 flex-1">
-                    {/* Long packaging-product names wrap instead of truncating. */}
-                    <p className="font-medium text-[13px] whitespace-normal break-words leading-snug">{p.name}</p>
-                    <p className="text-[11px] text-muted-foreground">{p.barcode || '—'} · {p.sales_price} TND</p>
-                  </div>
-                  {value === p.id && <Check className="size-4 text-primary flex-shrink-0 mt-1" />}
-                </button>
-              ))
-            )}
-          </div>
+          )}
         </div>
+        <p className="text-xs text-muted-foreground">{t('packaging.stockNote')}</p>
+      </div>
+
+      <LineList lines={packagingLines} empty={t('packaging.noneYet')} />
+
+      {canEdit && (
+        <Section
+          title={t('packaging.addTitle')}
+          hint={t('packaging.addHelp')}
+          action={selectedCount > 0 && <Badge variant="secondary">{t('shared.selected', { count: selectedCount })}</Badge>}
+        >
+          <div className="flex gap-2">
+            <SearchInput
+              ref={scanInputRef}
+              value={search}
+              onChange={value => { setSearch(value); setScanResult(null); }}
+              onKeyDown={event => {
+                if (event.key === 'Enter') { event.preventDefault(); handleSearchEnter(); }
+              }}
+              placeholder={t('packaging.scanPlaceholder')}
+              autoFocus
+            />
+            <ScanButton onClick={() => { setScanResult(null); setScannerOpen(true); }} />
+          </div>
+
+          <ScanFeedback result={scanResult} />
+
+          <div className="rounded-lg border">
+            <label className="flex min-h-10 cursor-pointer items-center gap-2.5 border-b bg-muted/40 px-3 py-2 text-sm font-medium">
+              <Checkbox
+                checked={allFilteredSelected}
+                onCheckedChange={toggleAll}
+                disabled={filteredProducts.length === 0}
+              />
+              <span className="flex-1">{search.trim() ? t('packaging.selectAllMatching') : t('common:actions.selectAll')}</span>
+              <span className="text-xs font-normal text-muted-foreground">
+                {t('shared.products', { count: filteredProducts.length })}
+              </span>
+            </label>
+
+            {loadingPackagingProducts ? <ListLoading /> : filteredProducts.length === 0 ? (
+              <ListMessage icon={Package} title={t('packaging.noProducts')} />
+            ) : (
+              <ul className="max-h-72 divide-y overflow-y-auto">
+                {filteredProducts.map(product => {
+                  const quantity = selection[product.id];
+                  const isSelected = quantity !== undefined;
+                  return (
+                    <li key={product.id} className={cn('flex items-center gap-2.5 px-3 py-2', isSelected ? 'bg-primary/5' : 'hover:bg-muted/50')}>
+                      <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5">
+                        <Checkbox checked={isSelected} onCheckedChange={() => toggleProduct(product.id)} />
+                        <ProductCell
+                          image={product.image_url}
+                          name={product.name}
+                          detail={product.barcode || t('shared.noBarcode')}
+                        />
+                      </label>
+                      {isSelected && (
+                        <Input
+                          type="number"
+                          inputMode="numeric"
+                          min={1}
+                          value={quantity}
+                          onChange={event => {
+                            const next = Number(event.target.value);
+                            setSelection(prev => ({ ...prev, [product.id]: next > 0 ? next : 1 }));
+                          }}
+                          className="w-16 shrink-0 text-center tabular-nums"
+                          aria-label={t('shared.quantityFor', { name: product.name })}
+                        />
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+
+          <POSCameraScanner
+            open={scannerOpen}
+            onOpenChange={setScannerOpen}
+            onBarcodeDetected={handleScan}
+            feedbackMessage={scanResult?.message}
+            feedbackType={scanResult?.type}
+          />
+        </Section>
       )}
     </div>
   );
+
+  const buttons = canEdit ? (
+    <>
+      {packagingLines.length > 0 && (
+        <Button variant="outline" icon={Undo2} onClick={onUnpackageOrder} disabled={isLoading}>
+          {t('packaging.reverse')}
+        </Button>
+      )}
+      <Button icon={Check} loading={isLoading} disabled={isLoading || selectedCount === 0} onClick={submit}>
+        {selectedCount > 0 ? t('shared.saveCount', { n: selectedCount }) : t('common:actions.save')}
+      </Button>
+    </>
+  ) : null;
+
+  return <>{children(picker, buttons)}</>;
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════ */
-/* ORDER DETAIL VIEW — tabbed layout (Details | Items | Notes)               */
+/* PACKAGING DIALOG — focused popup (mirrors the return flow). Opens from the   */
+/* "Scan Packaging" lookup and automatically after an order is sent to delivery.*/
+/* Shows what to pack + the packaging products to add, scan and Save.           */
+/* ═══════════════════════════════════════════════════════════════════════════ */
+
+export function PackagingDialog({ open, onOpenChange, order, warnings, ...picker }: Readonly<
+  Omit<PackagingItemsPickerProps, 'order'> & {
+    open: boolean;
+    onOpenChange: (open: boolean) => void;
+    order: OrderDetail | null;
+    warnings?: string[];
+  }
+>) {
+  const { t } = useTranslation('orderDialogs');
+  const lines = order ? customerLinesOf(order) : [];
+  const reference = order?.delivery_code
+    ? t('packDialog.deliveryCode', { code: order.delivery_code })
+    : order?.delivery_reference && t('packDialog.deliveryRef', { ref: order.delivery_reference });
+
+  return (
+    <AppDialog open={open} onOpenChange={onOpenChange} size="xl" busy={picker.isLoading}>
+      <AppDialogHeader
+        title={order ? t('packDialog.title', { number: order.order_number }) : t('packDialog.titleFallback')}
+        description={reference || undefined}
+        badges={(reference || order?.sent_to_pos_at) && (
+          <Badge variant="secondary">
+            {order?.sent_to_pos_at ? <Store /> : <Truck />}
+            {order?.sent_to_pos_at ? t('packDialog.sentToPos') : t('packDialog.sentToDelivery')}
+          </Badge>
+        )}
+      />
+      {order && (
+        <PackagingItemsPicker order={order} {...picker}>
+          {(content, buttons) => (
+            <>
+              <AppDialogBody>
+                <div className="grid gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:items-start">
+                  <div className="space-y-4">
+                    {warnings && warnings.length > 0 && (
+                      <Notice>{warnings.map(warning => <p key={warning}>{warning}</p>)}</Notice>
+                    )}
+                    <Section title={t('packDialog.itemsToPack')} count={lines.length}>
+                      <LineList lines={lines} empty={t('packDialog.noItems')} />
+                    </Section>
+                  </div>
+                  {content}
+                </div>
+              </AppDialogBody>
+              {buttons && <AppDialogFooter>{buttons}</AppDialogFooter>}
+            </>
+          )}
+        </PackagingItemsPicker>
+      )}
+    </AppDialog>
+  );
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════ */
+/* ORDER DETAIL VIEW — tabbed layout                                         */
 /* ═══════════════════════════════════════════════════════════════════════════ */
 
 interface OrderDialogPermissions {
@@ -826,512 +999,148 @@ interface OrderDialogPermissions {
   editInvoice?: boolean;
 }
 
-/* ═══════════════════════════════════════════════════════════════════════════ */
-/* PACKAGING ITEMS PICKER — shared between the detail dialog's Packaging tab    */
-/* and the dedicated PackagingDialog. Self-contained: tracks its own selection, */
-/* search and scanner state so it can be dropped in anywhere.                   */
-/* ═══════════════════════════════════════════════════════════════════════════ */
+/** Failed Confirm/Delay attempts, or unanswered calls, before Cancel is offered. */
+const CANCEL_REVEAL_THRESHOLD = 3;
 
-function PackagingItemsPicker({
-  order,
-  packagingProducts,
-  loadingPackagingProducts,
-  isLoading,
-  canPackage,
-  onPackageOrder,
-  onUnpackageOrder,
-}: Readonly<{
-  order: OrderDetail;
-  packagingProducts: ProductListItem[];
-  loadingPackagingProducts?: boolean;
-  isLoading?: boolean;
-  canPackage: boolean;
-  onPackageOrder: (items: Array<{ product_id: number; quantity: number }>, allowUpdate: boolean) => void;
-  onUnpackageOrder: () => void;
-}>) {
-  const { t } = useTranslation(['orderDialogs', 'common']);
-  const packagingLines = order.packaging_lines ?? order.lines.filter(line => line.product_type === 'packaging_item');
+const needsConfirmation = (order: OrderDetail) => ['new', 'not_answered', 'delayed'].includes(order.status);
 
-  // Multi-select packaging: product_id → quantity. Lets the user tick (or scan)
-  // several packaging products and Save them all in one shot.
-  const [packagingSelection, setPackagingSelection] = useState<Record<number, number>>({});
-  const [packagingSearch, setPackagingSearch] = useState('');
-  const [packagingScannerOpen, setPackagingScannerOpen] = useState(false);
-  const [packagingScanFeedback, setPackagingScanFeedback] =
-    useState<{ message: string; type: 'success' | 'error' } | null>(null);
-  const scanInputRef = useRef<HTMLInputElement>(null);
+/** Sold and paid at the till: nothing left to confirm or to deliver. */
+const isDirectPosSale = (order: OrderDetail) =>
+  order.source === 'POS' && order.status === 'done' && !order.in_store_pickup;
 
-  const filteredPackagingProducts = useMemo(() => {
-    const q = packagingSearch.trim().toLowerCase();
-    const base = q
-      ? packagingProducts.filter(
-          p => p.name.toLowerCase().includes(q) || (p.barcode?.toLowerCase().includes(q))
-        )
-      : packagingProducts;
-    return base.slice(0, 100);
-  }, [packagingProducts, packagingSearch]);
+const isWaitingAtPos = (order: OrderDetail) =>
+  order.status === 'packaging' && !!order.sent_to_pos_at && !order.pos_validated_at;
 
-  const selectedPackagingCount = Object.keys(packagingSelection).length;
-  const allFilteredSelected =
-    filteredPackagingProducts.length > 0 &&
-    filteredPackagingProducts.every(p => packagingSelection[p.id] !== undefined);
+/** Routing is only possible from confirmed (the backend rejects it otherwise). */
+const canBeRouted = (order: OrderDetail) =>
+  order.status === 'confirmed' && !order.sent_to_pos_at && !order.delivery_reference;
 
-  const addPackagingProduct = useCallback((productId: number, qty = 1) => {
-    setPackagingSelection(prev => ({ ...prev, [productId]: (prev[productId] ?? 0) + qty }));
-  }, []);
+const NEXT_STEPS = {
+  confirm: { labelKey: 'view.confirmOrder', icon: ThumbsUp },
+  delivery: { labelKey: 'view.sendToDelivery', icon: Truck },
+  validatePos: { labelKey: 'view.validatePos', icon: PackageCheck },
+} as const;
 
-  const togglePackagingProduct = useCallback((productId: number) => {
-    setPackagingSelection(prev => {
-      const next = { ...prev };
-      if (next[productId] !== undefined) delete next[productId];
-      else next[productId] = 1;
-      return next;
-    });
-  }, []);
+/** The one action that moves the order forward from where it is, if the user may do it. */
+function nextStepFor(order: OrderDetail, permissions?: OrderDialogPermissions): keyof typeof NEXT_STEPS | null {
+  if (!permissions || order.is_deleted) return null;
+  if (needsConfirmation(order)) return permissions.confirm ? 'confirm' : null;
+  if (canBeRouted(order)) return permissions.sendToDelivery ? 'delivery' : null;
+  if (isWaitingAtPos(order)) return permissions.validatePos ? 'validatePos' : null;
+  return null;
+}
 
-  const setPackagingProductQty = useCallback((productId: number, qty: number) => {
-    setPackagingSelection(prev => ({
-      ...prev,
-      [productId]: Number.isFinite(qty) && qty > 0 ? qty : 1,
-    }));
-  }, []);
-
-  const toggleSelectAllPackaging = useCallback(() => {
-    setPackagingSelection(prev => {
-      const everyFilteredSelected =
-        filteredPackagingProducts.length > 0 &&
-        filteredPackagingProducts.every(p => prev[p.id] !== undefined);
-      const next = { ...prev };
-      if (everyFilteredSelected) {
-        for (const p of filteredPackagingProducts) delete next[p.id];
-      } else {
-        for (const p of filteredPackagingProducts) {
-          if (next[p.id] === undefined) next[p.id] = 1;
-        }
-      }
-      return next;
-    });
-  }, [filteredPackagingProducts]);
-
-  // Camera scan → exact barcode match adds +1.
-  const handlePackagingScan = useCallback((rawCode: string) => {
-    const code = rawCode.trim();
-    if (!code) return;
-    const match = packagingProducts.find(
-      p => p.barcode && p.barcode.toLowerCase() === code.toLowerCase()
-    );
-    if (!match) {
-      setPackagingScanFeedback({ message: t('packaging.noMatch', { code }), type: 'error' });
-      return;
-    }
-    addPackagingProduct(match.id);
-    setPackagingScanFeedback({ message: t('packaging.added', { name: match.name }), type: 'success' });
-  }, [packagingProducts, addPackagingProduct, t]);
-
-  // Smart search/scan box. A hardware barcode reader types the full code then
-  // fires Enter; pressing Enter adds an exact barcode match (the scanner case)
-  // or the single remaining filtered product, otherwise it just narrows the
-  // list. This keeps one field for both "scan with a reader" and "type to find".
-  const handleSearchEnter = useCallback(() => {
-    const code = packagingSearch.trim();
-    if (!code) return;
-    const exact = packagingProducts.find(
-      p => p.barcode && p.barcode.toLowerCase() === code.toLowerCase()
-    );
-    if (exact) {
-      addPackagingProduct(exact.id);
-      setPackagingScanFeedback({ message: t('packaging.added', { name: exact.name }), type: 'success' });
-      setPackagingSearch('');
-      return;
-    }
-    if (filteredPackagingProducts.length === 1) {
-      const only = filteredPackagingProducts[0];
-      addPackagingProduct(only.id);
-      setPackagingScanFeedback({ message: t('packaging.added', { name: only.name }), type: 'success' });
-      setPackagingSearch('');
-      return;
-    }
-    if (filteredPackagingProducts.length === 0) {
-      setPackagingScanFeedback({ message: t('packaging.noMatch', { code }), type: 'error' });
-    }
-  }, [packagingSearch, packagingProducts, filteredPackagingProducts, addPackagingProduct, t]);
-
-  const submitPackaging = useCallback(() => {
-    if (selectedPackagingCount === 0) return;
-    // Merge the selected packaging products onto whatever is already on the
-    // order, so Save stays additive (matches the previous one-at-a-time flow).
-    const merged = new Map<number, number>();
-    for (const line of packagingLines) {
-      if (line.product_id) merged.set(Number(line.product_id), Number(line.quantity));
-    }
-    for (const [productId, qty] of Object.entries(packagingSelection)) {
-      const id = Number(productId);
-      const quantity = Number(qty) > 0 ? Number(qty) : 1;
-      merged.set(id, (merged.get(id) ?? 0) + quantity);
-    }
-    const items = Array.from(merged.entries()).map(([product_id, quantity]) => ({ product_id, quantity }));
-    if (items.length === 0) return;
-    onPackageOrder(items, packagingLines.length > 0 || Boolean(order.packaged_at));
-    setPackagingSelection({});
-    setPackagingSearch('');
-    setPackagingScanFeedback(null);
-    // Keep focus on the scan box so a hardware reader can fire the next code.
-    scanInputRef.current?.focus();
-  }, [
-    onPackageOrder,
-    order.packaged_at,
-    packagingLines,
-    packagingSelection,
-    selectedPackagingCount,
-  ]);
-
+/** One "label: value" line of the Details tab. */
+function InfoRow({ label, children }: Readonly<{ label: string; children: ReactNode }>) {
   return (
-    <div className="space-y-4">
-      {/* Status summary */}
-      <div className="rounded-lg border bg-muted/20 p-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t('packaging.step')}</p>
-            <p className="mt-1 text-sm font-medium">{order.packaged_at ? t('packaging.packaged') : t('packaging.notPackaged')}</p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {t('packaging.stockNote')}
-            </p>
-            {order.packaged_at && (
-              <p className="mt-1 text-xs text-muted-foreground">
-                {order.packaged_by_name
-                  ? t('packaging.packagedAtBy', { date: formatDateTime(order.packaged_at), name: order.packaged_by_name })
-                  : t('packaging.packagedAt', { date: formatDateTime(order.packaged_at) })}
-              </p>
-            )}
-          </div>
-          <Badge variant={order.packaged_at ? 'default' : 'outline'} className="w-fit">
-            {order.packaged_at ? t('packaging.packaged') : t('packaging.waiting')}
-          </Badge>
-        </div>
-      </div>
-
-      {/* Current packaging items on the order */}
-      <div className="rounded-lg border overflow-hidden">
-        <Table>
-          <TableHeader>
-            <TableRow className="hover:bg-transparent">
-              <TableHead className="h-9 text-xs font-medium">{t('packaging.itemColumn')}</TableHead>
-              <TableHead className="h-9 text-xs font-medium text-center w-20">{t('shared.qty')}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {packagingLines.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={2} className="py-8 text-center text-sm text-muted-foreground">
-                  {t('packaging.noneYet')}
-                </TableCell>
-              </TableRow>
-            ) : packagingLines.map(line => (
-              <TableRow key={line.id}>
-                <TableCell className="py-2.5">
-                  <div className="flex items-center gap-2.5">
-                    <ProductImage src={line.product_image} alt={line.product_name} size="md" />
-                    <div className="min-w-0">
-                      <p className="max-w-[34rem] whitespace-normal break-words text-sm font-medium leading-snug">{line.product_name}</p>
-                      {line.barcode && <p className="text-[11px] text-muted-foreground font-mono">{line.barcode}</p>}
-                    </div>
-                  </div>
-                </TableCell>
-                <TableCell className="text-center tabular-nums text-sm">{line.quantity}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
-
-      {canPackage && !order.is_deleted && (
-        <div className="rounded-lg border p-4 space-y-3">
-          <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t('packaging.addTitle')}</p>
-              <p className="mt-1 text-xs text-muted-foreground">
-                {t('packaging.addHelp')}
-              </p>
-            </div>
-            {selectedPackagingCount > 0 && (
-              <Badge variant="secondary" className="w-fit">{t('shared.selected', { count: selectedPackagingCount })}</Badge>
-            )}
-          </div>
-
-          {/* Smart search + barcode reader (Enter) + camera scan */}
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <div className="relative flex-1">
-              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground" />
-              <Input
-                ref={scanInputRef}
-                value={packagingSearch}
-                onChange={event => { setPackagingSearch(event.target.value); setPackagingScanFeedback(null); }}
-                onKeyDown={event => {
-                  if (event.key === 'Enter') { event.preventDefault(); handleSearchEnter(); }
-                }}
-                placeholder={t('packaging.scanPlaceholder')}
-                className="h-9 pl-8"
-                autoFocus
-              />
-            </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-9 gap-1.5"
-              onClick={() => { setPackagingScanFeedback(null); setPackagingScannerOpen(true); }}
-            >
-              <ScanLine className="size-3.5" />
-              {t('shared.camera')}
-            </Button>
-          </div>
-
-          {packagingScanFeedback && (
-            <p className={`text-xs ${packagingScanFeedback.type === 'success' ? 'text-emerald-600' : 'text-red-600'}`}>
-              {packagingScanFeedback.message}
-            </p>
-          )}
-
-          {/* Select-all toggle */}
-          <label className="flex items-center justify-between rounded-md border bg-muted/20 px-3 py-2 cursor-pointer">
-            <span className="flex items-center gap-2 text-sm font-medium">
-              <Checkbox
-                checked={allFilteredSelected}
-                onCheckedChange={toggleSelectAllPackaging}
-                disabled={filteredPackagingProducts.length === 0}
-              />
-              {packagingSearch.trim() ? t('packaging.selectAllMatching') : t('common:actions.selectAll')}
-            </span>
-            <span className="text-xs text-muted-foreground">
-              {t('shared.products', { count: filteredPackagingProducts.length })}
-            </span>
-          </label>
-
-          {/* Product checklist */}
-          <div className="max-h-72 divide-y overflow-y-auto rounded-md border">
-            {loadingPackagingProducts ? (
-              <div className="flex items-center justify-center gap-2 py-8">
-                <Loader2 className="size-4 animate-spin text-muted-foreground" />
-                <span className="text-xs text-muted-foreground">{t('packaging.loadingProducts')}</span>
-              </div>
-            ) : filteredPackagingProducts.length === 0 ? (
-              <div className="py-8 text-center text-sm text-muted-foreground">
-                {t('packaging.noProducts')}
-              </div>
-            ) : filteredPackagingProducts.map(product => {
-              const selectedQty = packagingSelection[product.id];
-              const isSelected = selectedQty !== undefined;
-              return (
-                <div
-                  key={product.id}
-                  className={`flex items-center gap-2.5 px-3 py-2 ${isSelected ? 'bg-primary/5' : 'hover:bg-muted/30'}`}
-                >
-                  <Checkbox
-                    checked={isSelected}
-                    onCheckedChange={() => togglePackagingProduct(product.id)}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => togglePackagingProduct(product.id)}
-                    className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
-                  >
-                    <ProductImage src={product.image_url} alt={product.name} size="md" />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-[13px] font-medium leading-snug whitespace-normal break-words">{product.name}</p>
-                      <p className="text-[11px] text-muted-foreground font-mono">{product.barcode || t('shared.noBarcode')}</p>
-                    </div>
-                  </button>
-                  {isSelected && (
-                    <Input
-                      value={selectedQty}
-                      onChange={event => setPackagingProductQty(product.id, Number(event.target.value))}
-                      type="number"
-                      min={1}
-                      className="h-8 w-16 text-center"
-                      aria-label={t('shared.quantityFor', { name: product.name })}
-                    />
-                  )}
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Actions */}
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              size="sm"
-              className="h-9 gap-1.5"
-              onClick={submitPackaging}
-              disabled={isLoading || selectedPackagingCount === 0}
-            >
-              {isLoading ? <Loader2 className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
-              {selectedPackagingCount > 0
-                ? t('shared.saveCount', { n: selectedPackagingCount })
-                : t('common:actions.save')}
-            </Button>
-            {packagingLines.length > 0 && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-9 gap-1.5 text-red-700 border-red-200 hover:bg-red-50"
-                onClick={onUnpackageOrder}
-                disabled={isLoading}
-              >
-                <Undo2 className="size-3.5" />
-                {t('packaging.reverse')}
-              </Button>
-            )}
-          </div>
-
-          <POSCameraScanner
-            open={packagingScannerOpen}
-            onOpenChange={setPackagingScannerOpen}
-            onBarcodeDetected={handlePackagingScan}
-            feedbackMessage={packagingScanFeedback?.message}
-            feedbackType={packagingScanFeedback?.type}
-          />
-        </div>
-      )}
+    <div className="grid gap-x-4 gap-y-0.5 px-3 py-2.5 text-sm sm:grid-cols-[11rem_minmax(0,1fr)]">
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 space-y-0.5 break-words">{children}</dd>
     </div>
   );
 }
 
-/* ═══════════════════════════════════════════════════════════════════════════ */
-/* PACKAGING DIALOG — focused popup (mirrors the return flow). Opens from the   */
-/* "Scan Packaging" lookup and automatically after an order is sent to delivery.*/
-/* Shows what to pack + the packaging products to add, scan and Save.           */
-/* ═══════════════════════════════════════════════════════════════════════════ */
+function OrderDetailsTab({ order, onOpenClient }: Readonly<{ order: OrderDetail; onOpenClient?: () => void }>) {
+  const { t } = useTranslation(['orderDialogs', 'common']);
+  const clientName = order.client_name ?? order.client_email ?? '—';
+  return (
+    <dl className="divide-y rounded-lg border">
+      <InfoRow label={t('view.channel')}>{order.sales_channel_name}</InfoRow>
+      {order.pos_sales_channel_name && (
+        <InfoRow label={t('channelStock.assignedPos')}>
+          <p>{order.pos_sales_channel_name}</p>
+          {order.sent_to_pos_at && (
+            <p className="text-xs text-muted-foreground">{t('view.sentAt', { date: formatDateTime(order.sent_to_pos_at) })}</p>
+          )}
+        </InfoRow>
+      )}
+      <InfoRow label={t('view.client')}>
+        {onOpenClient ? (
+          <Button variant="link" className="h-auto justify-start p-0 text-left whitespace-normal" onClick={onOpenClient} title={t('view.clientDetailsTitle')}>
+            {clientName}
+          </Button>
+        ) : clientName}
+        {order.client_is_blocked && (
+          <p className="text-xs text-red-700 dark:text-red-400">{t('view.blockedWarning', { count: order.client_return_count ?? 0 })}</p>
+        )}
+      </InfoRow>
+      {/* The recipient of THIS order (shipping block, billing fallback): may differ from the client. */}
+      {(order.delivery_name || order.delivery_phone || order.delivery_address) && (
+        <InfoRow label={t('view.deliveryContact')}>
+          <p>{order.delivery_name || '—'}</p>
+          {order.delivery_phone && <PhoneLink phone={order.delivery_phone} />}
+          {order.delivery_address && <p className="text-muted-foreground">{order.delivery_address}</p>}
+        </InfoRow>
+      )}
+      <InfoRow label={t('view.source')}><SourceBadge source={order.source} /></InfoRow>
+      <InfoRow label={t('view.payment')}>
+        <div className="flex flex-wrap items-center gap-2">
+          <PaymentBadge status={order.payment_status} />
+          {order.payment_method}
+        </div>
+      </InfoRow>
+      {order.wc_status && <InfoRow label={t('view.wcStatus')}>{humanizeCode(order.wc_status)}</InfoRow>}
+      {order.delivery_reference && <InfoRow label={t('view.deliveryReference')}>{order.delivery_reference}</InfoRow>}
+      <InfoRow label={t('packaging.packaged')}>{order.packaged_at ? t('common:actions.yes') : t('common:actions.no')}</InfoRow>
+      <InfoRow label={t('common:fields.createdAt')}>{formatDate(order.created_at)}</InfoRow>
+      {order.external_order_id && <InfoRow label={t('view.externalId')}>{order.external_order_id}</InfoRow>}
+    </dl>
+  );
+}
 
-export function PackagingDialog({
-  open,
-  onOpenChange,
-  order,
-  packagingProducts,
-  loadingPackagingProducts,
-  isLoading,
-  canPackage,
-  warnings,
-  onPackageOrder,
-  onUnpackageOrder,
-}: Readonly<{
-  open: boolean;
-  onOpenChange: (v: boolean) => void;
-  order: OrderDetail | null;
-  packagingProducts: ProductListItem[];
-  loadingPackagingProducts?: boolean;
-  isLoading?: boolean;
-  canPackage: boolean;
-  warnings?: string[];
-  onPackageOrder: (items: Array<{ product_id: number; quantity: number }>, allowUpdate: boolean) => void;
-  onUnpackageOrder: () => void;
-}>) {
-  const { t } = useTranslation('orderDialogs');
-  const customerLines = order
-    ? (order.customer_lines ?? order.lines.filter(line => line.product_type !== 'packaging_item'))
-    : [];
-  const title = order ? t('packDialog.title', { number: order.order_number }) : t('packDialog.titleFallback');
-  const desc = order
-    ? (order.delivery_code
-        ? t('packDialog.deliveryCode', { code: order.delivery_code })
-        : (order.delivery_reference ? t('packDialog.deliveryRef', { ref: order.delivery_reference }) : undefined))
-    : undefined;
+/** A block of the column on the right of the order (under the tabs on a phone). */
+function SideCard({ title, children }: Readonly<{ title: string; children: ReactNode }>) {
+  return (
+    <section className="space-y-2 rounded-lg border p-4 text-sm">
+      <h3 className="font-semibold">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+/** What the current status needs to say more than its name: when to call back, why it was cancelled… */
+function StatusDetails({ order }: Readonly<{ order: OrderDetail }>) {
+  const { t } = useTranslation(['orderDialogs', 'common']);
+  const attempts = order.not_answered_attempts ?? 0;
+  const lines = [
+    order.status === 'delayed' && order.delay_date && { label: t('view.followUp'), value: formatDate(order.delay_date) },
+    order.status === 'delayed' && order.delay_reason && { label: t('view.reason'), value: order.delay_reason },
+    order.status === 'canceled' && order.cancellation_reason && { label: t('view.reason'), value: order.cancellation_reason },
+  ].filter(line => !!line);
+  if (lines.length === 0 && !order.outcome_note && order.status !== 'not_answered') return null;
 
   return (
-    <ResponsiveSheet open={open} onOpenChange={onOpenChange} title={title} description={desc} wide>
-      {!order ? null : (
-        <div className="grid gap-5 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:items-start lg:gap-6">
-          {/* ── LEFT COLUMN · context + read-only items to pack ───────────── */}
-          <div className="space-y-4">
-            {/* Delivery context */}
-            {(order.delivery_code || order.delivery_reference || order.sent_to_pos_at) && (
-              <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/20 px-3 py-2">
-                <Truck className="size-4 text-muted-foreground" />
-                <span className="text-sm font-medium">
-                  {order.sent_to_pos_at ? t('packDialog.sentToPos') : t('packDialog.sentToDelivery')}
-                </span>
-                {order.delivery_code && <Badge variant="secondary" className="font-mono">{order.delivery_code}</Badge>}
-                {order.delivery_reference && <Badge variant="outline">{t('shared.ref', { ref: order.delivery_reference })}</Badge>}
-              </div>
-            )}
-
-            {/* Lookup warnings (e.g. order not yet dispatched) */}
-            {warnings && warnings.length > 0 && (
-              <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800 text-sm">
-                <AlertCircle className="size-4 mt-0.5 flex-shrink-0" />
-                <div className="space-y-0.5">
-                  {warnings.map((w, i) => <p key={i}>{w}</p>)}
-                </div>
-              </div>
-            )}
-
-            {/* What the customer ordered — read-only checklist of items to pack */}
-            <div className="rounded-lg border overflow-hidden">
-              <div className="border-b bg-muted/20 px-3 py-2">
-                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  {t('packDialog.itemsToPack', { n: customerLines.length })}
-                </p>
-              </div>
-              <Table>
-                <TableHeader>
-                  <TableRow className="hover:bg-transparent">
-                    <TableHead className="h-9 text-xs font-medium">{t('shared.product')}</TableHead>
-                    <TableHead className="h-9 text-xs font-medium text-center w-16">{t('shared.qty')}</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {customerLines.length === 0 ? (
-                    <TableRow>
-                      <TableCell colSpan={2} className="py-6 text-center text-sm text-muted-foreground">
-                        {t('packDialog.noItems')}
-                      </TableCell>
-                    </TableRow>
-                  ) : customerLines.map(line => (
-                    <TableRow key={line.id}>
-                      <TableCell className="py-2.5">
-                        <div className="flex items-center gap-2.5">
-                          <ProductImage src={line.product_image} alt={line.product_name} size="md" />
-                          <div className="min-w-0">
-                            <p className="whitespace-normal break-words text-sm font-medium leading-snug">{line.product_name}</p>
-                            {line.barcode && <p className="text-[11px] text-muted-foreground font-mono">{line.barcode}</p>}
-                          </div>
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-center tabular-nums text-sm font-semibold">{line.quantity}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          </div>
-
-          {/* ── RIGHT COLUMN · scan / add / save packaging ────────────────── */}
-          <PackagingItemsPicker
-            order={order}
-            packagingProducts={packagingProducts}
-            loadingPackagingProducts={loadingPackagingProducts}
-            isLoading={isLoading}
-            canPackage={canPackage}
-            onPackageOrder={onPackageOrder}
-            onUnpackageOrder={onUnpackageOrder}
-          />
+    <SideCard title={t('common:fields.status')}>
+      <OrderStatusBadge status={order.status} label={order.status_display} />
+      {lines.map(line => (
+        <p key={line.label} className="break-words text-muted-foreground">
+          <span className="font-medium text-foreground">{line.label}</span> {line.value}
+        </p>
+      ))}
+      {order.outcome_note && <p className="break-words text-muted-foreground">{order.outcome_note}</p>}
+      {order.status === 'not_answered' && (
+        <div>
+          <p className="font-medium">{t('view.unansweredAttempts', { n: attempts })}</p>
+          <p className="text-muted-foreground">
+            {attempts >= CANCEL_REVEAL_THRESHOLD
+              ? t('view.unreachableCanCancel', { n: CANCEL_REVEAL_THRESHOLD })
+              : t('view.keepTrying')}
+          </p>
         </div>
       )}
-    </ResponsiveSheet>
+    </SideCard>
   );
 }
 
 function OrderViewMode({
   order,
-  onConfirm,
+  nextStep,
+  onOpenClient,
   onNotAnswered,
   onOpenDelay,
   onRestoreDelayed,
   onOpenCancel,
   onOpenSendPOS,
-  onSendDelivery,
-  onValidatePos,
   onOpenMoveBack,
   onProcessReturn,
   onPackageOrder,
@@ -1340,626 +1149,213 @@ function OrderViewMode({
   activeAction,
   onRunAction,
   permissions,
-  failedActionAttempts = 0,
+  failedActionAttempts,
   packagingProducts,
   loadingPackagingProducts,
 }: Readonly<{
   order: OrderDetail;
-  onConfirm: () => void;
+  /** The button that moves the order forward, unless it is shown elsewhere. */
+  nextStep: ReactNode;
+  /** Absent when the order has no client record. */
+  onOpenClient?: () => void;
   onNotAnswered: () => void;
   onOpenDelay: () => void;
   onRestoreDelayed: () => void;
   onOpenCancel: () => void;
   onOpenSendPOS: () => void;
-  onSendDelivery: () => void;
-  onValidatePos?: () => void;
   onOpenMoveBack?: () => void;
   onProcessReturn: () => void;
   onPackageOrder: (items: Array<{ product_id: number; quantity: number }>, allowUpdate: boolean) => void;
   onUnpackageOrder: () => void;
-  isLoading?: boolean;
+  isLoading: boolean;
   activeAction: string | null;
   onRunAction: (name: string, action: () => unknown) => void;
   permissions?: OrderDialogPermissions;
   /** Per-order count of failed Confirm/Delay attempts; Cancel appears at 3. */
-  failedActionAttempts?: number;
+  failedActionAttempts: number;
   packagingProducts: ProductListItem[];
   loadingPackagingProducts?: boolean;
 }>) {
   const { t } = useTranslation(['orderDialogs', 'common']);
-  const directPOSCompleted =
-    order.source === 'POS' && order.status === 'done' && !order.in_store_pickup;
-  const [clientInfoOpen, setClientInfoOpen] = useState(false);
-  const hasClient = !!order.client_id;
-  const totalsRows = useMemo(() => {
-    // One fee row for every source: POS/manual orders store it on delivery_fee,
-    // WooCommerce orders on shipping_total (ingestion now mirrors it into
-    // delivery_fee, but older rows may only have shipping_total).
-    const fee = parseFloat(order.delivery_fee) > 0 ? order.delivery_fee : order.shipping_total;
-    return [
-      { id: 'subtotal', label: t('view.subtotal'), value: order.subtotal },
-      { id: 'tax', label: t('view.tax'), value: order.tax_total },
-      { id: 'fee', label: t('view.deliveryFee'), value: fee },
-      ...(parseFloat(order.discount_total) > 0 ? [{ id: 'discount', label: t('view.discount'), value: `-${order.discount_total}` }] : []),
-    ];
-  }, [order, t]);
-  const customerLines = order.customer_lines ?? order.lines.filter(line => line.product_type !== 'packaging_item');
-  const packagingCount = (order.packaging_lines ?? order.lines.filter(line => line.product_type === 'packaging_item')).length;
+  const hasNotes = !!(order.customer_note || order.internal_note);
+  const contactPhone = order.billing_phone || order.billing_address?.phone || '';
   const notAnsweredAttempts = order.not_answered_attempts ?? 0;
-  // The Cancel button is a last resort, hidden in the normal flow to keep
-  // accidental cancellations away. It reveals once EITHER signal reaches the
-  // threshold:
-  //   • failedActionAttempts — Confirm/Delay kept failing (the order is stuck);
-  //   • notAnsweredAttempts   — the customer has been unreachable 3+ times.
-  // The first is a client-side tally owned by the parent (keyed per order); the
-  // second is the server-persisted no-answer count.
-  const CANCEL_REVEAL_THRESHOLD = 3;
-  const showCancel =
-    !!permissions?.cancel &&
-    (failedActionAttempts >= CANCEL_REVEAL_THRESHOLD ||
-      notAnsweredAttempts >= CANCEL_REVEAL_THRESHOLD);
-  const isDelayed = order.status === 'delayed';
-  const isConfirmed = order.status === 'confirmed';
-  const waitingAtPos = order.status === 'packaging' && !!order.sent_to_pos_at && !order.pos_validated_at;
-  const canProcessAfterDone = order.status === 'done';
-  const moveBackTargets = manualTargetsFor(order.status);
+  // One fee for every source: POS/manual orders store it on delivery_fee,
+  // WooCommerce orders on shipping_total (ingestion now mirrors it into
+  // delivery_fee, but older rows may only have shipping_total).
+  const fee = parseFloat(order.delivery_fee) > 0 ? order.delivery_fee : order.shipping_total;
+  const discount = parseFloat(order.discount_total);
 
-  // Fulfilment-channel stock flag — drives the warning dot on the Stock tab.
-  const stockByChannel = order.stock_by_channel;
-  const orderChannelStock = stockByChannel?.channels.find(c => c.is_order_channel) ?? null;
-  const posChannelStock = stockByChannel?.channels.find(c => c.is_pos_channel) ?? null;
-  const fulfilmentChannelStock = order.pos_sales_channel_name ? posChannelStock : orderChannelStock;
-  const stockBlocked = fulfilmentChannelStock ? !fulfilmentChannelStock.can_fulfill : false;
+  const directPosSale = isDirectPosSale(order);
+  const toConfirm = needsConfirmation(order);
+  const waitingAtPos = isWaitingAtPos(order);
+  const canAct = !order.is_deleted && !directPosSale;
+  // Before confirmation, Cancel is a last resort, hidden in the normal flow to
+  // keep accidental cancellations away: it shows once the order is stuck
+  // (Confirm/Delay kept failing, a tally kept by the parent) or the customer
+  // could not be reached (counted by the server).
+  const isStuck = failedActionAttempts >= CANCEL_REVEAL_THRESHOLD || notAnsweredAttempts >= CANCEL_REVEAL_THRESHOLD;
+  const canCancel = !!permissions?.cancel && (toConfirm ? isStuck : ['confirmed', 'packaging'].includes(order.status));
+
+  const actions: { name: string; label: string; icon: LucideIcon; onClick: () => void; danger?: boolean }[] = [];
+  if (canAct && permissions) {
+    if (toConfirm && permissions.noAnswer) {
+      actions.push({
+        name: 'notAnswered',
+        label: notAnsweredAttempts ? t('view.noAnswerCount', { n: notAnsweredAttempts }) : t('view.noAnswer'),
+        icon: Phone,
+        onClick: () => onRunAction('notAnswered', onNotAnswered),
+      });
+    }
+    if (order.status === 'delayed' && permissions.delay) {
+      actions.push({
+        name: 'restoreDelayed',
+        label: t('view.backToConfirm'),
+        icon: Undo2,
+        onClick: () => onRunAction('restoreDelayed', onRestoreDelayed),
+      });
+    }
+    if (canBeRouted(order) && permissions.sendToPos) {
+      actions.push({ name: 'sendPos', label: t('view.sendToPos'), icon: Store, onClick: onOpenSendPOS });
+    }
+    if (permissions.delay && (toConfirm || (order.status === 'confirmed' && !order.delivery_reference))) {
+      actions.push({ name: 'delay', label: t('view.delayOrder'), icon: CalendarClock, onClick: onOpenDelay });
+    }
+    if (permissions.processReturn && order.status === 'done' && !order.returned_at) {
+      actions.push({ name: 'return', label: t('view.processReturn'), icon: RotateCcw, onClick: onProcessReturn });
+    }
+    if (canCancel) {
+      actions.push({ name: 'cancel', label: t('view.cancelOrder'), icon: Ban, onClick: onOpenCancel, danger: true });
+    }
+  }
+  const canMoveBack = !!permissions?.manualOverride && !!onOpenMoveBack && !order.is_deleted
+    && manualTargetsFor(order.status).length > 0;
 
   return (
-    <div className="space-y-6">
-      {/* Read-only client profile — mounted at the root so it opens from any tab. */}
-      {hasClient && (
-        <ClientInfoDialog
-          clientId={order.client_id}
-          open={clientInfoOpen}
-          onOpenChange={setClientInfoOpen}
-          fallback={{
-            name: order.client_name,
-            email: order.client_email,
-            phone: order.client_phone,
-            points: order.client_points,
-            isBlocked: order.client_is_blocked,
-            returnCount: order.client_return_count,
-          }}
-        />
-      )}
-      {/* Main layout: 2-col on large */}
-      <div className="grid gap-6 lg:grid-cols-[1fr_260px]">
-        {/* Left column */}
-        <Tabs defaultValue="items" className="gap-4">
-          <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1 sm:w-auto">
-            <TabsTrigger value="items" className="text-xs gap-1.5">
-              <User className="size-3.5" /> {t('view.tabCustomer', { n: customerLines.length })}
-            </TabsTrigger>
-            <TabsTrigger value="details" className="text-xs gap-1.5">
-              <FileText className="size-3.5" /> {t('view.tabDetails')}
-            </TabsTrigger>
-            <TabsTrigger value="packaging" className="text-xs gap-1.5">
-              <Package className="size-3.5" /> {t('view.tabPackaging', { n: packagingCount })}
-            </TabsTrigger>
-            <TabsTrigger value="stock" className="text-xs gap-1.5">
-              <Boxes className="size-3.5" /> {t('view.tabStock')}
-              {stockBlocked && (
-                <span className="ml-0.5 inline-block size-1.5 rounded-full bg-red-500" aria-hidden />
-              )}
-            </TabsTrigger>
-            {(order.customer_note || order.internal_note) && (
-              <TabsTrigger value="notes" className="text-xs gap-1.5">
-                <MessageSquare className="size-3.5" /> {t('common:fields.notes')}
-              </TabsTrigger>
+    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_260px]">
+      <Tabs defaultValue="items" className="min-w-0 gap-4">
+        <TabBar>
+          <TabsTrigger value="items"><User /> {t('view.tabCustomer', { n: customerLinesOf(order).length })}</TabsTrigger>
+          <TabsTrigger value="details"><FileText /> {t('view.tabDetails')}</TabsTrigger>
+          <TabsTrigger value="packaging"><Package /> {t('view.tabPackaging', { n: packagingLinesOf(order).length })}</TabsTrigger>
+          <TabsTrigger value="stock">
+            <Boxes /> {t('view.tabStock')}
+            {getFulfilmentChannelStock(order)?.can_fulfill === false && (
+              <span className="size-1.5 rounded-full bg-red-500" aria-hidden />
             )}
-          </TabsList>
+          </TabsTrigger>
+          {hasNotes && <TabsTrigger value="notes"><MessageSquare /> {t('common:fields.notes')}</TabsTrigger>}
+        </TabBar>
 
-          {/* Tab: Details */}
-          <TabsContent value="details">
-            <div className="space-y-3">
-              {/* Channel Card */}
-              <div className="rounded-lg border bg-gradient-to-br from-cyan-50/30 to-transparent p-4 flex items-start gap-3">
-                <div className="size-9 rounded-lg bg-cyan-600/10 flex items-center justify-center flex-shrink-0 mt-0.5">
-                  <MapPin className="size-4 text-cyan-600" />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-0.5">{t('view.channel')}</p>
-                  <p className="text-sm font-medium text-foreground">{order.sales_channel_name}</p>
-                </div>
+        <TabsContent value="items">
+          <CustomerOverviewTab order={order} onOpenClient={onOpenClient} />
+        </TabsContent>
+        <TabsContent value="details">
+          <OrderDetailsTab order={order} onOpenClient={onOpenClient} />
+        </TabsContent>
+        <TabsContent value="packaging">
+          <PackagingItemsPicker
+            order={order}
+            packagingProducts={packagingProducts}
+            loadingPackagingProducts={loadingPackagingProducts}
+            isLoading={isLoading}
+            canPackage={!!permissions?.packageOrder}
+            onPackageOrder={onPackageOrder}
+            onUnpackageOrder={onUnpackageOrder}
+          >
+            {(content, buttons) => (
+              <div className="space-y-4">
+                {content}
+                {buttons && <div className="flex flex-wrap justify-end gap-2">{buttons}</div>}
               </div>
-
-              {order.pos_sales_channel_name && (
-                <div className="rounded-lg border bg-gradient-to-br from-emerald-50/30 to-transparent p-4 flex items-start gap-3">
-                  <div className="size-9 rounded-lg bg-emerald-600/10 flex items-center justify-center flex-shrink-0 mt-0.5">
-                    <Store className="size-4 text-emerald-600" />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-0.5">{t('channelStock.assignedPos')}</p>
-                    <p className="text-sm font-medium text-foreground truncate">{order.pos_sales_channel_name}</p>
-                    {order.sent_to_pos_at && (
-                      <p className="text-xs text-muted-foreground mt-1">
-                        {t('view.sentAt', { date: formatDateTime(order.sent_to_pos_at) })}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* Client Card — click to open the full client profile popup */}
-              <button
-                type="button"
-                onClick={() => hasClient && setClientInfoOpen(true)}
-                disabled={!hasClient}
-                aria-haspopup="dialog"
-                title={hasClient ? t('view.clientDetailsTitle') : undefined}
-                className={`group flex w-full items-start gap-3 rounded-lg border p-4 text-left transition-colors ${order.client_is_blocked ? 'border-red-200 bg-red-50' : 'bg-gradient-to-br from-indigo-50/30 to-transparent'} ${hasClient ? 'cursor-pointer hover:border-indigo-300 hover:bg-indigo-50/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40' : 'cursor-default'}`}
-              >
-                <div className={`size-9 rounded-lg flex items-center justify-center flex-shrink-0 mt-0.5 ${order.client_is_blocked ? 'bg-red-100' : 'bg-indigo-600/10'}`}>
-                  {order.client_is_blocked ? <ShieldAlert className="size-4 text-red-700" /> : <User className="size-4 text-indigo-600" />}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-0.5">{t('view.client')}</p>
-                  <p className="text-sm font-medium text-foreground truncate">{order.client_name ?? order.client_email ?? '—'}</p>
-                  {order.client_is_blocked && (
-                    <p className="mt-1 text-xs text-red-700">
-                      {t('view.blockedWarning', { count: order.client_return_count ?? 0 })}
-                    </p>
-                  )}
-                </div>
-                {hasClient && (
-                  <span className="flex items-center gap-1 self-center text-xs text-muted-foreground transition-colors group-hover:text-indigo-600">
-                    <span className="hidden sm:inline">{t('view.tabDetails')}</span>
-                    <ChevronRight className="size-4" />
-                  </span>
-                )}
-              </button>
-
-              {/* Delivery contact — the recipient for THIS order (shipping block,
-                  billing fallback). May differ from the client profile above. */}
-              {(order.delivery_name || order.delivery_phone || order.delivery_address) && (
-                <div className="rounded-lg border bg-gradient-to-br from-teal-50/30 to-transparent p-4 flex items-start gap-3">
-                  <div className="size-9 rounded-lg bg-teal-600/10 flex items-center justify-center flex-shrink-0 mt-0.5">
-                    <Truck className="size-4 text-teal-600" />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-0.5">{t('view.deliveryContact')}</p>
-                    <p className="text-sm font-medium text-foreground truncate">{order.delivery_name || '—'}</p>
-                    {order.delivery_phone && (
-                      <a
-                        href={`tel:${order.delivery_phone.replace(/[^0-9+]/g, '')}`}
-                        className="mt-0.5 inline-flex items-center gap-1.5 text-xs text-teal-700 hover:underline"
-                        onClick={e => e.stopPropagation()}
-                      >
-                        <Phone className="size-3" />
-                        {order.delivery_phone}
-                      </a>
-                    )}
-                    {order.delivery_address && (
-                      <p className="mt-0.5 text-xs text-muted-foreground break-words">{order.delivery_address}</p>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* Source & Status Row */}
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="rounded-lg border bg-gradient-to-br from-violet-50/30 to-transparent p-4 flex items-start gap-3">
-                  <div className="size-9 rounded-lg bg-violet-600/10 flex items-center justify-center flex-shrink-0 mt-0.5">
-                    <Store className="size-4 text-violet-600" />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1">{t('view.source')}</p>
-                    <Badge variant="secondary" className="text-[10px]">{order.source}</Badge>
-                  </div>
-                </div>
-                <div className="rounded-lg border bg-gradient-to-br from-orange-50/30 to-transparent p-4 flex items-start gap-3">
-                  <div className="size-9 rounded-lg bg-orange-600/10 flex items-center justify-center flex-shrink-0 mt-0.5">
-                    <TrendingUp className="size-4 text-orange-600" />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1">{t('view.localStatus')}</p>
-                    <OrderStatusBadge status={order.status} label={order.status_display} />
-                  </div>
-                </div>
-              </div>
-
-              <div className="rounded-lg border p-4">
-                <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-3">{t('view.statusBreakdown')}</p>
-                <div className="grid gap-2 sm:grid-cols-2">
-                  <div className="rounded-md bg-muted/30 px-3 py-2">
-                    <p className="text-[11px] text-muted-foreground">{t('view.wcStatus')}</p>
-                    <Badge variant="outline" className="mt-1 text-[10px]">{order.wc_status || '—'}</Badge>
-                  </div>
-                  <div className="rounded-md bg-muted/30 px-3 py-2">
-                    <p className="text-[11px] text-muted-foreground">{t('view.payment')}</p>
-                    <Badge variant="outline" className="mt-1 text-[10px]">{order.payment_status}</Badge>
-                  </div>
-                  <div className="rounded-md bg-muted/30 px-3 py-2">
-                    <p className="text-[11px] text-muted-foreground">{t('view.sync')}</p>
-                    <Badge variant="outline" className="mt-1 text-[10px]">{order.sync_status.replace('_', ' ')}</Badge>
-                  </div>
-                  <div className="rounded-md bg-muted/30 px-3 py-2">
-                    <p className="text-[11px] text-muted-foreground">{t('view.deliveryReference')}</p>
-                    <Badge variant="outline" className="mt-1 text-[10px]">{order.delivery_reference || '—'}</Badge>
-                  </div>
-                  <div className="rounded-md bg-muted/30 px-3 py-2">
-                    <p className="text-[11px] text-muted-foreground">{t('packaging.packaged')}</p>
-                    <Badge variant="outline" className="mt-1 text-[10px]">{order.packaged_at ? t('common:actions.yes') : t('common:actions.no')}</Badge>
-                  </div>
-                </div>
-              </div>
-
-              {/* Payment Card */}
-              <div className="rounded-lg border bg-gradient-to-br from-green-50/30 to-transparent p-4 flex items-start gap-3">
-                <div className="size-9 rounded-lg bg-green-600/10 flex items-center justify-center flex-shrink-0 mt-0.5">
-                  <CreditCard className="size-4 text-green-600" />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-0.5">{t('view.payment')}</p>
-                  <p className="text-sm font-medium text-foreground">{order.payment_method || '—'}</p>
-                  <p className="text-xs text-muted-foreground mt-1">{order.payment_status}</p>
-                </div>
-              </div>
-
-              {/* Created & External ID Row */}
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="rounded-lg border bg-gradient-to-br from-rose-50/30 to-transparent p-4 flex items-start gap-3">
-                  <div className="size-9 rounded-lg bg-rose-600/10 flex items-center justify-center flex-shrink-0 mt-0.5">
-                    <Calendar className="size-4 text-rose-600" />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-0.5">{t('common:fields.createdAt')}</p>
-                    <p className="text-sm font-medium text-foreground">
-                      {formatDate(order.created_at, { day: '2-digit', month: 'short', year: 'numeric' })}
-                    </p>
-                  </div>
-                </div>
-                {order.external_order_id && (
-                  <div className="rounded-lg border bg-gradient-to-br from-slate-50/30 to-transparent p-4 flex items-start gap-3">
-                    <div className="size-9 rounded-lg bg-slate-600/10 flex items-center justify-center flex-shrink-0 mt-0.5">
-                      <Globe className="size-4 text-slate-600" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-0.5">{t('view.externalId')}</p>
-                      <code className="text-xs bg-muted/60 px-2 py-1 rounded-md font-mono block truncate">{order.external_order_id}</code>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-            </div>
+            )}
+          </PackagingItemsPicker>
+        </TabsContent>
+        <TabsContent value="stock">
+          <ChannelStockPanel data={order.stock_by_channel} />
+        </TabsContent>
+        {hasNotes && (
+          <TabsContent value="notes">
+            <dl className="divide-y rounded-lg border">
+              {order.customer_note && <InfoRow label={t('view.customerNote')}>{order.customer_note}</InfoRow>}
+              {order.internal_note && <InfoRow label={t('view.internalNote')}>{order.internal_note}</InfoRow>}
+            </dl>
           </TabsContent>
+        )}
+      </Tabs>
 
-          {/* Tab: Stock by sales channel */}
-          <TabsContent value="stock">
-            <ChannelStockPanel data={order.stock_by_channel} />
-          </TabsContent>
+      <div className="space-y-4">
+        <SideCard title={t('view.summary')}>
+          <AmountRow label={t('view.subtotal')} value={formatMoney(order.subtotal, order.currency)} />
+          <AmountRow label={t('view.tax')} value={formatMoney(order.tax_total, order.currency)} />
+          <AmountRow label={t('view.deliveryFee')} value={formatMoney(fee, order.currency)} />
+          {discount > 0 && <AmountRow label={t('view.discount')} value={formatMoney(-discount, order.currency)} />}
+          <AmountRow strong label={t('common:fields.total')} value={formatMoney(order.total, order.currency)} />
+        </SideCard>
 
-          {/* Tab: Customer — the at-a-glance overview (customer + products + stock) */}
-          <TabsContent value="items">
-            <CustomerOverviewTab
-              order={order}
-              customerLines={customerLines}
-              currency={order.currency}
-              hasClient={hasClient}
-              onOpenClient={() => setClientInfoOpen(true)}
-            />
-          </TabsContent>
+        <StatusDetails order={order} />
 
-          {/* Tab: Packaging */}
-          <TabsContent value="packaging">
-            <PackagingItemsPicker
-              order={order}
-              packagingProducts={packagingProducts}
-              loadingPackagingProducts={loadingPackagingProducts}
-              isLoading={isLoading}
-              canPackage={!!permissions?.packageOrder}
-              onPackageOrder={onPackageOrder}
-              onUnpackageOrder={onUnpackageOrder}
-            />
-          </TabsContent>
-
-          {/* Tab: Notes */}
-          {(order.customer_note || order.internal_note) && (
-            <TabsContent value="notes">
-              <div className="space-y-3">
-                {order.customer_note && (
-                  <div className="rounded-lg border p-3">
-                    <p className="text-xs font-medium text-muted-foreground mb-1.5">{t('view.customerNote')}</p>
-                    <p className="text-sm leading-relaxed">{order.customer_note}</p>
-                  </div>
-                )}
-                {order.internal_note && (
-                  <div className="rounded-lg border border-amber-200 bg-amber-50/50 p-3">
-                    <p className="text-xs font-medium text-amber-700 mb-1.5">{t('view.internalNote')}</p>
-                    <p className="text-sm leading-relaxed">{order.internal_note}</p>
-                  </div>
-                )}
-              </div>
-            </TabsContent>
-          )}
-        </Tabs>
-
-        {/* Right sidebar: Totals + Contact + Outcome + Actions */}
-        <div className="space-y-4">
-          {/* Totals */}
-          <div className="rounded-lg border p-4 space-y-2">
-            <h4 className="text-xs font-medium text-muted-foreground uppercase tracking-wide">{t('view.summary')}</h4>
-            {totalsRows.map(r => (
-              <div key={r.id} className="flex justify-between text-sm">
-                <span className="text-muted-foreground">{r.label}</span>
-                <span className="tabular-nums">{order.currency} {r.value}</span>
-              </div>
-            ))}
-            <Separator />
-            <div className="flex justify-between items-baseline pt-1">
-              <span className="text-sm font-semibold">{t('common:fields.total')}</span>
-              <span className="text-lg font-bold tabular-nums text-emerald-600">{order.currency} {order.total}</span>
-            </div>
-          </div>
-
-          {/* Lifecycle status */}
-          <div className="rounded-lg border p-4 space-y-2">
-            <h4 className="text-xs font-medium text-muted-foreground uppercase tracking-wide">{t('common:fields.status')}</h4>
-            <OrderStatusBadge status={order.status} label={order.status_display} />
-            {order.status === 'delayed' && order.delay_date && (
-              <div className="mt-2 space-y-1">
-                <p className="text-xs text-muted-foreground">
-                  <span className="font-medium">{t('view.followUp')}</span>{' '}
-                  {formatDate(order.delay_date, { day: '2-digit', month: 'short', year: 'numeric' })}
-                </p>
-                {order.delay_reason && (
-                  <p className="text-xs text-muted-foreground">
-                    <span className="font-medium">{t('view.reason')}</span> {order.delay_reason}
-                  </p>
-                )}
-              </div>
+        {(order.delivery_reference || order.delivery_code) && (
+          <SideCard title={t('view.delivery')}>
+            <p className="font-medium break-all">{order.delivery_code || order.delivery_reference}</p>
+            {order.delivery_status_id != null && (
+              <p className="text-muted-foreground">{t('view.jaxStatusId', { id: order.delivery_status_id })}</p>
             )}
-            {order.status === 'canceled' && order.cancellation_reason && (
-              <p className="text-xs text-muted-foreground mt-2">
-                <span className="font-medium">{t('view.reason')}</span> {order.cancellation_reason}
-              </p>
+            {order.delivery_order_id && (
+              <p className="text-muted-foreground">{t('view.jaxOrderId', { id: order.delivery_order_id })}</p>
             )}
-            {order.outcome_note && (
-              <p className="text-xs text-muted-foreground italic mt-1">{order.outcome_note}</p>
-            )}
-            {order.status === 'not_answered' && (
-              <div className="mt-2 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
-                <p className="font-medium">{t('view.unansweredAttempts', { n: notAnsweredAttempts })}</p>
-                <p className="mt-0.5 text-rose-700">
-                  {notAnsweredAttempts >= CANCEL_REVEAL_THRESHOLD
-                    ? t('view.unreachableCanCancel', { n: CANCEL_REVEAL_THRESHOLD })
-                    : t('view.keepTrying')}
-                </p>
-              </div>
-            )}
-          </div>
+          </SideCard>
+        )}
 
-          {(order.delivery_reference || order.delivery_code) && (
-            <div className="rounded-lg border p-4 space-y-2">
-              <h4 className="text-xs font-medium text-muted-foreground uppercase tracking-wide">{t('view.delivery')}</h4>
-              {(order.delivery_code || order.delivery_reference) && (
-                <code className="block truncate rounded-md bg-muted px-2 py-1 text-[11px]">
-                  {order.delivery_code || order.delivery_reference}
-                </code>
-              )}
-              {order.delivery_status_id !== null && order.delivery_status_id !== undefined && (
-                <p className="text-xs text-muted-foreground">{t('view.jaxStatusId', { id: order.delivery_status_id })}</p>
-              )}
-              {order.delivery_order_id && (
-                <p className="text-xs text-muted-foreground">{t('view.jaxOrderId', { id: order.delivery_order_id })}</p>
-              )}
-            </div>
-          )}
-
-          {/* Contact customer */}
-          {(order.billing_phone || order.billing_address?.phone) && (
-            <div className="rounded-lg border p-4 space-y-2">
-              <h4 className="text-xs font-medium text-muted-foreground uppercase tracking-wide">{t('view.contactCustomer')}</h4>
-              <div className="flex gap-2">
-                <Button
-                  size="sm" variant="outline"
-                  className="flex-1 gap-1.5 h-8 text-xs"
-                  onClick={() => {
-                    const phone = order.billing_phone || order.billing_address?.phone || '';
-                    window.open(`tel:${phone}`, '_self');
-                  }}
-                >
-                  <Phone className="size-3" /> {t('view.call')}
-                </Button>
-                <Button
-                  size="sm" variant="outline"
-                  className="flex-1 gap-1.5 h-8 text-xs text-green-700 border-green-200 hover:bg-green-50"
-                  onClick={() => {
-                    const phone = (order.billing_phone || order.billing_address?.phone || '').replace(/[^0-9+]/g, '');
-                    window.open(`https://wa.me/${phone}`, '_blank');
-                  }}
-                >
-                  <MessageCircleMore className="size-3" /> WhatsApp
-                </Button>
-              </div>
-              <p className="text-xs text-muted-foreground font-mono mt-1">
-                {order.billing_phone || order.billing_address?.phone}
-              </p>
-            </div>
-          )}
-
-          {/* Order outcome actions */}
-          {['new', 'not_answered', 'delayed'].includes(order.status) && !order.is_deleted && !directPOSCompleted && (
-            <div className="space-y-2">
-              {permissions?.confirm && (
-                <Button
-                  size="sm"
-                  className="w-full gap-1.5 bg-emerald-600 hover:bg-emerald-700"
-                  onClick={() => onRunAction('confirm', onConfirm)}
-                  disabled={isLoading}
-                >
-                  {isLoading && activeAction === 'confirm' ? <Loader2 className="size-3.5 animate-spin" /> : <ThumbsUp className="size-3.5" />}
-                  {t('view.confirmOrder')}
-                </Button>
-              )}
-              {permissions?.noAnswer && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="w-full gap-1.5 text-rose-700 border-rose-200 hover:bg-rose-50"
-                  onClick={() => onRunAction('notAnswered', onNotAnswered)}
-                  disabled={isLoading}
-                >
-                  {isLoading && activeAction === 'notAnswered' ? <Loader2 className="size-3.5 animate-spin" /> : <Phone className="size-3.5" />}
-                  {notAnsweredAttempts ? t('view.noAnswerCount', { n: notAnsweredAttempts }) : t('view.noAnswer')}
-                </Button>
-              )}
-              {isDelayed && permissions?.delay && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="w-full gap-1.5"
-                  onClick={() => onRunAction('restoreDelayed', onRestoreDelayed)}
-                  disabled={isLoading}
-                >
-                  {isLoading && activeAction === 'restoreDelayed' ? <Loader2 className="size-3.5 animate-spin" /> : <Undo2 className="size-3.5" />} {t('view.backToConfirm')}
-                </Button>
-              )}
-              {permissions?.delay && (
-                <Button
-                  size="sm" variant="outline"
-                  className="w-full gap-1.5 text-amber-700 border-amber-200 hover:bg-amber-50"
-                  onClick={onOpenDelay}
-                  disabled={isLoading}
-                >
-                  <CalendarClock className="size-3.5" /> {t('view.delayOrder')}
-                </Button>
-              )}
-              {showCancel && (
-                <Button
-                  size="sm" variant="outline"
-                  className="w-full gap-1.5 text-red-600 border-red-200 hover:bg-red-50"
-                  onClick={onOpenCancel}
-                  disabled={isLoading}
-                >
-                  <Ban className="size-3.5" /> {t('view.cancelOrder')}
-                </Button>
-              )}
-              {/* Discoverability: once an action has failed at least once but
-                  the Cancel threshold isn't reached, show how close we are. */}
-              {permissions?.cancel && !showCancel && failedActionAttempts > 0 && (
-                <p className="text-center text-[11px] text-muted-foreground">
-                  {t('view.failedAttempts', { failed: failedActionAttempts, max: CANCEL_REVEAL_THRESHOLD })}
-                </p>
-              )}
-            </div>
-          )}
-
-          {['confirmed', 'packaging', 'done'].includes(order.status) && !order.is_deleted && !directPOSCompleted && (
-            <div className="space-y-2">
-              <Separator />
-              <h4 className="text-xs font-medium text-muted-foreground uppercase tracking-wide">{t('view.fulfillment')}</h4>
-              {/* Routing is only possible from confirmed (the backend rejects it otherwise). */}
-              {isConfirmed && permissions?.sendToDelivery && !order.sent_to_pos_at && !order.delivery_reference && (
-                <Button
-                  size="sm"
-                  className="w-full gap-1.5"
-                  onClick={() => onRunAction('delivery', onSendDelivery)}
-                  disabled={isLoading}
-                >
-                  {isLoading && activeAction === 'delivery' ? <Loader2 className="size-3.5 animate-spin" /> : <Truck className="size-3.5" />}
-                  {t('view.sendToDelivery')}
-                </Button>
-              )}
-              {isConfirmed && permissions?.sendToPos && !order.sent_to_pos_at && !order.delivery_reference && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="w-full gap-1.5"
-                  onClick={onOpenSendPOS}
-                  disabled={isLoading}
-                >
-                  <Store className="size-3.5" />
-                  {t('view.sendToPos')}
-                </Button>
-              )}
-              {isConfirmed && permissions?.delay && !order.delivery_reference && (
-                <Button
-                  size="sm" variant="outline"
-                  className="w-full gap-1.5 text-amber-700 border-amber-200 hover:bg-amber-50"
-                  onClick={onOpenDelay}
-                  disabled={isLoading}
-                >
-                  <CalendarClock className="size-3.5" /> {t('view.delayOrder')}
-                </Button>
-              )}
-              {waitingAtPos && (
-                <div className="rounded-md border bg-muted/30 px-3 py-2 text-xs">
-                  <p className="font-medium">{t('view.waitingPos')}</p>
-                  <p className="text-muted-foreground">{order.pos_sales_channel_name ?? t('view.posSelected')}</p>
-                </div>
-              )}
-              {waitingAtPos && permissions?.validatePos && onValidatePos && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="w-full gap-1.5"
-                  onClick={() => onRunAction('validatePos', onValidatePos)}
-                  disabled={isLoading}
-                >
-                  {isLoading && activeAction === 'validatePos' ? <Loader2 className="size-3.5 animate-spin" /> : <PackageCheck className="size-3.5" />}
-                  {t('view.validatePos')}
-                </Button>
-              )}
-              {permissions?.processReturn && !order.returned_at && canProcessAfterDone && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="w-full gap-1.5 text-purple-700 border-purple-200 hover:bg-purple-50"
-                  onClick={onProcessReturn}
-                  disabled={isLoading}
-                >
-                  <RefreshCw className="size-3.5" />
-                  {t('view.processReturn')}
-                </Button>
-              )}
-              {/* Cancelling after confirmation: reason + confirmation dialog. */}
-              {permissions?.cancel && (isConfirmed || order.status === 'packaging') && (
-                <Button
-                  size="sm" variant="outline"
-                  className="w-full gap-1.5 text-red-600 border-red-200 hover:bg-red-50"
-                  onClick={onOpenCancel}
-                  disabled={isLoading}
-                >
-                  <Ban className="size-3.5" /> {t('view.cancelOrder')}
-                </Button>
-              )}
-            </div>
-          )}
-
-          {directPOSCompleted && !order.is_deleted && (
-            <div className="rounded-md border bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
-              <p className="font-medium">{t('view.directPosDone')}</p>
-              <p className="mt-0.5 text-emerald-700">
-                {t('view.directPosDoneText')}
-              </p>
-            </div>
-          )}
-
-          {/* Manager override: audited, reason-required move back / reopen. */}
-          {permissions?.manualOverride && onOpenMoveBack && !order.is_deleted && moveBackTargets.length > 0 && (
-            <div className="space-y-2">
-              <Separator />
-              <Button
-                size="sm"
-                variant="ghost"
-                className="w-full gap-1.5 text-amber-700 hover:bg-amber-50 hover:text-amber-800"
-                onClick={onOpenMoveBack}
-                disabled={isLoading}
-              >
-                <ShieldAlert className="size-3.5" /> {moveBackLabel(order.status)}…
+        {contactPhone && (
+          <SideCard title={t('view.contactCustomer')}>
+            <p className="tabular-nums">{contactPhone}</p>
+            <div className="flex gap-2 *:flex-1 max-sm:*:h-10">
+              <Button asChild variant="outline">
+                <a href={telLink(contactPhone)}><Phone /> {t('view.call')}</a>
+              </Button>
+              <Button asChild variant="outline">
+                <a href={whatsAppLink(contactPhone)} target="_blank" rel="noreferrer"><MessageCircleMore /> WhatsApp</a>
               </Button>
             </div>
-          )}
+          </SideCard>
+        )}
 
+        {canAct && waitingAtPos && (
+          <Notice tone="neutral" icon={Store} title={t('view.waitingPos')}>
+            {order.pos_sales_channel_name ?? t('view.posSelected')}
+          </Notice>
+        )}
+        {directPosSale && !order.is_deleted && (
+          <Notice tone="success" title={t('view.directPosDone')}>{t('view.directPosDoneText')}</Notice>
+        )}
+
+        <div className="flex flex-col gap-2 max-sm:*:data-[slot=button]:h-10">
+          {nextStep}
+          {actions.map(action => (
+            <Button
+              key={action.name}
+              variant="outline"
+              icon={action.icon}
+              loading={isLoading && activeAction === action.name}
+              disabled={isLoading}
+              onClick={action.onClick}
+              className={action.danger ? 'text-destructive hover:text-destructive' : undefined}
+            >
+              {action.label}
+            </Button>
+          ))}
+          {/* Cancel is still hidden: say how far it is once an action has failed. */}
+          {canAct && toConfirm && permissions?.cancel && !isStuck && failedActionAttempts > 0 && (
+            <p className="text-center text-xs text-muted-foreground">
+              {t('view.failedAttempts', { failed: failedActionAttempts, max: CANCEL_REVEAL_THRESHOLD })}
+            </p>
+          )}
+          {canMoveBack && (
+            <Button variant="ghost" icon={ShieldAlert} onClick={onOpenMoveBack} disabled={isLoading}>
+              {moveBackLabel(order.status)}…
+            </Button>
+          )}
         </div>
       </div>
     </div>
@@ -1970,428 +1366,231 @@ function OrderViewMode({
 /* EDIT MODE                                                                 */
 /* ═══════════════════════════════════════════════════════════════════════════ */
 
+type AddressField = Extract<keyof OrderEditRequest, `billing_${string}` | `shipping_${string}`>;
+
+/** The "type the name myself" choice of an order line. */
+const MANUAL_ENTRY = '__manual__';
+
 interface OrderEditModeProps {
   editForm: OrderEditRequest;
   editProducts: ProductListItem[];
   loadingEditProducts: boolean;
-  currency: string;
-  onUpdateLine: (index: number, key: 'quantity' | 'unit_price', value: string) => void;
-  onUpdateLineProduct: (index: number, productId: string) => void;
+  onUpdateLine: (index: number, key: 'quantity' | 'unit_price' | 'product_name', value: string) => void;
+  /** `null`: a product that is not in the catalogue, whose name is typed by hand. */
+  onUpdateLineProduct: (index: number, productId: string | null) => void;
   onAddLine: () => void;
   onRemoveLine: (index: number) => void;
-  onSaveEdit: () => void;
-  onCancel: () => void;
   onChangeDiscount: (field: 'type' | 'value', val: string) => void;
   onChangeNote: (field: 'customer' | 'internal', val: string) => void;
   onChangeBilling: (field: keyof OrderEditRequest, val: string) => void;
-  isSaving?: boolean;
 }
 
 function OrderEditMode({
-  editForm, editProducts, loadingEditProducts, currency,
-  onUpdateLine, onUpdateLineProduct,
-  onAddLine, onRemoveLine, onSaveEdit, onCancel,
-  onChangeDiscount, onChangeNote, onChangeBilling, isSaving,
-}: Readonly<OrderEditModeProps>) {
+  editForm, editProducts, loadingEditProducts, currency, disabled,
+  onUpdateLine, onUpdateLineProduct, onAddLine, onRemoveLine,
+  onChangeDiscount, onChangeNote, onChangeBilling,
+}: Readonly<OrderEditModeProps & { currency: string; disabled: boolean }>) {
   const { t } = useTranslation(['orderDialogs', 'common']);
-  const liveSubtotal = useMemo(() =>
-    editForm.lines.reduce((s, l) => s + (Number(l.quantity) || 0) * (Number(l.unit_price) || 0), 0),
-  [editForm.lines]);
+  const subtotal = editForm.lines.reduce((sum, l) => sum + (Number(l.quantity) || 0) * (Number(l.unit_price) || 0), 0);
+  const options = useMemo(
+    () => [{ value: MANUAL_ENTRY, label: t('productSelect.manualEntry') }, ...productOptions(editProducts)],
+    [editProducts, t],
+  );
 
   // Delivery fee toggle. Initialised from the order's current fee so an
   // existing fee shows enabled; turning it off zeroes the fee, turning it back
   // on restores the last typed amount (default 7).
   const initialFee = editForm.delivery_fee ?? '0.00';
-  const [deliveryFeeEnabled, setDeliveryFeeEnabled] = useState(parseFloat(initialFee) > 0);
+  const [feeEnabled, setFeeEnabled] = useState(parseFloat(initialFee) > 0);
   const [lastFee, setLastFee] = useState(parseFloat(initialFee) > 0 ? initialFee : '7.00');
 
+  const addressField = (field: AddressField, label: string, input: { placeholder?: string; phone?: boolean; wide?: boolean } = {}) => (
+    <FormField label={label} className={input.wide ? 'sm:col-span-2' : undefined}>
+      {id => (
+        <Input
+          id={id}
+          type={input.phone ? 'tel' : 'text'}
+          value={editForm[field] ?? ''}
+          onChange={event => onChangeBilling(field, event.target.value)}
+          placeholder={input.placeholder}
+        />
+      )}
+    </FormField>
+  );
+
   return (
-    <div className="flex flex-col gap-6 pb-20">
-      {/* Line Items Section */}
-      <div className="rounded-xl border border-gray-200 bg-white overflow-hidden shadow-sm hover:shadow-md transition-shadow duration-200">
-        {/* Header */}
-        <div className="border-b border-gray-100 px-4 sm:px-6 py-4 flex items-center gap-3 bg-gradient-to-r from-gray-50 to-white">
-          <div className="flex items-start sm:items-center gap-3">
-            <div className="size-8 sm:size-9 rounded-lg bg-gray-100 flex items-center justify-center border border-gray-200 flex-shrink-0">
-              <Package className="size-3.5 sm:size-4 text-gray-700" />
-            </div>
-            <div className="min-w-0">
-              <h3 className="text-sm font-semibold text-gray-900">{t('edit.lineItems')}</h3>
-              <p className="text-xs text-gray-500 mt-0.5">{t('edit.lineItemsHint')}</p>
-            </div>
-          </div>
-        </div>
-
-        {/* Content */}
-        <div className="px-4 sm:px-6 py-5">
-          {loadingEditProducts && (
-            <div className="flex items-center gap-2.5 text-xs text-gray-600 py-4 px-4 bg-gray-50 rounded-lg border border-gray-200 animate-pulse">
-              <Loader2 className="size-4 animate-spin" /> 
-              <span>{t('edit.loadingProducts')}</span>
-            </div>
-          )}
-
-          {!loadingEditProducts && editForm.lines.length === 0 ? (
-            <div className="text-center py-12 space-y-3">
-              <div className="flex justify-center">
-                <Package className="size-12 text-gray-300" />
-              </div>
-              <p className="text-sm font-medium text-gray-600">{t('edit.noItems')}</p>
-              <p className="text-xs text-gray-500">{t('edit.noItemsHint')}</p>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {editForm.lines.map((line, i) => {
-                const lineTotal = ((Number(line.quantity) || 0) * (Number(line.unit_price) || 0)).toFixed(2);
-                return (
-                  <div key={line.id ?? `new-${i}`} className="rounded-lg border border-gray-200 bg-white hover:border-gray-300 hover:shadow-md transition-all duration-150 p-3 sm:p-4 space-y-3 group">
-                    {/* Product Selection Row */}
-                    <div className="flex items-start gap-2.5">
-                      <div className="flex-1 min-w-0">
-                        <Label className="text-xs font-semibold text-gray-700 mb-1.5 block">{t('shared.product')}</Label>
-                        <ProductSearchSelect
-                          products={editProducts}
-                          value={line.product}
-                          onChange={val => onUpdateLineProduct(i, val)}
-                          loading={loadingEditProducts}
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => onRemoveLine(i)}
-                        disabled={editForm.lines.length <= 1}
-                        aria-label={t('edit.removeLineAria')}
-                        title={t('edit.removeLine')}
-                        className="mt-6 flex size-9 shrink-0 items-center justify-center rounded-lg border border-red-200 text-red-500 hover:bg-red-50 hover:text-red-600 active:scale-90 disabled:cursor-not-allowed disabled:opacity-30 transition-all duration-150"
-                      >
-                        <Trash2 className="size-4" />
-                      </button>
-                    </div>
-
-                    {/* Quantity, Price, Subtotal Row */}
-                    <div className="grid grid-cols-3 gap-2 sm:gap-3">
-                      <div>
-                        <Label className="text-xs font-semibold text-gray-700 mb-1.5 block">{t('shared.qty')}</Label>
-                        <Input
-                          type="number"
-                          inputMode="numeric"
-                          min={1}
-                          value={line.quantity}
-                          onChange={e => onUpdateLine(i, 'quantity', e.target.value)}
-                          className="h-10 text-sm text-center border-gray-200 focus-visible:border-gray-400 focus-visible:ring-1 focus-visible:ring-gray-200 rounded-lg transition-colors"
-                        />
-                      </div>
-                      <div>
-                        <Label className="text-xs font-semibold text-gray-700 mb-1.5 block">{t('common:fields.price')}</Label>
-                        <Input
-                          type="number"
-                          inputMode="decimal"
-                          min={0}
-                          step="0.01"
-                          value={line.unit_price}
-                          onChange={e => onUpdateLine(i, 'unit_price', e.target.value)}
-                          className="h-10 text-sm text-right border-gray-200 focus-visible:border-gray-400 focus-visible:ring-1 focus-visible:ring-gray-200 rounded-lg transition-colors"
-                        />
-                      </div>
-                      <div>
-                        <Label className="text-xs font-semibold text-gray-700 mb-1.5 block">{t('common:fields.total')}</Label>
-                        <div className="h-10 flex items-center justify-end text-sm font-semibold text-gray-900 bg-gray-50 border border-gray-200 rounded-lg px-2.5 tabular-nums">
-                          {currency} {lineTotal}
-                        </div>
-                      </div>
-                    </div>
+    <div className={FORM_SECTIONS}>
+      <Section title={t('edit.lineItems')} hint={t('edit.lineItemsHint')}>
+        {editForm.lines.length === 0 ? <EmptyBox>{t('edit.noItems')}</EmptyBox> : (
+          <ul className="divide-y rounded-lg border">
+            {editForm.lines.map((line, index) => (
+              <li key={line.id ?? `new-${index}`} className="space-y-3 p-3">
+                <div className="flex items-end gap-2">
+                  <FormField label={t('shared.product')} className="flex-1">
+                    {id => (
+                      <SearchSelect
+                        id={id}
+                        value={line.product ? String(line.product) : ''}
+                        selectedLabel={line.product_name}
+                        onChange={value => onUpdateLineProduct(index, value === MANUAL_ENTRY ? null : value)}
+                        options={options}
+                        loading={loadingEditProducts}
+                        placeholder={t('productSelect.placeholder')}
+                      />
+                    )}
+                  </FormField>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    icon={Trash2}
+                    aria-label={t('edit.removeLineAria')}
+                    onClick={() => onRemoveLine(index)}
+                    disabled={editForm.lines.length <= 1}
+                  />
+                </div>
+                {!line.product && (
+                  <FormField label={t('edit.manualName')}>
+                    {id => (
+                      <Input
+                        id={id}
+                        value={line.product_name ?? ''}
+                        onChange={event => onUpdateLine(index, 'product_name', event.target.value)}
+                      />
+                    )}
+                  </FormField>
+                )}
+                <div className="grid grid-cols-[4.5rem_minmax(0,1fr)_auto] items-end gap-3">
+                  <FormField label={t('shared.qty')}>
+                    {id => (
+                      <Input
+                        id={id}
+                        type="number"
+                        inputMode="numeric"
+                        min={1}
+                        value={line.quantity}
+                        onChange={event => onUpdateLine(index, 'quantity', event.target.value)}
+                        className="tabular-nums"
+                      />
+                    )}
+                  </FormField>
+                  <FormField label={t('common:fields.price')} className="sm:max-w-40">
+                    {id => (
+                      <Input
+                        id={id}
+                        type="number"
+                        inputMode="decimal"
+                        min={0}
+                        step="0.01"
+                        value={line.unit_price}
+                        onChange={event => onUpdateLine(index, 'unit_price', event.target.value)}
+                        className="tabular-nums"
+                      />
+                    )}
+                  </FormField>
+                  <div className="space-y-1.5 text-right text-sm">
+                    <p className="text-muted-foreground">{t('common:fields.total')}</p>
+                    <p className="flex h-9 items-center justify-end font-semibold tabular-nums">
+                      {formatMoney((Number(line.quantity) || 0) * (Number(line.unit_price) || 0), currency)}
+                    </p>
                   </div>
-                );
-              })}
-
-              {/* Add Item Button - Below Last Item */}
-              <button
-                type="button"
-                onClick={onAddLine}
-                disabled={loadingEditProducts}
-                className="w-full flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium border-2 border-dashed border-gray-300 text-gray-700 bg-gray-50 hover:bg-gray-100 hover:border-gray-400 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-all duration-150"
-              >
-                <Plus className="size-4" /> {t('edit.addItem')}
-              </button>
-            </div>
-          )}
-
-          {/* Subtotal Summary */}
-          {editForm.lines.length > 0 && (
-            <div className="mt-5 pt-4 border-t border-gray-200">
-              <div className="flex items-center justify-between gap-3 bg-gradient-to-r from-gray-50 to-white border border-gray-200 rounded-lg px-4 py-3.5 sm:py-4">
-                <div className="flex flex-col gap-0.5">
-                  <span className="text-xs font-medium text-gray-500 uppercase tracking-wide">{t('edit.orderSubtotal')}</span>
-                  <p className="text-xs text-gray-600">{t('edit.beforeDiscount')}</p>
                 </div>
-                <div className="text-right">
-                  <span className="block text-xl sm:text-2xl font-bold text-gray-900 tabular-nums">
-                    {currency} {liveSubtotal.toFixed(2)}
-                  </span>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
+              </li>
+            ))}
+          </ul>
+        )}
+        <Button type="button" variant="outline" icon={Plus} onClick={onAddLine} disabled={loadingEditProducts} className="max-sm:h-10 max-sm:w-full">
+          {t('edit.addItem')}
+        </Button>
+        {editForm.lines.length > 0 && (
+          <div>
+            <AmountRow strong label={t('edit.orderSubtotal')} value={formatMoney(subtotal, currency)} />
+            <p className="text-xs text-muted-foreground">{t('edit.beforeDiscount')}</p>
+          </div>
+        )}
+      </Section>
 
-      {/* Discount Section */}
-      <div className="rounded-xl border border-gray-200 bg-white overflow-hidden shadow-sm hover:shadow-md transition-shadow duration-200">
-        <div className="border-b border-gray-100 px-4 sm:px-6 py-4 bg-gradient-to-r from-gray-50 to-white flex items-start sm:items-center gap-3">
-          <div className="size-8 sm:size-9 rounded-lg bg-gray-100 flex items-center justify-center border border-gray-200 flex-shrink-0">
-            <Percent className="size-3.5 sm:size-4 text-gray-700" />
-          </div>
-          <div className="min-w-0">
-            <h4 className="text-sm font-semibold text-gray-900">{t('view.discount')}</h4>
-            <p className="text-xs text-gray-500 mt-0.5">{t('edit.discountHint')}</p>
-          </div>
+      <Section title={t('create.totalsTitle')} hint={t('edit.discountHint')}>
+        <DiscountFields
+          type={editForm.discount_type ?? 'NONE'}
+          value={editForm.discount_value ?? '0.00'}
+          currency={currency}
+          onTypeChange={type => onChangeDiscount('type', type)}
+          onValueChange={value => onChangeDiscount('value', value)}
+        />
+        <DeliveryFeeField
+          enabled={feeEnabled}
+          amount={editForm.delivery_fee ?? '0.00'}
+          currency={currency}
+          disabled={disabled}
+          onEnabledChange={on => {
+            setFeeEnabled(on);
+            onChangeBilling('delivery_fee', on ? (lastFee || '7.000') : '0.00');
+          }}
+          onAmountChange={amount => { setLastFee(amount); onChangeBilling('delivery_fee', amount); }}
+        />
+      </Section>
+
+      <Section title={t('edit.customerDetails')} hint={t('edit.customerDetailsHint')}>
+        <div className="grid gap-4 sm:grid-cols-2">
+          {addressField('billing_first_name', t('fields.firstName'))}
+          {addressField('billing_last_name', t('fields.lastName'))}
+          {addressField('billing_phone', t('common:fields.phone'), { phone: true, placeholder: '+216 ...' })}
+          {addressField('billing_city', t('common:fields.city'))}
+          {addressField('billing_address_1', t('common:fields.address'), { wide: true, placeholder: t('fields.streetAddress') })}
+          {addressField('billing_address_2', t('fields.address2'), { placeholder: t('fields.address2Placeholder') })}
+          {addressField('billing_postcode', t('fields.postcode'))}
         </div>
-        <div className="px-4 sm:px-6 py-5">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <Label className="text-xs font-semibold text-gray-700 mb-2 block">{t('common:fields.type')}</Label>
-              <Select value={editForm.discount_type ?? 'NONE'} onValueChange={v => onChangeDiscount('type', v as OrderDiscountType)}>
-                <SelectTrigger className="h-9 text-sm border-gray-200 focus:border-gray-400 focus:ring-1 focus:ring-gray-200 rounded-lg">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="NONE">{t('edit.noDiscount')}</SelectItem>
-                  <SelectItem value="FIXED">{t('edit.fixedAmount')}</SelectItem>
-                  <SelectItem value="PERCENTAGE">{t('edit.percentage')}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div>
-              <Label className="text-xs font-semibold text-gray-700 mb-2 block">{t('edit.value')}</Label>
-              <Input
-                type="number"
-                min={0}
-                step="0.01"
-                value={editForm.discount_value ?? '0.00'}
-                onChange={e => onChangeDiscount('value', e.target.value)}
-                placeholder="0.00"
-                className="h-9 text-sm text-right border-gray-200 focus-visible:border-gray-400 focus-visible:ring-1 focus-visible:ring-gray-200 rounded-lg transition-colors"
+      </Section>
+
+      <Section title={t('fields.deliveryAddress')} hint={t('edit.deliveryAddressHint')}>
+        <div className="grid gap-4 sm:grid-cols-2">
+          {addressField('shipping_first_name', t('fields.firstName'))}
+          {addressField('shipping_last_name', t('fields.lastName'))}
+          {addressField('shipping_address_1', t('common:fields.address'), { wide: true, placeholder: t('fields.streetAddress') })}
+          <FormField label={t('fields.governorate')}>
+            {id => (
+              <SearchSelect
+                id={id}
+                clearable
+                value={editForm.shipping_state ?? ''}
+                // An imported order can hold a spelling that is not in the list.
+                selectedLabel={editForm.shipping_state}
+                onChange={value => onChangeBilling('shipping_state', value)}
+                options={TUNISIA_GOVERNORATE_OPTIONS}
               />
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Delivery fee Section */}
-      <div className="rounded-xl border border-gray-200 bg-white overflow-hidden shadow-sm hover:shadow-md transition-shadow duration-200">
-        <div className="border-b border-gray-100 px-4 sm:px-6 py-4 bg-gradient-to-r from-gray-50 to-white flex items-start sm:items-center gap-3">
-          <div className="size-8 sm:size-9 rounded-lg bg-gray-100 flex items-center justify-center border border-gray-200 flex-shrink-0">
-            <Truck className="size-3.5 sm:size-4 text-gray-700" />
-          </div>
-          <div className="min-w-0">
-            <h4 className="text-sm font-semibold text-gray-900">{t('view.deliveryFee')}</h4>
-            <p className="text-xs text-gray-500 mt-0.5">{t('edit.deliveryFeeHint')}</p>
-          </div>
-        </div>
-        <div className="px-4 sm:px-6 py-5 space-y-3">
-          <label className="flex cursor-pointer items-center gap-2.5 text-sm font-medium text-gray-700">
-            <Checkbox
-              checked={deliveryFeeEnabled}
-              onCheckedChange={(c) => {
-                const on = c === true;
-                setDeliveryFeeEnabled(on);
-                onChangeBilling('delivery_fee', on ? (lastFee || '7.000') : '0.00');
-              }}
-              disabled={isSaving}
-            />
-            {t('edit.chargeFee')}
-          </label>
-          {deliveryFeeEnabled && (
-            <div className="max-w-[220px]">
-              <Label className="text-xs font-semibold text-gray-700 mb-2 block">{t('edit.amountCurrency', { currency })}</Label>
-              <Input
-                type="number"
-                min={0}
-                step="0.001"
-                inputMode="decimal"
-                value={editForm.delivery_fee ?? '0.00'}
-                onChange={e => { setLastFee(e.target.value); onChangeBilling('delivery_fee', e.target.value); }}
-                placeholder="7.000"
-                className="h-9 text-sm text-right border-gray-200 focus-visible:border-gray-400 focus-visible:ring-1 focus-visible:ring-gray-200 rounded-lg transition-colors"
-              />
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Billing / Delivery details */}
-      <div className="rounded-xl border border-gray-200 bg-white overflow-hidden shadow-sm hover:shadow-md transition-shadow duration-200">
-        <div className="border-b border-gray-100 px-4 sm:px-6 py-4 bg-gradient-to-r from-gray-50 to-white flex items-start sm:items-center gap-3">
-          <div className="size-8 sm:size-9 rounded-lg bg-gray-100 flex items-center justify-center border border-gray-200 flex-shrink-0">
-            <MapPin className="size-3.5 sm:size-4 text-gray-700" />
-          </div>
-          <div className="min-w-0">
-            <h4 className="text-sm font-semibold text-gray-900">{t('edit.customerDetails')}</h4>
-            <p className="text-xs text-gray-500 mt-0.5">
-              {t('edit.customerDetailsHint')}
-            </p>
-          </div>
-        </div>
-        <div className="px-4 sm:px-6 py-5 grid gap-4 sm:grid-cols-2">
-          <div>
-            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">{t('fields.firstName')}</Label>
-            <Input value={editForm.billing_first_name ?? ''} onChange={e => onChangeBilling('billing_first_name', e.target.value)} className="h-9 text-sm" placeholder={t('fields.firstName')} />
-          </div>
-          <div>
-            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">{t('fields.lastName')}</Label>
-            <Input value={editForm.billing_last_name ?? ''} onChange={e => onChangeBilling('billing_last_name', e.target.value)} className="h-9 text-sm" placeholder={t('fields.lastName')} />
-          </div>
-          <div>
-            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">{t('common:fields.phone')}</Label>
-            <Input type="tel" inputMode="tel" value={editForm.billing_phone ?? ''} onChange={e => onChangeBilling('billing_phone', e.target.value)} className="h-9 text-sm" placeholder="+216 ..." />
-          </div>
-          <div>
-            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">{t('common:fields.city')}</Label>
-            <Input value={editForm.billing_city ?? ''} onChange={e => onChangeBilling('billing_city', e.target.value)} className="h-9 text-sm" placeholder={t('common:fields.city')} />
-          </div>
-          <div className="sm:col-span-2">
-            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">{t('common:fields.address')}</Label>
-            <Input value={editForm.billing_address_1 ?? ''} onChange={e => onChangeBilling('billing_address_1', e.target.value)} className="h-9 text-sm" placeholder={t('fields.streetAddress')} />
-          </div>
-          <div>
-            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">{t('fields.address2')}</Label>
-            <Input value={editForm.billing_address_2 ?? ''} onChange={e => onChangeBilling('billing_address_2', e.target.value)} className="h-9 text-sm" placeholder={t('fields.address2Placeholder')} />
-          </div>
-          <div>
-            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">{t('fields.postcode')}</Label>
-            <Input value={editForm.billing_postcode ?? ''} onChange={e => onChangeBilling('billing_postcode', e.target.value)} className="h-9 text-sm" placeholder={t('fields.postcode')} />
-          </div>
-        </div>
-      </div>
-
-      {/* Delivery / shipping address */}
-      <div className="rounded-xl border border-gray-200 bg-white overflow-hidden shadow-sm hover:shadow-md transition-shadow duration-200">
-        <div className="border-b border-gray-100 px-4 sm:px-6 py-4 bg-gradient-to-r from-gray-50 to-white flex items-start sm:items-center gap-3">
-          <div className="size-8 sm:size-9 rounded-lg bg-gray-100 flex items-center justify-center border border-gray-200 flex-shrink-0">
-            <Truck className="size-3.5 sm:size-4 text-gray-700" />
-          </div>
-          <div className="min-w-0">
-            <h4 className="text-sm font-semibold text-gray-900">{t('fields.deliveryAddress')}</h4>
-            <p className="text-xs text-gray-500 mt-0.5">{t('edit.deliveryAddressHint')}</p>
-          </div>
-        </div>
-        <div className="px-4 sm:px-6 py-5 grid gap-4 sm:grid-cols-2">
-          <div>
-            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">{t('fields.firstName')}</Label>
-            <Input value={editForm.shipping_first_name ?? ''} onChange={e => onChangeBilling('shipping_first_name', e.target.value)} className="h-9 text-sm" placeholder={t('fields.firstName')} />
-          </div>
-          <div>
-            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">{t('fields.lastName')}</Label>
-            <Input value={editForm.shipping_last_name ?? ''} onChange={e => onChangeBilling('shipping_last_name', e.target.value)} className="h-9 text-sm" placeholder={t('fields.lastName')} />
-          </div>
-          <div className="sm:col-span-2">
-            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">{t('common:fields.address')}</Label>
-            <Input value={editForm.shipping_address_1 ?? ''} onChange={e => onChangeBilling('shipping_address_1', e.target.value)} className="h-9 text-sm" placeholder={t('fields.streetAddress')} />
-          </div>
-          <div>
-            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">{t('fields.governorate')}</Label>
-            <SearchSelect
-              value={editForm.shipping_state ?? ''}
-              onChange={val => onChangeBilling('shipping_state', val)}
-              options={TUNISIA_GOVERNORATE_OPTIONS}
-              placeholder={t('fields.searchGovernorate')}
-              className="h-9 text-sm"
-            />
-          </div>
-          <div>
-            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">{t('fields.cityDelegation')}</Label>
-            <Input value={editForm.shipping_city ?? ''} onChange={e => onChangeBilling('shipping_city', e.target.value)} className="h-9 text-sm" placeholder={t('common:fields.city')} />
-          </div>
-          <div>
-            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">{t('fields.deliveryPhone')}</Label>
-            <Input type="tel" inputMode="tel" value={editForm.shipping_phone ?? ''} onChange={e => onChangeBilling('shipping_phone', e.target.value)} className="h-9 text-sm" placeholder={t('fields.deliveryPhonePlaceholder')} />
-          </div>
-          <div>
-            <Label className="text-xs font-medium text-gray-700 mb-1.5 block">{t('fields.postcode')}</Label>
-            <Input value={editForm.shipping_postcode ?? ''} onChange={e => onChangeBilling('shipping_postcode', e.target.value)} className="h-9 text-sm" placeholder={t('fields.postcode')} />
-          </div>
-        </div>
-      </div>
-
-      {/* Notes Section */}
-      <div className="rounded-xl border border-gray-200 bg-white overflow-hidden shadow-sm hover:shadow-md transition-shadow duration-200">
-        <div className="border-b border-gray-100 px-4 sm:px-6 py-4 bg-gradient-to-r from-gray-50 to-white flex items-start sm:items-center gap-3">
-          <div className="size-8 sm:size-9 rounded-lg bg-gray-100 flex items-center justify-center border border-gray-200 flex-shrink-0">
-            <MessageSquare className="size-3.5 sm:size-4 text-gray-700" />
-          </div>
-          <div className="min-w-0">
-            <h4 className="text-sm font-semibold text-gray-900">{t('common:fields.notes')}</h4>
-            <p className="text-xs text-gray-500 mt-0.5">{t('edit.notesHint')}</p>
-          </div>
-        </div>
-        <div className="px-4 sm:px-6 py-5 space-y-5">
-          {/* Customer Note */}
-          <div>
-            <Label className="text-xs font-semibold text-gray-700 mb-2 flex items-center gap-2 block">
-              <Globe className="size-4 text-gray-600" />
-              {t('view.customerNote')}
-            </Label>
-            <Textarea
-              value={editForm.customer_note ?? ''}
-              onChange={e => onChangeNote('customer', e.target.value)}
-              placeholder={t('edit.customerNotePlaceholder')}
-              className="min-h-20 text-sm resize-none border-gray-200 focus-visible:border-gray-400 focus-visible:ring-1 focus-visible:ring-gray-200 rounded-lg transition-colors p-3"
-            />
-            <p className="text-xs text-gray-500 mt-2">{t('edit.customerNoteHint')}</p>
-          </div>
-
-          {/* Internal Note */}
-          <div>
-            <Label className="text-xs font-semibold text-gray-700 mb-2 flex items-center gap-2 block">
-              <AlertCircle className="size-4 text-gray-600" />
-              {t('view.internalNote')}
-            </Label>
-            <Textarea
-              value={editForm.internal_note ?? ''}
-              onChange={e => onChangeNote('internal', e.target.value)}
-              placeholder={t('edit.internalNotePlaceholder')}
-              className="min-h-20 text-sm resize-none border-gray-200 focus-visible:border-gray-400 focus-visible:ring-1 focus-visible:ring-gray-200 rounded-lg transition-colors p-3"
-            />
-            <p className="text-xs text-gray-500 mt-2">{t('edit.internalNoteHint')}</p>
-          </div>
-        </div>
-      </div>
-
-      {/* Sticky Save Bar */}
-      <div className="fixed bottom-0 left-0 right-0 border-t border-gray-200 bg-white/95 backdrop-blur-sm supports-[backdrop-filter]:bg-white/80 px-4 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shadow-lg animate-in fade-in duration-300">
-        <div className="text-xs sm:text-sm text-gray-600">
-          <p className="font-medium">{t('edit.unsaved')}</p>
-          <p className="text-gray-500 text-xs">{t('edit.unsavedHint')}</p>
-        </div>
-        <div className="flex gap-2 w-full sm:w-auto">
-          <button
-            type="button"
-            onClick={onCancel}
-            disabled={isSaving}
-            className="flex-1 sm:flex-none px-4 h-9 text-sm font-medium border border-gray-300 text-gray-700 bg-white hover:bg-gray-50 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-all duration-150"
-          >
-            {t('common:actions.cancel')}
-          </button>
-          <button
-            type="button"
-            onClick={onSaveEdit}
-            disabled={isSaving}
-            className="flex-1 sm:flex-none px-6 h-9 text-sm font-medium gap-2 min-w-32 bg-gray-900 text-white hover:bg-gray-800 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-all duration-150 flex items-center justify-center"
-          >
-            {isSaving ? (
-              <>
-                <Loader2 className="size-4 animate-spin" />
-                <span>{t('common:states.saving')}</span>
-              </>
-            ) : (
-              <>
-                <Check className="size-4" />
-                <span>{t('common:actions.saveChanges')}</span>
-              </>
             )}
-          </button>
+          </FormField>
+          {addressField('shipping_city', t('fields.cityDelegation'))}
+          {addressField('shipping_phone', t('fields.deliveryPhone'), { phone: true, placeholder: t('fields.deliveryPhonePlaceholder') })}
+          {addressField('shipping_postcode', t('fields.postcode'))}
         </div>
-      </div>
+      </Section>
+
+      <Section title={t('common:fields.notes')} hint={t('edit.notesHint')}>
+        <FormField label={t('view.customerNote')} hint={t('edit.customerNoteHint')}>
+          {id => (
+            <Textarea
+              id={id}
+              rows={3}
+              value={editForm.customer_note ?? ''}
+              onChange={event => onChangeNote('customer', event.target.value)}
+              placeholder={t('edit.customerNotePlaceholder')}
+            />
+          )}
+        </FormField>
+        <FormField label={t('view.internalNote')} hint={t('edit.internalNoteHint')}>
+          {id => (
+            <Textarea
+              id={id}
+              rows={3}
+              value={editForm.internal_note ?? ''}
+              onChange={event => onChangeNote('internal', event.target.value)}
+              placeholder={t('edit.internalNotePlaceholder')}
+            />
+          )}
+        </FormField>
+      </Section>
     </div>
   );
 }
@@ -2403,15 +1602,13 @@ function OrderEditMode({
 /** `false` keeps the dialog open; anything else closes it. */
 type DialogSubmitResult = void | boolean | Promise<void | boolean>;
 
-interface OrderDetailDialogProps {
+interface OrderDetailDialogProps extends Omit<OrderEditModeProps, 'editForm'> {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   order: OrderDetail | null;
   isDetailLoading: boolean;
   isEditMode: boolean;
   editForm: OrderEditRequest | null;
-  editProducts: ProductListItem[];
-  loadingEditProducts: boolean;
   packagingProducts: ProductListItem[];
   loadingPackagingProducts: boolean;
   savingEdit: boolean;
@@ -2435,14 +1632,7 @@ interface OrderDetailDialogProps {
   onPackageOrder: (id: number, items: Array<{ product_id: number; quantity: number }>, allowUpdate: boolean) => void;
   onUnpackageOrder: (id: number) => void;
   onEditModeChange: (enabled: boolean) => void;
-  onUpdateLine: (index: number, key: 'quantity' | 'unit_price', value: string) => void;
-  onUpdateLineProduct: (index: number, productId: string) => void;
-  onAddLine: () => void;
-  onRemoveLine: (index: number) => void;
   onSaveEdit: () => void;
-  onChangeDiscount: (field: 'type' | 'value', val: string) => void;
-  onChangeNote: (field: 'customer' | 'internal', val: string) => void;
-  onChangeBilling: (field: keyof OrderEditRequest, val: string) => void;
   onOpenLogs: () => void;
   /** Soft delete, called only after the user confirmed (with an optional reason). */
   onDelete: (reason: string) => unknown;
@@ -2475,10 +1665,12 @@ export function OrderDetailDialog({
   permissions,
 }: Readonly<OrderDetailDialogProps>) {
   const { t } = useTranslation(['orderDialogs', 'common']);
+  const isMobile = useIsMobile();
   const [delayDialogOpen, setDelayDialogOpen] = useState(false);
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [invoiceOpen, setInvoiceOpen] = useState(false);
+  const [clientInfoOpen, setClientInfoOpen] = useState(false);
   // Keep one shared action key for the whole popup. The global mutation flag
   // disables every conflicting control, while only the clicked action spins.
   const [activeAction, setActiveAction] = useState<string | null>(null);
@@ -2505,191 +1697,211 @@ export function OrderDetailDialog({
   // Seller billing data for the invoice (logo, Matricule Fiscale, footer…).
   const { data: invoiceCompany } = useCurrentCompany();
 
-  const title = order ? t('detail.title', { number: order.order_number }) : t('common:states.loading');
-  const desc = order?.external_order_id ? `WC #${order.external_order_id}` : undefined;
+  const isRunning = (name: string) => mutatingOrder && activeAction === name;
 
-  const footerActions = order && !isEditMode ? (
-    <div className="flex items-center gap-2 justify-end w-full flex-wrap">
-      {!order.is_deleted && permissions?.edit && (
-        <Button size="sm" variant="outline" className="gap-1.5 h-8 text-xs" onClick={() => onEditModeChange(true)}>
-          <Pencil className="size-3" /> {t('common:actions.edit')}
+  const step = order ? nextStepFor(order, permissions) : null;
+  const onStep = step && { confirm: onConfirmOrder, delivery: onSendDelivery, validatePos: onValidatePos }[step];
+  const nextStep = order && step && onStep && (
+    <Button
+      icon={NEXT_STEPS[step].icon}
+      loading={isRunning(step)}
+      disabled={mutatingOrder}
+      onClick={() => runOrderAction(step, () => onStep(order.id))}
+      className="max-sm:min-w-full"
+    >
+      {t(NEXT_STEPS[step].labelKey)}
+    </Button>
+  );
+
+  const viewFooter = order && (
+    <>
+      {!order.is_deleted && permissions?.delete && (
+        <Button
+          variant="ghost"
+          icon={Trash2}
+          loading={isRunning('delete')}
+          disabled={mutatingOrder}
+          onClick={() => setDeleteConfirmOpen(true)}
+          className="text-destructive hover:text-destructive sm:mr-auto"
+        >
+          {t('common:actions.delete')}
         </Button>
       )}
-      <Button size="sm" variant="outline" className="gap-1.5 h-8 text-xs" onClick={onOpenLogs}>
-        <History className="size-3" /> {t('detail.logs')}
-      </Button>
-      {order.invoice_number && permissions?.viewInvoice && (
-        <Button size="sm" variant="outline" className="gap-1.5 h-8 text-xs" onClick={() => setInvoiceOpen(true)}>
-          <FileText className="size-3" /> {t('detail.invoice')}
+      {order.is_deleted && permissions?.restore && (
+        <Button
+          variant="outline"
+          icon={Undo2}
+          loading={isRunning('restoreOrder')}
+          disabled={mutatingOrder}
+          onClick={() => runOrderAction('restoreOrder', onRestore)}
+        >
+          {t('detail.restore')}
         </Button>
+      )}
+      <Button variant="outline" icon={History} onClick={onOpenLogs}>{t('detail.logs')}</Button>
+      {order.invoice_number && permissions?.viewInvoice && (
+        <Button variant="outline" icon={FileText} onClick={() => setInvoiceOpen(true)}>{t('detail.invoice')}</Button>
       )}
       {!order.invoice_number && permissions?.editInvoice && onCreateInvoice && (
         <Button
-          size="sm"
           variant="outline"
-          className="gap-1.5 h-8 text-xs"
+          icon={FileText}
+          loading={isRunning('createInvoice')}
           disabled={mutatingOrder}
           onClick={() => runOrderAction('createInvoice', async () => {
             await onCreateInvoice();
             setInvoiceOpen(true);
           })}
         >
-          {mutatingOrder && activeAction === 'createInvoice'
-            ? <Loader2 className="size-3 animate-spin" />
-            : <FileText className="size-3" />}
           {t('detail.createInvoice')}
         </Button>
       )}
-      {order.is_deleted && permissions?.restore ? (
-        <Button size="sm" variant="outline" className="gap-1.5 h-8 text-xs text-emerald-700 border-emerald-200 hover:bg-emerald-50" onClick={() => runOrderAction('restoreOrder', onRestore)} disabled={mutatingOrder}>
-          {mutatingOrder && activeAction === 'restoreOrder' ? <Loader2 className="size-3 animate-spin" /> : <Undo2 className="size-3" />} {t('detail.restore')}
-        </Button>
-      ) : !order.is_deleted && permissions?.delete ? (
-        <Button size="sm" variant="outline" className="gap-1.5 h-8 text-xs text-red-600 border-red-200 hover:bg-red-50" onClick={() => setDeleteConfirmOpen(true)} disabled={mutatingOrder}>
-          {mutatingOrder && activeAction === 'delete' ? <Loader2 className="size-3 animate-spin" /> : <Trash2 className="size-3" />} {t('common:actions.delete')}
-        </Button>
-      ) : null}
-    </div>
-  ) : undefined;
+      {!order.is_deleted && permissions?.edit && (
+        <Button variant="outline" icon={Pencil} onClick={() => onEditModeChange(true)}>{t('common:actions.edit')}</Button>
+      )}
+      {/* On a phone the column with the actions is far below: the next step stays in reach. */}
+      {isMobile && nextStep}
+    </>
+  );
+
+  const editFooter = (
+    <>
+      <Button variant="outline" onClick={() => onEditModeChange(false)} disabled={savingEdit}>{t('common:actions.cancel')}</Button>
+      <Button icon={Check} loading={savingEdit} onClick={onSaveEdit}>{t('common:actions.saveChanges')}</Button>
+    </>
+  );
 
   return (
-    <ResponsiveSheet open={open} onOpenChange={onOpenChange} title={title} description={desc} wide footer={footerActions}>
-      {isDetailLoading && !order ? (
-        <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-3">
-            {Array.from({ length: 6 }).map((_, i) => (
-              <div key={i} className="space-y-1.5">
-                <Skeleton className="h-3 w-14" />
-                <Skeleton className="h-4 w-24" />
-              </div>
-            ))}
-          </div>
-          <Skeleton className="h-px w-full" />
-          <Skeleton className="h-20 w-full rounded-lg" />
-          <Skeleton className="h-20 w-full rounded-lg" />
-        </div>
-      ) : order ? (
-        <div className="space-y-5">
-          {/* Working-lock banner — shown when another user is handling this
-              order. The viewer is read-only until they take over (logged). */}
-          {!isLockOwner && (
-            <div className="flex flex-col gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-sm text-amber-900 sm:flex-row sm:items-center sm:justify-between">
-              <span className="flex items-center gap-2">
-                <Lock className="size-4 shrink-0" />
-                <span>
-                  <Trans
-                    t={t}
-                    i18nKey="detail.lockedBy"
-                    values={{ name: lockedByName || t('detail.anotherUser') }}
-                    components={{ b: <span className="font-semibold" /> }}
-                  />
-                </span>
-              </span>
-              {onTakeOver && (
-                <Button
-                  size="sm"
-                  className="shrink-0 gap-1.5 bg-amber-600 hover:bg-amber-700"
-                  onClick={onTakeOver}
-                >
-                  <Unlock className="size-3.5" /> {t('detail.takeOver')}
-                </Button>
-              )}
-            </div>
-          )}
-
-          {/* Deleted banner */}
-          {order.is_deleted && (
-            <div className="flex items-center gap-2 px-3 py-2.5 rounded-lg border border-red-200 bg-red-50 text-red-700 text-sm">
-              <AlertCircle className="size-4 flex-shrink-0" />
-              <span>{t('detail.softDeleted')}</span>
-            </div>
-          )}
-
-          {/* Phase D — canonical clean status + WooCommerce sync state strip. */}
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-xs font-medium text-muted-foreground">{t('common:fields.status')}</span>
+    <>
+      <AppDialog
+        open={open}
+        onOpenChange={onOpenChange}
+        size="xl"
+        busy={savingEdit || mutatingOrder}
+        title={order ? t('detail.title', { number: order.order_number }) : t('common:states.loading')}
+        description={order?.external_order_id ? `WC #${order.external_order_id}` : undefined}
+        badges={order && (
+          <>
             <OrderStatusBadge status={order.status} label={order.status_display} />
             <SyncStatusBadge status={order.sync_status} label={order.sync_status_display} />
+          </>
+        )}
+        footer={order && (isEditMode ? editFooter : viewFooter)}
+      >
+        {order ? (
+          <div className="space-y-4">
+            {/* Another user is handling this order: read-only until they take over (logged). */}
+            {!isLockOwner && (
+              <Notice
+                icon={Lock}
+                action={onTakeOver && (
+                  <Button size="sm" variant="outline" icon={Unlock} className="max-sm:h-10" onClick={onTakeOver}>
+                    {t('detail.takeOver')}
+                  </Button>
+                )}
+              >
+                <Trans
+                  t={t}
+                  i18nKey="detail.lockedBy"
+                  values={{ name: lockedByName || t('detail.anotherUser') }}
+                  components={{ b: <span className="font-semibold" /> }}
+                />
+              </Notice>
+            )}
+            {order.is_deleted && <Notice tone="danger" icon={Trash2}>{t('detail.softDeleted')}</Notice>}
             {order.sync_status === 'sync_failed' && order.sync_error_message && (
-              <span className="text-[11px] text-red-600 truncate max-w-[260px]" title={order.sync_error_message}>
-                {order.sync_error_message}
-              </span>
+              <Notice tone="danger">{order.sync_error_message}</Notice>
+            )}
+
+            {!isEditMode ? (
+              <OrderViewMode
+                order={order}
+                nextStep={!isMobile && nextStep}
+                onOpenClient={order.client_id ? () => setClientInfoOpen(true) : undefined}
+                onNotAnswered={() => onNotAnswered(order.id)}
+                onOpenDelay={() => setDelayDialogOpen(true)}
+                onRestoreDelayed={() => onRestoreDelayed(order.id)}
+                onOpenCancel={() => setCancelDialogOpen(true)}
+                onOpenSendPOS={() => onOpenSendPOS(order)}
+                onOpenMoveBack={onOpenMoveBack ? () => onOpenMoveBack(order) : undefined}
+                onProcessReturn={() => onProcessReturn(order.id)}
+                onPackageOrder={(items, allowUpdate) => onPackageOrder(order.id, items, allowUpdate)}
+                onUnpackageOrder={() => onUnpackageOrder(order.id)}
+                isLoading={mutatingOrder}
+                activeAction={activeAction}
+                onRunAction={runOrderAction}
+                permissions={permissions}
+                failedActionAttempts={failedActionAttempts}
+                packagingProducts={packagingProducts}
+                loadingPackagingProducts={loadingPackagingProducts}
+              />
+            ) : editForm && (
+              <OrderEditMode
+                editForm={editForm}
+                editProducts={editProducts}
+                loadingEditProducts={loadingEditProducts}
+                currency={order.currency}
+                disabled={savingEdit}
+                onUpdateLine={onUpdateLine}
+                onUpdateLineProduct={onUpdateLineProduct}
+                onAddLine={onAddLine}
+                onRemoveLine={onRemoveLine}
+                onChangeDiscount={onChangeDiscount}
+                onChangeNote={onChangeNote}
+                onChangeBilling={onChangeBilling}
+              />
             )}
           </div>
+        ) : isDetailLoading && (
+          <div className="space-y-4" aria-busy>
+            <Skeleton className="h-9 w-full" />
+            <Skeleton className="h-28 w-full rounded-lg" />
+            <Skeleton className="h-12 w-full rounded-lg" />
+            <Skeleton className="h-40 w-full rounded-lg" />
+          </div>
+        )}
+      </AppDialog>
 
-          {!isEditMode ? (
-            <OrderViewMode
-              order={order}
-              onConfirm={() => onConfirmOrder(order.id)}
-              onNotAnswered={() => onNotAnswered(order.id)}
-              onOpenDelay={() => setDelayDialogOpen(true)}
-              onRestoreDelayed={() => onRestoreDelayed(order.id)}
-              onOpenCancel={() => setCancelDialogOpen(true)}
-              onOpenSendPOS={() => onOpenSendPOS(order)}
-              onSendDelivery={() => onSendDelivery(order.id)}
-              onValidatePos={onValidatePos ? () => onValidatePos(order.id) : undefined}
-              onOpenMoveBack={onOpenMoveBack ? () => onOpenMoveBack(order) : undefined}
-              onProcessReturn={() => onProcessReturn(order.id)}
-              onPackageOrder={(items, allowUpdate) => onPackageOrder(order.id, items, allowUpdate)}
-              onUnpackageOrder={() => onUnpackageOrder(order.id)}
-              isLoading={mutatingOrder}
-              activeAction={activeAction}
-              onRunAction={runOrderAction}
-              permissions={permissions}
-              failedActionAttempts={failedActionAttempts}
-              packagingProducts={packagingProducts}
-              loadingPackagingProducts={loadingPackagingProducts}
-            />
-          ) : editForm ? (
-            <OrderEditMode
-              editForm={editForm}
-              editProducts={editProducts}
-              loadingEditProducts={loadingEditProducts}
-              currency={order.currency}
-              onUpdateLine={onUpdateLine}
-              onUpdateLineProduct={onUpdateLineProduct}
-              onAddLine={onAddLine}
-              onRemoveLine={onRemoveLine}
-              onSaveEdit={onSaveEdit}
-              onCancel={() => onEditModeChange(false)}
-              onChangeDiscount={onChangeDiscount}
-              onChangeNote={onChangeNote}
-              onChangeBilling={onChangeBilling}
-              isSaving={savingEdit}
-            />
-          ) : null}
-        </div>
-      ) : null}
-
-      {/* ── Delay Order Dialog ── */}
       {order && (
-        <DelayOrderDialog
-          open={delayDialogOpen}
-          onOpenChange={setDelayDialogOpen}
-          onSubmit={async (data) => {
-            const result = await onDelayOrder(order.id, data);
-            if (result !== false) setDelayDialogOpen(false);
-          }}
-          isLoading={mutatingOrder}
-        />
+        <>
+          <DelayOrderDialog
+            open={delayDialogOpen}
+            onOpenChange={setDelayDialogOpen}
+            onSubmit={async (data) => {
+              const result = await onDelayOrder(order.id, data);
+              if (result !== false) setDelayDialogOpen(false);
+            }}
+            isLoading={mutatingOrder}
+          />
+          <CancelOrderDialog
+            open={cancelDialogOpen}
+            onOpenChange={setCancelDialogOpen}
+            orderNumber={order.order_number}
+            warning={cancelWarningFor(order)}
+            onSubmit={async (data) => {
+              const result = await onCancelOrder(order.id, data);
+              if (result !== false) setCancelDialogOpen(false);
+            }}
+            isLoading={mutatingOrder}
+          />
+          {order.client_id && (
+            <ClientInfoDialog
+              clientId={order.client_id}
+              open={clientInfoOpen}
+              onOpenChange={setClientInfoOpen}
+              fallback={{
+                name: order.client_name,
+                email: order.client_email,
+                phone: order.client_phone,
+                points: order.client_points,
+                isBlocked: order.client_is_blocked,
+                returnCount: order.client_return_count,
+              }}
+            />
+          )}
+        </>
       )}
 
-      {/* ── Cancel Order Dialog ── */}
-      {order && (
-        <CancelOrderDialog
-          open={cancelDialogOpen}
-          onOpenChange={setCancelDialogOpen}
-          orderNumber={order.order_number}
-          warning={cancelWarningFor(order)}
-          onSubmit={async (data) => {
-            const result = await onCancelOrder(order.id, data);
-            if (result !== false) setCancelDialogOpen(false);
-          }}
-          isLoading={mutatingOrder}
-        />
-      )}
-
-      {/* ── Soft-delete confirmation ── */}
       <OrderDeleteDialog
         orderNumber={order?.order_number}
         open={deleteConfirmOpen && !!order}
@@ -2697,7 +1909,6 @@ export function OrderDetailDialog({
         onConfirm={(reason) => runOrderAction('delete', () => onDelete(reason))}
       />
 
-      {/* ── Invoice preview / print ── */}
       <InvoicePreviewDialog
         open={invoiceOpen}
         onOpenChange={setInvoiceOpen}
@@ -2705,13 +1916,16 @@ export function OrderDetailDialog({
         canEditInvoice={permissions?.editInvoice}
         onSaveInvoice={onUpdateInvoice}
       />
-    </ResponsiveSheet>
+    </>
   );
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════ */
-/* DELAY ORDER DIALOG                                                        */
+/* DELAY / CANCEL DIALOGS                                                    */
 /* ═══════════════════════════════════════════════════════════════════════════ */
+
+/** Shortest reason the server accepts. */
+const MIN_REASON_LENGTH = 3;
 
 interface DelayOrderDialogProps {
   open: boolean;
@@ -2722,101 +1936,85 @@ interface DelayOrderDialogProps {
 
 function DelayOrderDialog({ open, onOpenChange, onSubmit, isLoading }: Readonly<DelayOrderDialogProps>) {
   const { t } = useTranslation(['orderDialogs', 'common']);
-  const [delayDate, setDelayDate] = useState('');
-  const [delayReason, setDelayReason] = useState('');
+  const [date, setDate] = useState('');
+  const [reason, setReason] = useState('');
   const [note, setNote] = useState('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  // Errors appear once the user tries to submit, then follow what is typed.
+  const [submitted, setSubmitted] = useState(false);
 
-  // Reset form when dialog opens
   useEffect(() => {
     if (open) {
-      setDelayDate('');
-      setDelayReason('');
+      setDate('');
+      setReason('');
       setNote('');
-      setErrors({});
+      setSubmitted(false);
     }
   }, [open]);
 
-  const handleSubmit = () => {
-    const newErrors: Record<string, string> = {};
-    if (!delayDate) newErrors.delay_date = t('delay.dateRequired');
-    if (!delayReason.trim() || delayReason.trim().length < 3) newErrors.delay_reason = t('delay.reasonTooShort');
-    if (Object.keys(newErrors).length > 0) { setErrors(newErrors); return; }
-    onSubmit({ delay_date: delayDate, delay_reason: delayReason.trim(), note: note.trim() || undefined });
+  const dateMissing = !date;
+  const reasonTooShort = reason.trim().length < MIN_REASON_LENGTH;
+  const submit = () => {
+    setSubmitted(true);
+    if (dateMissing || reasonTooShort) return;
+    onSubmit({ delay_date: date, delay_reason: reason.trim(), note: note.trim() || undefined });
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-amber-700">
-            <CalendarClock className="size-5" /> {t('view.delayOrder')}
-          </DialogTitle>
-          <DialogDescription className="text-sm text-muted-foreground">
-            {t('delay.description')}
-          </DialogDescription>
-        </DialogHeader>
-        <div className="space-y-4 pt-2">
-          <div>
-            <Label className="text-xs font-semibold mb-1.5 block">{t('delay.dateLabel')}</Label>
+    <AppDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      size="sm"
+      busy={isLoading}
+      title={t('view.delayOrder')}
+      description={t('delay.description')}
+      footer={
+        <>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isLoading}>{t('common:actions.cancel')}</Button>
+          <Button icon={CalendarClock} loading={isLoading} onClick={submit}>{t('delay.submit')}</Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <FormField required label={t('delay.dateLabel')} error={submitted && dateMissing && t('delay.dateRequired')}>
+          {id => (
             <Input
+              id={id}
               type="date"
-              value={delayDate}
-              onChange={e => { setDelayDate(e.target.value); setErrors(p => ({ ...p, delay_date: '' })); }}
+              value={date}
+              onChange={event => setDate(event.target.value)}
               min={new Date().toISOString().split('T')[0]}
-              className={`h-9 ${errors.delay_date ? 'border-red-300 focus-visible:ring-red-200' : ''}`}
+              aria-invalid={submitted && dateMissing}
             />
-            {errors.delay_date && <p className="text-xs text-red-600 mt-1">{errors.delay_date}</p>}
-          </div>
-          <div>
-            <Label className="text-xs font-semibold mb-1.5 block">{t('delay.reasonLabel')}</Label>
+          )}
+        </FormField>
+        <FormField required label={t('delay.reasonLabel')} error={submitted && reasonTooShort && t('delay.reasonTooShort')}>
+          {id => (
             <Textarea
-              value={delayReason}
-              onChange={e => { setDelayReason(e.target.value); setErrors(p => ({ ...p, delay_reason: '' })); }}
+              id={id}
+              rows={3}
+              value={reason}
+              onChange={event => setReason(event.target.value)}
               placeholder={t('delay.reasonPlaceholder')}
-              className={`min-h-20 text-sm resize-none ${errors.delay_reason ? 'border-red-300 focus-visible:ring-red-200' : ''}`}
+              aria-invalid={submitted && reasonTooShort}
             />
-            {errors.delay_reason && <p className="text-xs text-red-600 mt-1">{errors.delay_reason}</p>}
-          </div>
-          <div>
-            <Label className="text-xs font-semibold mb-1.5 block">{t('delay.noteLabel')}</Label>
-            <Textarea
-              value={note}
-              onChange={e => setNote(e.target.value)}
-              placeholder={t('delay.notePlaceholder')}
-              className="min-h-16 text-sm resize-none"
-            />
-          </div>
-          <div className="flex gap-2 justify-end pt-2">
-            <Button variant="outline" size="sm" onClick={() => onOpenChange(false)} disabled={isLoading}>
-              {t('common:actions.cancel')}
-            </Button>
-            <Button
-              size="sm"
-              className="gap-1.5 bg-amber-600 hover:bg-amber-700"
-              onClick={handleSubmit}
-              disabled={isLoading}
-            >
-              {isLoading ? <Loader2 className="size-3.5 animate-spin" /> : <CalendarClock className="size-3.5" />}
-              {t('delay.submit')}
-            </Button>
-          </div>
-        </div>
-      </DialogContent>
-    </Dialog>
+          )}
+        </FormField>
+        <FormField label={t('delay.noteLabel')}>
+          {id => (
+            <Textarea id={id} rows={2} value={note} onChange={event => setNote(event.target.value)} placeholder={t('delay.notePlaceholder')} />
+          )}
+        </FormField>
+      </div>
+    </AppDialog>
   );
 }
-
-/* ═══════════════════════════════════════════════════════════════════════════ */
-/* CANCEL ORDER DIALOG                                                       */
-/* ═══════════════════════════════════════════════════════════════════════════ */
 
 interface CancelOrderDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSubmit: (data: { cancellation_reason: string; note?: string }) => void;
   isLoading?: boolean;
-  orderNumber?: string;
+  orderNumber: string;
   /** Extra consequence to read before cancelling (courier parcel, POS…). */
   warning?: string | null;
 }
@@ -2839,82 +2037,59 @@ function CancelOrderDialog({ open, onOpenChange, onSubmit, isLoading, orderNumbe
   const { t } = useTranslation('orderDialogs');
   const [reason, setReason] = useState('');
   const [note, setNote] = useState('');
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [submitted, setSubmitted] = useState(false);
 
   useEffect(() => {
     if (open) {
       setReason('');
       setNote('');
-      setErrors({});
+      setSubmitted(false);
     }
   }, [open]);
 
-  const handleSubmit = () => {
-    const newErrors: Record<string, string> = {};
-    if (!reason.trim() || reason.trim().length < 3) newErrors.reason = t('cancel.reasonTooShort');
-    if (Object.keys(newErrors).length > 0) { setErrors(newErrors); return; }
+  const reasonTooShort = reason.trim().length < MIN_REASON_LENGTH;
+  const submit = () => {
+    setSubmitted(true);
+    if (reasonTooShort) return;
     onSubmit({ cancellation_reason: reason.trim(), note: note.trim() || undefined });
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-red-700">
-            <Ban className="size-5" /> {orderNumber ? t('cancel.titleWithNumber', { number: orderNumber }) : t('cancel.title')}
-          </DialogTitle>
-          <DialogDescription className="text-sm text-muted-foreground">
-            {t('cancel.description')}
-          </DialogDescription>
-        </DialogHeader>
-        <div className="space-y-4 pt-2">
-          <div className="rounded-lg border border-red-200 bg-red-50 p-3">
-            <div className="flex items-start gap-2">
-              <AlertCircle className="size-4 text-red-600 flex-shrink-0 mt-0.5" />
-              <p className="text-xs text-red-700 leading-relaxed">
-                <Trans t={t} i18nKey="cancel.notice" components={{ b: <strong /> }} />
-              </p>
-            </div>
-            {warning && (
-              <p className="mt-2 border-t border-red-200 pt-2 text-xs font-medium text-red-800 leading-relaxed">{warning}</p>
-            )}
-          </div>
-          <div>
-            <Label className="text-xs font-semibold mb-1.5 block">{t('cancel.reasonLabel')}</Label>
+    <AppDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      size="sm"
+      busy={isLoading}
+      title={t('cancel.titleWithNumber', { number: orderNumber })}
+      description={t('cancel.description')}
+      footer={
+        <>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isLoading}>{t('cancel.keep')}</Button>
+          <Button variant="destructive" icon={Ban} loading={isLoading} onClick={submit}>{t('view.cancelOrder')}</Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        {warning && <Notice>{warning}</Notice>}
+        <FormField required label={t('cancel.reasonLabel')} error={submitted && reasonTooShort && t('cancel.reasonTooShort')}>
+          {id => (
             <Textarea
+              id={id}
+              rows={3}
               value={reason}
-              onChange={e => { setReason(e.target.value); setErrors(p => ({ ...p, reason: '' })); }}
+              onChange={event => setReason(event.target.value)}
               placeholder={t('cancel.reasonPlaceholder')}
-              className={`min-h-20 text-sm resize-none ${errors.reason ? 'border-red-300 focus-visible:ring-red-200' : ''}`}
+              aria-invalid={submitted && reasonTooShort}
             />
-            {errors.reason && <p className="text-xs text-red-600 mt-1">{errors.reason}</p>}
-          </div>
-          <div>
-            <Label className="text-xs font-semibold mb-1.5 block">{t('delay.noteLabel')}</Label>
-            <Textarea
-              value={note}
-              onChange={e => setNote(e.target.value)}
-              placeholder={t('cancel.notePlaceholder')}
-              className="min-h-16 text-sm resize-none"
-            />
-          </div>
-          <div className="flex gap-2 justify-end pt-2">
-            <Button variant="outline" size="sm" onClick={() => onOpenChange(false)} disabled={isLoading}>
-              {t('cancel.keep')}
-            </Button>
-            <Button
-              size="sm" variant="destructive"
-              className="gap-1.5"
-              onClick={handleSubmit}
-              disabled={isLoading}
-            >
-              {isLoading ? <Loader2 className="size-3.5 animate-spin" /> : <Ban className="size-3.5" />}
-              {t('view.cancelOrder')}
-            </Button>
-          </div>
-        </div>
-      </DialogContent>
-    </Dialog>
+          )}
+        </FormField>
+        <FormField label={t('delay.noteLabel')}>
+          {id => (
+            <Textarea id={id} rows={2} value={note} onChange={event => setNote(event.target.value)} placeholder={t('cancel.notePlaceholder')} />
+          )}
+        </FormField>
+      </div>
+    </AppDialog>
   );
 }
 
@@ -2931,6 +2106,8 @@ interface SendToPOSDialogProps {
   onChannelChange: (id: string) => void;
   onSubmit: () => void;
   isLoading?: boolean;
+  /** The destinations are still being fetched. */
+  loadingChannels?: boolean;
 }
 
 export function SendToPOSDialog({
@@ -2942,74 +2119,51 @@ export function SendToPOSDialog({
   onChannelChange,
   onSubmit,
   isLoading,
+  loadingChannels = false,
 }: Readonly<SendToPOSDialogProps>) {
   const { t } = useTranslation(['orderDialogs', 'common']);
   // Any active same-brand channel can be a POS pickup/checkout destination
   // (POS and WooCommerce alike) — the backend enforces brand + stock.
-  const sameBrandChannels = useMemo(
-    () => channels.filter(ch =>
-      ch.is_active &&
-      ch.brand === order?.brand
-    ),
-    [channels, order?.brand],
-  );
+  const destinations = channels.filter(ch => ch.is_active && ch.brand === order?.brand);
 
   return (
-    <ResponsiveSheet
+    <AppDialog
       open={open}
       onOpenChange={onOpenChange}
+      busy={isLoading}
       title={t('view.sendToPos')}
-      description={order
-        ? (order.brand_name
-            ? t('sendPos.descriptionBrand', { brand: order.brand_name, number: order.order_number })
-            : t('sendPos.description', { number: order.order_number }))
-        : undefined}
+      description={order && (order.brand_name
+        ? t('sendPos.descriptionBrand', { brand: order.brand_name, number: order.order_number })
+        : t('sendPos.description', { number: order.order_number }))}
       footer={
-        <div className="flex w-full justify-end gap-2">
-          <Button size="sm" variant="outline" onClick={() => onOpenChange(false)} disabled={isLoading}>
-            {t('common:actions.cancel')}
-          </Button>
-          <Button size="sm" onClick={onSubmit} disabled={isLoading || !selectedChannelId} className="gap-1.5">
-            {isLoading ? <Loader2 className="size-3.5 animate-spin" /> : <Store className="size-3.5" />}
+        <>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isLoading}>{t('common:actions.cancel')}</Button>
+          <Button icon={Store} loading={isLoading} onClick={onSubmit} disabled={isLoading || !selectedChannelId}>
             {t('common:actions.send')}
           </Button>
-        </div>
+        </>
       }
     >
       <div className="space-y-4">
-        <div className="rounded-lg border bg-muted/30 p-3 text-sm">
-          <p className="font-medium">{order?.order_number ?? t('sendPos.orderFallback')}</p>
-          <p className="text-xs text-muted-foreground">
-            {t('sendPos.explanation')}
-          </p>
-        </div>
-
-        {sameBrandChannels.length === 0 ? (
-          <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-            <div className="flex gap-2">
-              <ShieldAlert className="mt-0.5 size-4 shrink-0" />
-              <span>{t('sendPos.noChannel')}</span>
-            </div>
-          </div>
+        {!loadingChannels && destinations.length === 0 ? (
+          <Notice>{t('sendPos.noChannel')}</Notice>
         ) : (
-          <div className="space-y-2">
-            <Label className="text-xs font-medium">{t('sendPos.location')}</Label>
-            <Select value={selectedChannelId} onValueChange={onChannelChange}>
-              <SelectTrigger>
-                <SelectValue placeholder={t('sendPos.locationPlaceholder')} />
-              </SelectTrigger>
-              <SelectContent>
-                {sameBrandChannels.map(ch => (
-                  <SelectItem key={ch.id} value={String(ch.id)}>
-                    {ch.name}{ch.city ? ` - ${ch.city}` : ''}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
+          <FormField label={t('sendPos.location')}>
+            {id => (
+              <SearchSelect
+                id={id}
+                value={selectedChannelId}
+                onChange={onChannelChange}
+                options={destinations.map(ch => ({ value: String(ch.id), label: ch.name, hint: ch.city || undefined }))}
+                loading={loadingChannels}
+                placeholder={t('sendPos.locationPlaceholder')}
+              />
+            )}
+          </FormField>
         )}
+        <p className="text-sm text-muted-foreground">{t('sendPos.explanation')}</p>
       </div>
-    </ResponsiveSheet>
+    </AppDialog>
   );
 }
 
@@ -3047,55 +2201,45 @@ export function ReturnLookupDialog({
     window.setTimeout(() => inputRef.current?.focus(), 80);
   }, [open]);
 
-  const submit = useCallback((value = query) => {
-    const trimmed = value.trim();
-    if (!trimmed) return;
-    onSearch(trimmed);
-  }, [onSearch, query]);
+  const submit = (value: string) => {
+    const code = value.trim();
+    if (code) onSearch(code);
+  };
 
   return (
     <>
-      <ResponsiveSheet
+      <AppDialog
         open={open}
         onOpenChange={onOpenChange}
+        busy={isLoading}
         title={title ?? t('returnLookup.title')}
         description={description ?? t('returnLookup.description')}
         footer={
-          <div className="flex w-full justify-end gap-2">
-            <Button size="sm" variant="outline" onClick={() => onOpenChange(false)} disabled={isLoading}>
-              {t('common:actions.cancel')}
-            </Button>
-            <Button size="sm" onClick={() => submit()} disabled={isLoading || !query.trim()} className="gap-1.5">
-              {isLoading ? <Loader2 className="size-3.5 animate-spin" /> : <Search className="size-3.5" />}
+          <>
+            <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isLoading}>{t('common:actions.cancel')}</Button>
+            <Button icon={Search} loading={isLoading} onClick={() => submit(query)} disabled={isLoading || !query.trim()}>
               {t('returnLookup.find')}
             </Button>
-          </div>
+          </>
         }
       >
-        <div className="space-y-4">
-          <div className="space-y-2">
-            <Label className="text-xs font-medium">{t('returnLookup.label')}</Label>
+        <FormField label={t('returnLookup.label')} hint={t('returnLookup.hint')}>
+          {id => (
             <div className="flex gap-2">
               <Input
+                id={id}
                 ref={inputRef}
                 value={query}
-                onChange={e => setQuery(e.target.value)}
-                onKeyDown={e => {
-                  if (e.key === 'Enter') submit();
-                }}
+                onChange={event => setQuery(event.target.value)}
+                onKeyDown={event => { if (event.key === 'Enter') submit(query); }}
                 placeholder={placeholder ?? t('returnLookup.placeholder')}
-                className="font-mono"
+                autoComplete="off"
               />
-              <Button type="button" variant="outline" size="icon" onClick={() => setCameraOpen(true)}>
-                <ScanLine className="size-4" />
-              </Button>
+              <ScanButton onClick={() => setCameraOpen(true)} />
             </div>
-          </div>
-          <div className="rounded-lg border bg-muted/30 p-3 text-xs text-muted-foreground">
-            {t('returnLookup.hint')}
-          </div>
-        </div>
-      </ResponsiveSheet>
+          )}
+        </FormField>
+      </AppDialog>
 
       <POSCameraScanner
         open={cameraOpen}
@@ -3115,34 +2259,17 @@ export function ReturnLookupDialog({
 /* ═══════════════════════════════════════════════════════════════════════════ */
 
 /**
- * Per-item return disposition the operator chooses in the UI. Two simple options,
- * each mapping straight to a backend stock outcome:
- *   GOOD    → restock         (backend GOOD    → InventoryMovement RETURN_IN)
- *   DAMAGED → write-off/waste  (backend DAMAGED → InventoryMovement DAMAGE; never restocked)
+ * What the operator decides for each unit, as the backend expects it:
+ *   GOOD    → restock          (InventoryMovement RETURN_IN)
+ *   DAMAGED → write-off/waste  (InventoryMovement DAMAGE; never restocked)
  */
 type ReturnDisposition = 'GOOD' | 'DAMAGED';
 
-/** Backend stock condition accepted by process_return. */
-type BackendCondition = 'GOOD' | 'DAMAGED' | 'MISSING';
-
-const DISPOSITION_TO_BACKEND: Record<ReturnDisposition, BackendCondition> = {
-  GOOD: 'GOOD',
-  DAMAGED: 'DAMAGED',
-};
-
-/** Whether a chosen disposition puts the item back into available stock. */
-const DISPOSITION_RESTOCKS: Record<ReturnDisposition, boolean> = {
-  GOOD: true,
-  DAMAGED: false,
-};
-
 /** Translation keys (rendered with `t`), so the label follows the language. */
-const DISPOSITION_LABEL = {
-  GOOD: 'returns.dispositionGood',
-  DAMAGED: 'returns.dispositionDamaged',
-} as const satisfies Record<ReturnDisposition, string>;
-
-const DISPOSITION_OPTIONS: ReturnDisposition[] = ['GOOD', 'DAMAGED'];
+const DISPOSITIONS = [
+  { value: 'GOOD', labelKey: 'returns.dispositionGood', dot: 'bg-emerald-500' },
+  { value: 'DAMAGED', labelKey: 'returns.dispositionDamaged', dot: 'bg-red-500' },
+] as const satisfies readonly { value: ReturnDisposition; labelKey: string; dot: string }[];
 
 interface ReturnDialogProps {
   open: boolean;
@@ -3158,10 +2285,6 @@ interface ReturnDialogProps {
   errorMessage?: string | null;
 }
 
-function isPackReturnLine(line: OrderLine) {
-  return Boolean(line.is_pack || line.product_type === 'pack');
-}
-
 function unitKey(lineId: number, productId: number, unitIndex: number) {
   return `${lineId}:${productId}:${unitIndex}`;
 }
@@ -3175,7 +2298,6 @@ interface ReturnUnit {
   productBarcode?: string | null;
   unitIndex: number;
   totalQuantity: number;
-  fromPack: boolean;
 }
 
 /**
@@ -3185,7 +2307,7 @@ interface ReturnUnit {
  * separate Good/Damaged checks instead of one bulk decision.
  */
 function getReturnUnits(line: OrderLine): ReturnUnit[] {
-  if (isPackReturnLine(line)) {
+  if (isPackLine(line)) {
     return (line.pack_items_detail ?? []).flatMap(item => {
       const totalQuantity = item.quantity * line.quantity;
       return Array.from({ length: totalQuantity }, (_, unitIndex) => ({
@@ -3196,7 +2318,6 @@ function getReturnUnits(line: OrderLine): ReturnUnit[] {
         productBarcode: item.product_barcode,
         unitIndex,
         totalQuantity,
-        fromPack: true,
       }));
     });
   }
@@ -3209,150 +2330,110 @@ function getReturnUnits(line: OrderLine): ReturnUnit[] {
     productBarcode: line.barcode,
     unitIndex,
     totalQuantity: line.quantity,
-    fromPack: false,
   }));
 }
 
-function ReturnDispositionPicker({
-  value,
-  onChange,
-  disabled,
-  compact = false,
-}: Readonly<{
+function ReturnDispositionPicker({ value, onChange, disabled, label }: Readonly<{
   value: ReturnDisposition | undefined;
   onChange: (value: ReturnDisposition) => void;
   disabled?: boolean;
-  compact?: boolean;
+  /** The product it is about, for screen readers. */
+  label: string;
 }>) {
   const { t } = useTranslation('orderDialogs');
-  const restocks = value ? DISPOSITION_RESTOCKS[value] : null;
   return (
-    <div className="flex items-center gap-2 sm:flex-shrink-0">
-      <Select
-        value={value ?? ''}
-        onValueChange={v => onChange(v as ReturnDisposition)}
-        disabled={disabled}
+    <Select value={value ?? ''} onValueChange={next => onChange(next as ReturnDisposition)} disabled={disabled}>
+      <SelectTrigger
+        aria-label={label}
+        className={cn('w-full shrink-0 sm:w-60', !value && 'border-amber-500/60')}
       >
-        <SelectTrigger
-          className={`h-9 w-full text-xs ${compact ? 'sm:w-[190px]' : 'sm:w-[210px]'} ${
-            value ? '' : 'border-amber-400 text-amber-700 dark:text-amber-400'
-          }`}
-        >
-          <SelectValue placeholder={t('returns.selectCondition')} />
-        </SelectTrigger>
-        <SelectContent>
-          {DISPOSITION_OPTIONS.map(opt => (
-            <SelectItem key={opt} value={opt}>
-              <span className="flex items-center gap-2">
-                <span
-                  className={`size-1.5 rounded-full ${
-                    DISPOSITION_RESTOCKS[opt] ? 'bg-emerald-500' : 'bg-rose-500'
-                  }`}
-                  aria-hidden
-                />
-                {t(DISPOSITION_LABEL[opt])}
-              </span>
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      {value && (
-        <Badge
-          variant="outline"
-          className={`hidden shrink-0 gap-1 text-[10px] sm:inline-flex ${
-            restocks
-              ? 'border-emerald-300 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400'
-              : 'border-rose-300 bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-400'
-          }`}
-        >
-          {restocks ? <TrendingUp className="size-3" /> : <Ban className="size-3" />}
-          {restocks ? t('returns.stock') : t('returns.waste')}
-        </Badge>
-      )}
-    </div>
+        <SelectValue placeholder={t('returns.selectCondition')} />
+      </SelectTrigger>
+      <SelectContent>
+        {DISPOSITIONS.map(option => (
+          <SelectItem key={option.value} value={option.value}>
+            <span className={cn('size-1.5 rounded-full', option.dot)} aria-hidden />
+            {t(option.labelKey)}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   );
 }
 
 /** One order line inside the return popup, classified unit by unit. */
 function ReturnItemRow({
   line,
-  units,
   unitValues,
   onUnitChange,
   disabled,
 }: Readonly<{
   line: OrderLine;
-  units: ReturnUnit[];
   unitValues: Record<string, ReturnDisposition>;
   onUnitChange: (key: string, value: ReturnDisposition) => void;
   disabled?: boolean;
 }>) {
   const { t } = useTranslation('orderDialogs');
-  const isPack = isPackReturnLine(line);
+  const units = getReturnUnits(line);
+  const isPack = isPackLine(line);
   // A single-unit normal line keeps the compact inline picker; anything with
   // more than one unit (multi-qty lines and packs) is classified unit by unit.
   const perUnit = isPack || units.length > 1;
+  const pickerFor = (unit: ReturnUnit) => (
+    <ReturnDispositionPicker
+      label={unit.productName}
+      value={unitValues[unit.key]}
+      onChange={value => onUnitChange(unit.key, value)}
+      disabled={disabled}
+    />
+  );
+
   return (
-    <div className="p-3">
+    <li className="space-y-3 p-3">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
-        <div className="flex min-w-0 flex-1 items-center gap-3">
-          <ProductImage src={line.product_image} alt={line.product_name} size="md" />
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <p className="text-sm font-medium whitespace-normal break-words leading-snug">{line.product_name}</p>
-              {isPack && <Badge variant="secondary" className="text-[10px]">{t('productCard.pack')}</Badge>}
-            </div>
-            <p className="text-[11px] text-muted-foreground">
-              {t('shared.qty')} {line.quantity}{line.barcode ? ` · ${line.barcode}` : ''}
-            </p>
-          </div>
-        </div>
-        {!perUnit && units.length === 1 && (
-          <ReturnDispositionPicker
-            value={unitValues[units[0].key]}
-            onChange={v => onUnitChange(units[0].key, v)}
-            disabled={disabled}
-          />
-        )}
+        <ProductCell
+          image={line.product_image}
+          name={line.product_name}
+          badge={isPack && <Badge variant="secondary">{t('productCard.pack')}</Badge>}
+          detail={[`${t('shared.qty')} ${line.quantity}`, line.barcode].filter(Boolean).join(' · ')}
+        />
+        {!perUnit && units.length === 1 && pickerFor(units[0])}
       </div>
 
-      {isPack && units.length === 0 && (
-        <div className="mt-3 rounded border border-amber-300 bg-amber-50 p-2 text-xs text-amber-800">
-          {t('returns.packUnavailable')}
-        </div>
-      )}
+      {isPack && units.length === 0 && <Notice>{t('returns.packUnavailable')}</Notice>}
 
       {perUnit && units.length > 0 && (
-        <div className="mt-3 space-y-2 rounded-lg border bg-muted/20 p-2">
-          <p className="px-1 text-xs font-medium">
-            {isPack ? t('returns.classifyPack') : t('returns.classifyUnits')}
-          </p>
-          {units.map(unit => (
-            <div
-              key={unit.key}
-              className="flex flex-col gap-2 rounded-md border bg-background p-2 sm:flex-row sm:items-center"
-            >
-              <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                <ProductImage src={unit.productImage} alt={unit.productName} size="sm" />
-                <div className="min-w-0">
-                  <p className="truncate text-xs font-medium">{unit.productName}</p>
-                  <p className="text-[11px] text-muted-foreground">
-                    {t('returns.unit', { index: unit.unitIndex + 1, total: unit.totalQuantity })}
-                    {unit.productBarcode ? ` · ${unit.productBarcode}` : ''}
-                  </p>
-                </div>
-              </div>
-              <ReturnDispositionPicker
-                value={unitValues[unit.key]}
-                onChange={nextValue => onUnitChange(unit.key, nextValue)}
-                disabled={disabled}
-                compact
-              />
-            </div>
-          ))}
+        <div className="space-y-2 border-t pt-3 sm:ml-12">
+          <p className="text-xs text-muted-foreground">{isPack ? t('returns.classifyPack') : t('returns.classifyUnits')}</p>
+          <ul className="space-y-3 sm:space-y-2">
+            {units.map(unit => (
+              <li key={unit.key} className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
+                <ProductCell
+                  small
+                  image={unit.productImage}
+                  name={unit.productName}
+                  detail={[
+                    t('returns.unit', { index: unit.unitIndex + 1, total: unit.totalQuantity }),
+                    unit.productBarcode,
+                  ].filter(Boolean).join(' · ')}
+                />
+                {pickerFor(unit)}
+              </li>
+            ))}
+          </ul>
         </div>
       )}
-    </div>
+    </li>
+  );
+}
+
+/** One fact of the order summary: an icon and a few words. */
+function SummaryItem({ icon: Icon, children }: Readonly<{ icon: LucideIcon; children: ReactNode }>) {
+  return (
+    <span className="flex min-w-0 items-start gap-1.5">
+      <Icon className="mt-0.5 size-4 shrink-0" />
+      <span className="min-w-0 break-words">{children}</span>
+    </span>
   );
 }
 
@@ -3365,18 +2446,8 @@ function ReturnItemRow({
  */
 export function ReturnDialog({ open, onOpenChange, order, onSubmit, isLoading, errorMessage }: Readonly<ReturnDialogProps>) {
   const { t } = useTranslation(['orderDialogs', 'common']);
-  const customerLines = useMemo(
-    () => (order
-      ? (order.customer_lines ?? order.lines.filter(l => l.product_type !== 'packaging_item' && !l.is_deleted))
-      : []),
-    [order],
-  );
-  const packagingLines = useMemo(
-    () => (order
-      ? (order.packaging_lines ?? order.lines.filter(l => l.product_type === 'packaging_item' && !l.is_deleted))
-      : []),
-    [order],
-  );
+  const customerLines = useMemo(() => (order ? customerLinesOf(order) : []), [order]);
+  const packagingLines = useMemo(() => (order ? packagingLinesOf(order) : []), [order]);
   const allLines = useMemo(() => [...customerLines, ...packagingLines], [customerLines, packagingLines]);
 
   const [reason, setReason] = useState('');
@@ -3396,7 +2467,7 @@ export function ReturnDialog({ open, onOpenChange, order, onSubmit, isLoading, e
     setUnitDispositions(prev => ({ ...prev, [key]: value }));
   }, []);
 
-  const classificationSummary = useMemo(() => {
+  const counts = useMemo(() => {
     let pending = 0;
     let restock = 0;
     let waste = 0;
@@ -3410,20 +2481,13 @@ export function ReturnDialog({ open, onOpenChange, order, onSubmit, isLoading, e
       for (const unit of units) {
         const disposition = unitDispositions[unit.key];
         if (!disposition) pending += 1;
-        else if (DISPOSITION_RESTOCKS[disposition]) restock += 1;
+        else if (disposition === 'GOOD') restock += 1;
         else waste += 1;
       }
     }
     return { pending, restock, waste };
   }, [allLines, unitDispositions]);
-  const pendingCount = classificationSummary.pending;
-  const restockCount = classificationSummary.restock;
-  const wasteCount = classificationSummary.waste;
-  const allClassified = allLines.length > 0 && pendingCount === 0;
-
-  const channelName = order
-    ? (order.pos_validated_at && order.pos_sales_channel_name ? order.pos_sales_channel_name : order.sales_channel_name)
-    : '';
+  const allClassified = allLines.length > 0 && counts.pending === 0;
 
   const handleSubmit = useCallback(() => {
     if (!order) return;
@@ -3434,28 +2498,27 @@ export function ReturnDialog({ open, onOpenChange, order, onSubmit, isLoading, e
       const units = getReturnUnits(line);
       if (units.length === 0) return; // pack with no composition → can't classify
 
-      if (isPackReturnLine(line)) {
+      if (isPackLine(line)) {
         // Group identical pack-component units by (product, condition) so the
         // backend gets one quantity-bearing entry per outcome.
         const grouped = new Map<string, {
           product_id: number;
           quantity: number;
-          condition: BackendCondition;
+          condition: ReturnDisposition;
         }>();
         const componentBreakdown = new Map<number, { name: string; good: number; damaged: number }>();
         let hasDamagedUnit = false;
         for (const unit of units) {
           const disposition = unitDispositions[unit.key];
           if (!disposition) return;
-          const condition = DISPOSITION_TO_BACKEND[disposition];
-          const groupKey = `${unit.productId}:${condition}`;
+          const groupKey = `${unit.productId}:${disposition}`;
           const current = grouped.get(groupKey);
           if (current) current.quantity += 1;
-          else grouped.set(groupKey, { product_id: unit.productId, quantity: 1, condition });
-          const counts = componentBreakdown.get(unit.productId) ?? { name: unit.productName, good: 0, damaged: 0 };
-          if (disposition === 'GOOD') counts.good += 1;
-          else { counts.damaged += 1; hasDamagedUnit = true; }
-          componentBreakdown.set(unit.productId, counts);
+          else grouped.set(groupKey, { product_id: unit.productId, quantity: 1, condition: disposition });
+          const verdicts = componentBreakdown.get(unit.productId) ?? { name: unit.productName, good: 0, damaged: 0 };
+          if (disposition === 'GOOD') verdicts.good += 1;
+          else { verdicts.damaged += 1; hasDamagedUnit = true; }
+          componentBreakdown.set(unit.productId, verdicts);
         }
         lineConditions.push({
           line_id: line.id,
@@ -3464,7 +2527,7 @@ export function ReturnDialog({ open, onOpenChange, order, onSubmit, isLoading, e
         });
         breakdown.push(
           `${line.product_name}: ${Array.from(componentBreakdown.values())
-            .map(counts => `${counts.name} (${counts.good} good, ${counts.damaged} damaged)`)
+            .map(({ name, good, damaged }) => `${name} (${good} good, ${damaged} damaged)`)
             .join(', ')}`,
         );
         continue;
@@ -3511,181 +2574,106 @@ export function ReturnDialog({ open, onOpenChange, order, onSubmit, isLoading, e
     onSubmit({ returnReason, returnType: 'RETURNED', lineConditions });
   }, [order, allLines, unitDispositions, reason, onSubmit]);
 
+  const groups = [
+    { title: t('returns.orderItems'), lines: customerLines },
+    { title: t('returns.packagingItems'), lines: packagingLines },
+  ].filter(group => group.lines.length > 0);
+
   return (
-    <ResponsiveSheet
+    <AppDialog
       open={open}
       onOpenChange={onOpenChange}
-      wide
+      size="xl"
+      busy={isLoading}
       title={t('view.processReturn')}
       description={order ? t('returns.description', { number: order.order_number }) : undefined}
+      badges={order && <OrderStatusBadge status={order.status} label={order.status_display} />}
       footer={
-        <div className="flex w-full flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <span className="text-xs">
+        <>
+          <p className="mr-auto text-sm max-sm:w-full" role="status">
             {allLines.length === 0 ? (
               <span className="text-muted-foreground">{t('returns.noItemsShort')}</span>
-            ) : pendingCount > 0 ? (
-              <span className="font-medium text-amber-600 dark:text-amber-400">
-                {t('returns.pending', { count: pendingCount })}
-              </span>
+            ) : counts.pending > 0 ? (
+              <span className="font-medium text-amber-700 dark:text-amber-400">{t('returns.pending', { count: counts.pending })}</span>
             ) : (
-              <span className="text-muted-foreground">
-                <span className="font-medium text-emerald-600 dark:text-emerald-400">{t('returns.backToStock', { n: restockCount })}</span>
+              <span className="font-medium">
+                <span className="text-emerald-700 dark:text-emerald-400">{t('returns.backToStock', { n: counts.restock })}</span>
                 {' · '}
-                <span className="font-medium text-rose-600 dark:text-rose-400">{t('returns.wasteCount', { n: wasteCount })}</span>
+                <span className="text-red-700 dark:text-red-400">{t('returns.wasteCount', { n: counts.waste })}</span>
               </span>
             )}
-          </span>
-          <div className="flex justify-end gap-2">
-            <Button size="sm" variant="outline" onClick={() => onOpenChange(false)} disabled={isLoading}>
-              {t('common:actions.cancel')}
-            </Button>
-            <Button
-              size="sm"
-              onClick={handleSubmit}
-              disabled={isLoading || !allClassified}
-              className="gap-1.5"
-            >
-              {isLoading ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
-              {t('returns.save')}
-            </Button>
-          </div>
-        </div>
+          </p>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isLoading}>{t('common:actions.cancel')}</Button>
+          <Button icon={RotateCcw} loading={isLoading} onClick={handleSubmit} disabled={isLoading || !allClassified}>
+            {t('returns.save')}
+          </Button>
+        </>
       }
     >
-      <div className="space-y-4">
-        {/* ── Order summary ─────────────────────────────────────────────── */}
-        {order && (
-          <div className="rounded-lg border bg-muted/20 p-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="text-sm font-semibold">{order.order_number}</span>
-                <OrderStatusBadge status={order.status} label={order.status_display} />
-              </div>
-              <span className="text-sm font-semibold tabular-nums">
-                {order.total} {order.currency}
-              </span>
-            </div>
-            <div className="mt-2 grid grid-cols-1 gap-x-4 gap-y-1.5 text-xs text-muted-foreground sm:grid-cols-2">
-              {/* Delivery contact — what goes on the parcel, not the client record. */}
-              <span className="flex items-center gap-1.5 min-w-0">
-                <User className="size-3.5 shrink-0" />
-                <span className="truncate text-foreground">{order.delivery_name || t('customer.walkIn')}</span>
-              </span>
-              {order.delivery_phone && (
-                <span className="flex items-center gap-1.5 min-w-0">
-                  <Phone className="size-3.5 shrink-0" />
-                  <span className="truncate">{order.delivery_phone}</span>
-                </span>
-              )}
-              <span className="flex items-center gap-1.5 min-w-0">
-                <Store className="size-3.5 shrink-0" />
-                <span className="truncate">{channelName}</span>
-              </span>
-              <span className="flex items-center gap-1.5">
-                <Calendar className="size-3.5 shrink-0" />
-                {formatDate(order.created_at, { day: '2-digit', month: 'short', year: 'numeric' })}
-              </span>
-              <span className="flex items-center gap-1.5 min-w-0">
-                <CreditCard className="size-3.5 shrink-0" />
-                <span className="truncate">{order.payment_method || t('returns.paymentNa')}</span>
-              </span>
-              {order.client_return_count > 0 && (
-                <span className="flex items-center gap-1.5 text-amber-600 dark:text-amber-400">
-                  <AlertCircle className="size-3.5 shrink-0" />
-                  {t('returns.previousReturns', { count: order.client_return_count })}
-                </span>
-              )}
-            </div>
-          </div>
-        )}
-
+      <div className="space-y-5">
         {errorMessage && (
-          <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300">
-            <AlertCircle className="mt-0.5 size-4 shrink-0" />
-            <span className="min-w-0 break-words">
-              {t('returns.saveFailed', { error: errorMessage })}
-            </span>
+          <div role="alert">
+            <Notice tone="danger">{t('returns.saveFailed', { error: errorMessage })}</Notice>
           </div>
         )}
 
-        <div className="space-y-1.5">
-          <Label className="text-xs font-medium">{t('returns.reasonLabel')}</Label>
-          <Input
-            value={reason}
-            onChange={e => setReason(e.target.value)}
-            placeholder={t('returns.reasonPlaceholder')}
-            disabled={isLoading}
-            className="h-9"
-          />
-        </div>
-
-        <div className="rounded-lg border bg-muted/20 p-3 text-xs text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="size-2 rounded-full bg-emerald-500" aria-hidden />
-            <span><Trans t={t} i18nKey="returns.legendGood" components={{ b: <span className="font-medium text-foreground" /> }} /></span>
-          </span>
-          <span className="mx-2 hidden sm:inline">·</span>
-          <span className="mt-1 flex items-center gap-1.5 sm:mt-0 sm:inline-flex">
-            <span className="size-2 rounded-full bg-rose-500" aria-hidden />
-            <span><Trans t={t} i18nKey="returns.legendDamaged" components={{ b: <span className="font-medium text-foreground" /> }} /></span>
-          </span>
-        </div>
-
-        {allLines.length === 0 ? (
-          <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
-            {t('returns.noItems')}
+        {order && (
+          <div className="grid gap-x-4 gap-y-1.5 text-sm text-muted-foreground sm:grid-cols-2">
+            {/* Delivery contact — what goes on the parcel, not the client record. */}
+            <SummaryItem icon={User}>{order.delivery_name || t('customer.walkIn')}</SummaryItem>
+            {order.delivery_phone && <SummaryItem icon={Phone}>{order.delivery_phone}</SummaryItem>}
+            <SummaryItem icon={Store}>
+              {order.pos_validated_at && order.pos_sales_channel_name ? order.pos_sales_channel_name : order.sales_channel_name}
+            </SummaryItem>
+            <SummaryItem icon={CalendarClock}>{formatDate(order.created_at)}</SummaryItem>
+            <SummaryItem icon={CreditCard}>
+              <span className="font-medium text-foreground tabular-nums">{formatMoney(order.total, order.currency)}</span>
+              {' · '}{order.payment_method || t('returns.paymentNa')}
+            </SummaryItem>
+            {order.client_return_count > 0 && (
+              <SummaryItem icon={AlertTriangle}>{t('returns.previousReturns', { count: order.client_return_count })}</SummaryItem>
+            )}
           </div>
-        ) : (
-          <>
-            {/* ── Order items ─────────────────────────────────────────────── */}
-            {customerLines.length > 0 && (
-              <div className="space-y-2">
-                <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
-                  <Package className="size-3.5" />
-                  {t('returns.orderItems')}
-                  <Badge variant="secondary" className="text-[10px]">{customerLines.length}</Badge>
-                </div>
-                <div className="divide-y rounded-lg border">
-                  {customerLines.map(line => (
-                    <ReturnItemRow
-                      key={line.id}
-                      line={line}
-                      units={getReturnUnits(line)}
-                      unitValues={unitDispositions}
-                      onUnitChange={setUnitDisposition}
-                      disabled={isLoading}
-                    />
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* ── Packaging items ─────────────────────────────────────────── */}
-            {packagingLines.length > 0 && (
-              <div className="space-y-2">
-                <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
-                  <Package className="size-3.5" />
-                  {t('returns.packagingItems')}
-                  <Badge variant="secondary" className="text-[10px]">{packagingLines.length}</Badge>
-                </div>
-                <div className="divide-y rounded-lg border">
-                  {packagingLines.map(line => (
-                    <ReturnItemRow
-                      key={line.id}
-                      line={line}
-                      units={getReturnUnits(line)}
-                      unitValues={unitDispositions}
-                      onUnitChange={setUnitDisposition}
-                      disabled={isLoading}
-                    />
-                  ))}
-                </div>
-              </div>
-            )}
-          </>
         )}
+
+        <FormField label={t('returns.reasonLabel')}>
+          {id => (
+            <Input
+              id={id}
+              value={reason}
+              onChange={event => setReason(event.target.value)}
+              placeholder={t('returns.reasonPlaceholder')}
+              disabled={isLoading}
+            />
+          )}
+        </FormField>
+
+        <div className="space-y-1 text-sm text-muted-foreground">
+          {(['returns.legendGood', 'returns.legendDamaged'] as const).map(key => (
+            <p key={key}>
+              <Trans t={t} i18nKey={key} components={{ b: <span className="font-medium text-foreground" /> }} />
+            </p>
+          ))}
+        </div>
+
+        {groups.length === 0 && <EmptyBox>{t('returns.noItems')}</EmptyBox>}
+        {groups.map(group => (
+          <Section key={group.title} title={group.title} count={group.lines.length}>
+            <ul className="divide-y rounded-lg border">
+              {group.lines.map(line => (
+                <ReturnItemRow
+                  key={line.id}
+                  line={line}
+                  unitValues={unitDispositions}
+                  onUnitChange={setUnitDisposition}
+                  disabled={isLoading}
+                />
+              ))}
+            </ul>
+          </Section>
+        ))}
       </div>
-    </ResponsiveSheet>
+    </AppDialog>
   );
 }
 
@@ -3699,22 +2687,6 @@ interface CreateOrderDialogProps {
   channels: SalesChannel[];
   onSubmit: (payload: POSOrderCreateRequest) => void;
   isLoading?: boolean;
-}
-
-/** Labelled divider that groups the create-order form into clear sections. */
-function CreateSectionHeader({ icon: Icon, title, hint }: Readonly<{ icon: LucideIcon; title: string; hint?: string }>) {
-  return (
-    <div className="flex items-center gap-2 pt-1">
-      <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
-        <Icon className="size-3.5" />
-      </span>
-      <div className="min-w-0 flex-1">
-        <p className="text-xs font-semibold text-foreground">{title}</p>
-        {hint && <p className="text-[10px] leading-tight text-muted-foreground">{hint}</p>}
-      </div>
-      <div className="hidden h-px flex-1 bg-border sm:block" />
-    </div>
-  );
 }
 
 interface DraftLine {
@@ -3749,7 +2721,7 @@ export function CreateOrderDialog({
   const [loadingProducts, setLoadingProducts] = useState(false);
   const [lines, setLines] = useState<DraftLine[]>([]);
   const [scannerOpen, setScannerOpen] = useState(false);
-  const [scanFeedback, setScanFeedback] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+  const [scanFeedback, setScanFeedback] = useState<ScanResult | null>(null);
   const [client, setClient] = useState<Client | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'card' | 'bank'>('cash');
   const [orderStatus, setOrderStatus] = useState<'pending' | 'processing' | 'completed'>('processing');
@@ -3769,11 +2741,11 @@ export function CreateOrderDialog({
 
   // Distinct brands reachable through the (already tenant-scoped) channel list.
   const brandOptions = useMemo(() => {
-    const m = new Map<number, string>();
+    const brands = new Map<number, string>();
     activeChannels.forEach(c => {
-      if (c.brand != null && !m.has(c.brand)) m.set(c.brand, c.brand_name || t('create.brandFallback', { id: c.brand }));
+      if (c.brand != null && !brands.has(c.brand)) brands.set(c.brand, c.brand_name || t('create.brandFallback', { id: c.brand }));
     });
-    return Array.from(m, ([id, name]) => ({ id, name }));
+    return Array.from(brands, ([id, label]) => ({ value: String(id), label }));
   }, [activeChannels, t]);
   const multiBrand = brandOptions.length > 1;
 
@@ -3806,7 +2778,7 @@ export function CreateOrderDialog({
   useEffect(() => {
     if (!open) return;
     setBrandFilter(
-      activeBrandId && brandOptions.some(b => b.id === activeBrandId) ? String(activeBrandId) : '',
+      activeBrandId && brandOptions.some(b => b.value === String(activeBrandId)) ? String(activeBrandId) : '',
     );
     // brandOptions/activeBrandId are read once at open time on purpose.
   }, [open]);
@@ -3874,7 +2846,7 @@ export function CreateOrderDialog({
   const handleScan = useCallback((raw: string) => {
     const code = raw.trim();
     if (!code) return;
-    const match = products.find(p => p.barcode && p.barcode.toLowerCase() === code.toLowerCase());
+    const match = productByBarcode(products, code);
     if (!match) {
       setScanFeedback({ message: t('create.noMatch', { code }), type: 'error' });
       return;
@@ -3949,9 +2921,7 @@ export function CreateOrderDialog({
   // Discount preview — mirrors the server's authoritative recompute so the UI
   // total matches what the order will actually be saved with.
   const discountNum = parseFloat(discountValue) || 0;
-  const discountInvalid =
-    discountType !== 'NONE' &&
-    (discountNum < 0 || (discountType === 'PERCENTAGE' && discountNum > 100));
+  const discountInvalid = isDiscountInvalid(discountType, discountNum);
   const discountTotal = useMemo(() => {
     if (discountType === 'PERCENTAGE') {
       return Math.min(subtotal, subtotal * (Math.min(Math.max(discountNum, 0), 100) / 100));
@@ -4008,83 +2978,64 @@ export function CreateOrderDialog({
     orderStatus, orderSource, discountType, discountValue, deliveryFeeNum, discountInvalid, onSubmit,
   ]);
 
+  const productChoices = useMemo(() => productOptions(products), [products]);
+
   return (
     <>
-      <ResponsiveSheet
+      <AppDialog
         open={open}
         onOpenChange={onOpenChange}
-        wide
+        size="xl"
+        busy={isLoading}
         title={t('create.title')}
         description={t('create.description')}
         footer={
-          <div className="w-full space-y-2">
-            {!canSubmit && disabledReason && (
-              <p className="text-center text-[11px] text-amber-600 sm:text-left">
-                {disabledReason}
+          <>
+            <div className="mr-auto max-sm:w-full">
+              <p className="text-sm">
+                {t('common:fields.total')} <span className="font-semibold tabular-nums">{formatMoney(grandTotal)}</span>
               </p>
-            )}
-            <div className="flex w-full items-center justify-between gap-2">
-              <span className="text-sm font-semibold tabular-nums">{t('create.totalLine', { amount: grandTotal.toFixed(2) })}</span>
-              <div className="flex gap-2">
-                <Button size="sm" variant="outline" onClick={() => onOpenChange(false)} disabled={isLoading}>
-                  {t('common:actions.cancel')}
-                </Button>
-                <Button size="sm" onClick={handleSubmit} disabled={!canSubmit} className="gap-1.5">
-                  {isLoading ? <Loader2 className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
-                  {t('create.title')}
-                </Button>
-              </div>
+              {disabledReason && <p className="text-xs text-amber-700 dark:text-amber-400">{disabledReason}</p>}
             </div>
-          </div>
+            <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isLoading}>{t('common:actions.cancel')}</Button>
+            <Button icon={Plus} loading={isLoading} onClick={handleSubmit} disabled={!canSubmit}>{t('create.title')}</Button>
+          </>
         }
       >
-        <div className="space-y-4">
-          <CreateSectionHeader icon={Store} title={t('create.whereTitle')} hint={t('create.whereHint')} />
-          {multiBrand && (
-            <div className="space-y-1.5">
-              <Label className="text-xs font-medium">{t('common:fields.brand')}</Label>
-              <Select value={brandFilter} onValueChange={setBrandFilter} disabled={isLoading}>
-                <SelectTrigger className="h-9"><SelectValue placeholder={t('create.selectBrand')} /></SelectTrigger>
-                <SelectContent>
-                  {brandOptions.map(b => (
-                    <SelectItem key={b.id} value={String(b.id)}>{b.name}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <p className="text-[11px] text-muted-foreground">
-                {t('create.multiBrandHint')}
-              </p>
+        <div className={FORM_SECTIONS}>
+          <Section title={t('create.whereTitle')} hint={t('create.whereHint')}>
+            {activeChannels.length === 0 && <Notice>{t('create.noWcChannel')}</Notice>}
+            <div className="grid gap-3 sm:grid-cols-2">
+              {multiBrand && (
+                <FormField label={t('common:fields.brand')} hint={t('create.multiBrandHint')}>
+                  {id => (
+                    <SearchSelect
+                      id={id}
+                      value={brandFilter}
+                      onChange={setBrandFilter}
+                      options={brandOptions}
+                      placeholder={t('create.selectBrand')}
+                      disabled={isLoading}
+                    />
+                  )}
+                </FormField>
+              )}
+              <FormField label={t('common:fields.salesChannel')}>
+                {id => (
+                  <SearchSelect
+                    id={id}
+                    value={channelId}
+                    onChange={setChannelId}
+                    options={visibleChannels.map(c => ({ value: String(c.id), label: c.name, hint: c.brand_name || undefined }))}
+                    placeholder={multiBrand && !brandFilter ? t('create.selectBrandFirst') : t('create.selectChannel')}
+                    disabled={isLoading || (multiBrand && !brandFilter)}
+                  />
+                )}
+              </FormField>
             </div>
-          )}
+          </Section>
 
-          <div className="space-y-1.5">
-            <Label className="text-xs font-medium">{t('common:fields.salesChannel')}</Label>
-            <Select
-              value={channelId}
-              onValueChange={setChannelId}
-              disabled={isLoading || (multiBrand && !brandFilter)}
-            >
-              <SelectTrigger className="h-9">
-                <SelectValue placeholder={multiBrand && !brandFilter ? t('create.selectBrandFirst') : t('create.selectChannel')} />
-              </SelectTrigger>
-              <SelectContent>
-                {visibleChannels.map(c => (
-                  <SelectItem key={c.id} value={String(c.id)}>
-                    {c.name}{c.brand_name ? ` · ${c.brand_name}` : ''}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          {activeChannels.length === 0 && (
-            <div className="rounded-lg border border-dashed border-amber-300 bg-amber-50 p-4 text-center text-xs text-amber-800">
-              {t('create.noWcChannel')}
-            </div>
-          )}
-
-          <div className="space-y-2">
-            <CreateSectionHeader icon={User} title={t('create.customerTitle')} hint={t('create.customerHint')} />
+          <Section title={t('create.customerTitle')} hint={client ? t('create.customerHint') : t('create.customerHelp')}>
             <OrderClientSelector
               value={client}
               onChange={setClient}
@@ -4092,297 +3043,182 @@ export function CreateOrderDialog({
               brandId={brandId ?? null}
               disabled={isLoading}
             />
-            {!client && (
-              <p className="text-[11px] text-muted-foreground">
-                {t('create.customerHelp')}
+          </Section>
+
+          <Section title={t('create.productsTitle')} hint={t('create.productsHint')}>
+            {channelId ? (
+              <div className="space-y-1.5">
+                <div className="flex gap-2">
+                  <SearchSelect
+                    value=""
+                    onChange={addProduct}
+                    options={productChoices}
+                    loading={loadingProducts}
+                    placeholder={t('create.addProducts')}
+                    aria-label={t('create.addProducts')}
+                    disabled={isLoading}
+                  />
+                  <ScanButton onClick={() => setScannerOpen(true)} />
+                </div>
+                {!loadingProducts && (
+                  <p className="text-xs text-muted-foreground">{t('create.available', { n: products.length })}</p>
+                )}
+                <ScanFeedback result={scanFeedback} />
+              </div>
+            ) : (
+              <EmptyBox>{t('create.selectChannelToLoad')}</EmptyBox>
+            )}
+
+            {lines.length > 0 && (
+              <ul className="divide-y rounded-lg border">
+                {lines.map(l => {
+                  const promo = promoByProduct[l.product.id];
+                  return (
+                    <li key={l.product.id} className="flex flex-col gap-2 p-3 sm:flex-row sm:items-center sm:gap-3">
+                      <ProductCell
+                        image={l.product.image_url}
+                        name={l.product.name}
+                        badge={promo && (
+                          <Badge variant="outline" className={cn('border-transparent', STOCK_BADGE.in.cls)}>
+                            <Tag />
+                            {promo.discount_type.toLowerCase().includes('percent')
+                              ? `-${Number(promo.discount_value)}%`
+                              : formatMoney(-Number(promo.discount_value))}
+                            <span className="font-normal">· {t('create.promoWas', { price: formatMoney(promo.original_price) })}</span>
+                          </Badge>
+                        )}
+                        detail={l.product.barcode}
+                      />
+                      <div className="flex shrink-0 items-center gap-2">
+                        <Input
+                          type="number"
+                          inputMode="numeric"
+                          min={1}
+                          value={l.quantity}
+                          onChange={e => updateQty(l.product.id, parseInt(e.target.value, 10))}
+                          className="w-16 tabular-nums"
+                          aria-label={t('shared.quantityFor', { name: l.product.name })}
+                        />
+                        <Input
+                          type="number"
+                          inputMode="decimal"
+                          min={0}
+                          step="0.01"
+                          value={l.price}
+                          onChange={e => updatePrice(l.product.id, e.target.value)}
+                          className="w-28 tabular-nums"
+                          aria-label={t('create.unitPriceFor', { name: l.product.name })}
+                        />
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          icon={Trash2}
+                          className="max-sm:ml-auto"
+                          onClick={() => removeLine(l.product.id)}
+                          aria-label={t('create.removeFromOrder', { name: l.product.name })}
+                        />
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {promoLoading && lines.length > 0 && (
+              <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <Loader2 className="size-3 animate-spin" /> {t('create.checkingPromos')}
               </p>
             )}
-          </div>
+          </Section>
 
-          <CreateSectionHeader icon={Package} title={t('create.productsTitle')} hint={t('create.productsHint')} />
-          {channelId ? (
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <Label className="text-xs font-medium">{t('create.addProducts')}</Label>
-                <span className="text-[11px] text-muted-foreground">
-                  {loadingProducts ? t('common:states.loading') : t('create.available', { n: products.length })}
-                </span>
-              </div>
-              <div className="flex gap-2">
-                <div className="min-w-0 flex-1">
-                  <ProductSearchSelect
-                    products={products}
-                    value={null}
-                    onChange={addProduct}
-                    loading={loadingProducts}
-                    allowManual={false}
-                  />
-                </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon"
-                  onClick={() => setScannerOpen(true)}
-                  title={t('create.scanBarcode')}
-                >
-                  <ScanLine className="size-4" />
-                </Button>
-              </div>
-              {scanFeedback && (
-                <p className={`text-xs ${scanFeedback.type === 'success' ? 'text-emerald-600' : 'text-red-600'}`}>
-                  {scanFeedback.message}
-                </p>
-              )}
-            </div>
-          ) : (
-            <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
-              {t('create.selectChannelToLoad')}
-            </div>
-          )}
-
-          {promoLoading && lines.length > 0 && (
-            <p className="flex items-center gap-1 text-[11px] text-muted-foreground">
-              <Loader2 className="size-3 animate-spin" /> {t('create.checkingPromos')}
-            </p>
-          )}
-          {lines.length > 0 && (
-            <div className="divide-y rounded-lg border">
-              {lines.map(l => (
-                <div key={l.product.id} className="flex flex-wrap items-center gap-3 p-3">
-                  <ProductImage src={l.product.image_url} alt={l.product.name} size="md" />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium whitespace-normal break-words leading-snug">{l.product.name}</p>
-                    <p className="text-[11px] text-muted-foreground">{l.product.barcode || '—'}</p>
-                    {promoByProduct[l.product.id] && (
-                      <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
-                        <Tag className="size-2.5" />
-                        {promoByProduct[l.product.id].discount_type.toLowerCase().includes('percent')
-                          ? `-${Number(promoByProduct[l.product.id].discount_value)}%`
-                          : `-${Number(promoByProduct[l.product.id].discount_value).toFixed(2)} TND`}
-                        <span className="font-normal opacity-70">· {t('create.promoWas', { price: Number(promoByProduct[l.product.id].original_price).toFixed(2) })}</span>
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex w-full items-center justify-end gap-2 sm:w-auto">
-                    <Input
-                      type="number"
-                      inputMode="numeric"
-                      min={1}
-                      value={l.quantity}
-                      onChange={e => updateQty(l.product.id, parseInt(e.target.value, 10))}
-                      className="h-9 w-16 text-sm tabular-nums"
-                      aria-label={t('shared.quantityFor', { name: l.product.name })}
-                    />
-                    <Input
-                      type="number"
-                      inputMode="decimal"
-                      min={0}
-                      step="0.01"
-                      value={l.price}
-                      onChange={e => updatePrice(l.product.id, e.target.value)}
-                      className="h-9 w-24 text-sm tabular-nums"
-                      aria-label={t('create.unitPriceFor', { name: l.product.name })}
-                    />
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="size-9 shrink-0 text-red-600 hover:bg-red-50 hover:text-red-700"
-                      onClick={() => removeLine(l.product.id)}
-                      aria-label={t('create.removeFromOrder', { name: l.product.name })}
-                      title={t('create.removeItem')}
-                    >
-                      <Trash2 className="size-4" />
-                    </Button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          <CreateSectionHeader icon={CreditCard} title={t('create.detailsTitle')} hint={t('create.detailsHint')} />
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label className="text-xs font-medium">{t('create.paymentMethod')}</Label>
-              <Select value={paymentMethod} onValueChange={v => setPaymentMethod(v as typeof paymentMethod)} disabled={isLoading}>
-                <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="cash">{t('create.payCash')}</SelectItem>
-                  <SelectItem value="card">{t('create.payCard')}</SelectItem>
-                  <SelectItem value="bank">{t('create.payBank')}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1.5">
-              <Label className="text-xs font-medium">{t('common:fields.status')}</Label>
-              <Select value={orderStatus} onValueChange={v => setOrderStatus(v as typeof orderStatus)} disabled={isLoading}>
-                <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="processing">{t('create.statusProcessing')}</SelectItem>
-                  <SelectItem value="pending">{t('create.statusPending')}</SelectItem>
-                  <SelectItem value="completed">{t('create.statusCompleted')}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <Label className="text-xs font-medium">{t('create.sourceLabel')}</Label>
-            <Select
-              value={orderSource || 'none'}
-              onValueChange={v => setOrderSource(v === 'none' ? '' : (v as OrderSocialSource))}
-              disabled={isLoading}
-            >
-              <SelectTrigger className="h-9">
-                <SelectValue placeholder={t('create.sourcePlaceholder')} />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="none">{t('create.sourceNone')}</SelectItem>
-                {ORDER_SOCIAL_SOURCES.map(s => (
-                  <SelectItem key={s.value} value={s.value}>{s.value === 'other' ? t('create.sourceOther') : s.label}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="space-y-1.5">
-            <Label className="text-xs font-medium">{t('create.customerNoteLabel')}</Label>
-            <Textarea
-              value={customerNote}
-              onChange={e => setCustomerNote(e.target.value)}
-              rows={2}
-              placeholder={t('create.customerNotePlaceholder')}
-            />
-          </div>
-
-          {/* Discount + live totals — only meaningful once items exist. The
-              preview mirrors the server's recompute; the backend remains the
-              source of truth for the saved figures. */}
-          {lines.length > 0 && (
-            <>
-            <CreateSectionHeader icon={Percent} title={t('create.totalsTitle')} hint={t('create.totalsHint')} />
-            <div className="space-y-3">
-              {/* Discount */}
-              <div className="space-y-3 rounded-xl border p-3">
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <div className="space-y-1.5">
-                    <Label className="text-xs font-medium">{t('view.discount')}</Label>
-                    <Select
-                      value={discountType}
-                      onValueChange={v => setDiscountType(v as OrderDiscountType)}
-                      disabled={isLoading}
-                    >
-                      <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="NONE">{t('edit.noDiscount')}</SelectItem>
-                        <SelectItem value="FIXED">{t('create.fixedTnd')}</SelectItem>
-                        <SelectItem value="PERCENTAGE">{t('edit.percentage')}</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  {discountType !== 'NONE' && (
-                    <div className="space-y-1.5">
-                      <Label className="text-xs font-medium">
-                        {discountType === 'PERCENTAGE' ? t('create.percentRange') : t('create.amountTnd')}
-                      </Label>
-                      <Input
-                        type="number"
-                        min={0}
-                        max={discountType === 'PERCENTAGE' ? 100 : undefined}
-                        step="0.01"
-                        value={discountValue}
-                        onChange={e => setDiscountValue(e.target.value)}
-                        className="h-9"
-                        placeholder={discountType === 'PERCENTAGE' ? t('create.percentExample') : t('create.amountExample')}
-                        aria-invalid={discountInvalid}
-                      />
-                    </div>
-                  )}
-                </div>
-                {discountInvalid && (
-                  <p className="text-xs text-red-600">
-                    {discountType === 'PERCENTAGE'
-                      ? t('create.percentInvalid')
-                      : t('create.amountNegative')}
-                  </p>
-                )}
-              </div>
-
-              {/* Delivery fee — a clear on/off row; the amount field reveals on enable. */}
-              <div className="rounded-xl border p-3">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-amber-100 text-amber-700">
-                      <Truck className="size-4" />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium leading-tight">{t('view.deliveryFee')}</p>
-                      <p className="text-[11px] leading-tight text-muted-foreground">
-                        {deliveryEnabled
-                          ? t('create.feeAdded', { amount: deliveryFeeNum.toFixed(2) })
-                          : t('create.noFee')}
-                      </p>
-                    </div>
-                  </div>
-                  <Switch
-                    checked={deliveryEnabled}
-                    onCheckedChange={c => setDeliveryEnabled(c === true)}
+          <Section title={t('create.detailsTitle')} hint={t('create.detailsHint')}>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <FormField label={t('create.paymentMethod')}>
+                {id => (
+                  <ChoiceSelect
+                    id={id}
+                    value={paymentMethod}
+                    onChange={setPaymentMethod}
+                    options={[
+                      { value: 'cash', label: t('create.payCash') },
+                      { value: 'card', label: t('create.payCard') },
+                      { value: 'bank', label: t('create.payBank') },
+                    ]}
                     disabled={isLoading}
-                    aria-label={t('create.addFeeAria')}
                   />
-                </div>
-                {deliveryEnabled && (
-                  <div className="mt-3 space-y-1.5 border-t pt-3">
-                    <Label htmlFor="delivery-fee-amount" className="text-xs font-medium">{t('create.deliveryAmount')}</Label>
-                    <div className="relative">
-                      <Input
-                        id="delivery-fee-amount"
-                        type="number"
-                        min={0}
-                        step="0.001"
-                        inputMode="decimal"
-                        value={deliveryFee}
-                        onChange={e => setDeliveryFee(e.target.value)}
-                        className="h-10 pr-14 text-right text-base font-semibold tabular-nums"
-                        placeholder="7.000"
-                        disabled={isLoading}
-                      />
-                      <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs font-medium text-muted-foreground">
-                        TND
-                      </span>
-                    </div>
-                  </div>
                 )}
-              </div>
-
-              {/* Live totals ledger — mirrors the server's authoritative recompute. */}
-              <div className="space-y-2 rounded-xl border bg-muted/40 p-3.5 text-sm">
-                <div className="flex justify-between text-muted-foreground">
-                  <span>{t('create.subtotalItems', { count: itemCount })}</span>
-                  <span className="tabular-nums">{subtotal.toFixed(2)} TND</span>
-                </div>
-                {discountTotal > 0 && (
-                  <div className="flex justify-between text-emerald-600">
-                    <span>{t('view.discount')}</span>
-                    <span className="tabular-nums">−{discountTotal.toFixed(2)} TND</span>
-                  </div>
+              </FormField>
+              <FormField label={t('common:fields.status')}>
+                {id => (
+                  <ChoiceSelect
+                    id={id}
+                    value={orderStatus}
+                    onChange={setOrderStatus}
+                    options={[
+                      { value: 'processing', label: t('create.statusProcessing') },
+                      { value: 'pending', label: t('create.statusPending') },
+                      { value: 'completed', label: t('create.statusCompleted') },
+                    ]}
+                    disabled={isLoading}
+                  />
                 )}
-                {deliveryEnabled && (
-                  <div className="flex items-center justify-between text-muted-foreground">
-                    <span className="flex items-center gap-1.5"><Truck className="size-3.5" /> {t('view.deliveryFee')}</span>
-                    <span className="tabular-nums">+{deliveryFeeNum.toFixed(2)} TND</span>
-                  </div>
-                )}
-                <div className="flex items-center justify-between border-t pt-2.5">
-                  <span className="text-base font-semibold">{t('common:fields.total')}</span>
-                  <span className="text-lg font-bold tabular-nums text-primary">{grandTotal.toFixed(2)} TND</span>
-                </div>
-              </div>
+              </FormField>
             </div>
-            </>
+            <FormField label={t('create.sourceLabel')}>
+              {id => (
+                <ChoiceSelect
+                  id={id}
+                  value={orderSource || 'none'}
+                  onChange={v => setOrderSource(v === 'none' ? '' : (v))}
+                  options={[
+                    { value: 'none', label: t('create.sourceNone') },
+                    ...ORDER_SOCIAL_SOURCES.map(s => ({ value: s.value, label: s.value === 'other' ? t('create.sourceOther') : s.label })),
+                  ]}
+                  disabled={isLoading}
+                />
+              )}
+            </FormField>
+            <FormField label={t('create.customerNoteLabel')}>
+              {id => (
+                <Textarea
+                  id={id}
+                  rows={2}
+                  value={customerNote}
+                  onChange={e => setCustomerNote(e.target.value)}
+                  placeholder={t('create.customerNotePlaceholder')}
+                />
+              )}
+            </FormField>
+          </Section>
+
+          {/* Only meaningful once items exist. The preview mirrors the server's
+              recompute; the backend remains the source of truth for the saved figures. */}
+          {lines.length > 0 && (
+            <Section title={t('create.totalsTitle')} hint={t('create.totalsHint')}>
+              <DiscountFields
+                type={discountType}
+                value={discountValue}
+                disabled={isLoading}
+                onTypeChange={setDiscountType}
+                onValueChange={setDiscountValue}
+              />
+              <DeliveryFeeField
+                enabled={deliveryEnabled}
+                amount={deliveryFee}
+                disabled={isLoading}
+                onEnabledChange={setDeliveryEnabled}
+                onAmountChange={setDeliveryFee}
+              />
+              <div className="space-y-2 rounded-lg bg-muted/40 p-3">
+                <AmountRow label={t('create.subtotalItems', { count: itemCount })} value={formatMoney(subtotal)} />
+                {discountTotal > 0 && <AmountRow label={t('view.discount')} value={formatMoney(-discountTotal)} />}
+                {deliveryEnabled && <AmountRow label={t('view.deliveryFee')} value={formatMoney(deliveryFeeNum)} />}
+                <AmountRow strong label={t('common:fields.total')} value={formatMoney(grandTotal)} />
+              </div>
+            </Section>
           )}
         </div>
-      </ResponsiveSheet>
+      </AppDialog>
 
       <POSCameraScanner
         open={scannerOpen}
@@ -4396,7 +3232,7 @@ export function CreateOrderDialog({
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════ */
-/* SYNC DIALOG                                                               */
+/* WOOCOMMERCE IMPORT                                                        */
 /* ═══════════════════════════════════════════════════════════════════════════ */
 
 interface SyncDialogProps {
@@ -4415,70 +3251,46 @@ export function SyncDialog({
   open, onOpenChange, channels, selectedChannel, onChannelChange,
   onPreview, onSyncAll, isPreviewing, isSyncing,
 }: Readonly<SyncDialogProps>) {
-  const { t } = useTranslation(['orderDialogs', 'common']);
+  const { t } = useTranslation('orderDialogs');
   const wcChannels = channels.filter(ch => ch.channel_type === 'WOOCOMMERCE');
-  const sel = wcChannels.find(c => String(c.id) === selectedChannel);
+  const storeUrl = wcChannels.find(c => String(c.id) === selectedChannel)?.wc_store_url;
 
   return (
-    <ResponsiveSheet open={open} onOpenChange={onOpenChange} title={t('sync.title')} description={t('sync.description')}>
-      <div className="space-y-4">
-        {wcChannels.length === 0 ? (
-          <div className="text-center py-10 space-y-2">
-            <Globe className="size-8 text-muted-foreground/30 mx-auto" />
-            <p className="text-sm font-medium">{t('sync.noChannels')}</p>
-            <p className="text-xs text-muted-foreground">{t('sync.noChannelsHint')}</p>
-          </div>
-        ) : (
-          <>
-            <div>
-              <Label className="text-xs font-medium mb-1.5 block">{t('sync.store')}</Label>
-              <Select value={selectedChannel} onValueChange={onChannelChange}>
-                <SelectTrigger className="h-9">
-                  <SelectValue placeholder={t('sync.selectStore')} />
-                </SelectTrigger>
-                <SelectContent>
-                  {wcChannels.map(ch => (
-                    <SelectItem key={ch.id} value={String(ch.id)}>
-                      {ch.name}
-                      <Badge variant="outline" className="ml-2 text-[10px]">{ch.brand_name}</Badge>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            {sel && (
-              <div className="flex items-center gap-3 p-3 rounded-lg border bg-muted/20">
-                <div className="size-8 rounded-md bg-violet-100 flex items-center justify-center flex-shrink-0">
-                  <Store className="size-4 text-violet-600" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-sm font-medium">{sel.name}</p>
-                  {sel.wc_store_url && <p className="text-xs text-muted-foreground truncate">{sel.wc_store_url}</p>}
-                </div>
-              </div>
-            )}
-
-            <div className="flex gap-2 pt-1">
-              <Button onClick={onPreview} disabled={isPreviewing || !selectedChannel} variant="outline" className="flex-1 gap-1.5 h-9">
-                <Eye className={`size-3.5 ${isPreviewing ? 'animate-pulse' : ''}`} />
-                {isPreviewing ? t('common:states.loading') : t('sync.preview')}
-              </Button>
-              <Button onClick={onSyncAll} disabled={isSyncing || !selectedChannel} className="flex-1 gap-1.5 h-9">
-                <RefreshCw className={`size-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-                {isSyncing ? t('sync.starting') : t('sync.syncLatest')}
-              </Button>
-            </div>
-          </>
-        )}
-      </div>
-    </ResponsiveSheet>
+    <AppDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      busy={isSyncing}
+      title={t('sync.title')}
+      description={t('sync.description')}
+      footer={wcChannels.length > 0 && (
+        <>
+          <Button variant="outline" icon={Eye} loading={isPreviewing} disabled={isPreviewing || !selectedChannel} onClick={onPreview}>
+            {t('sync.preview')}
+          </Button>
+          <Button icon={RefreshCw} loading={isSyncing} disabled={isSyncing || !selectedChannel} onClick={onSyncAll}>
+            {t('sync.syncLatest')}
+          </Button>
+        </>
+      )}
+    >
+      {wcChannels.length === 0 ? (
+        <ListMessage icon={Globe} title={t('sync.noChannels')} hint={t('sync.noChannelsHint')} />
+      ) : (
+        <FormField label={t('sync.store')} hint={storeUrl}>
+          {id => (
+            <SearchSelect
+              id={id}
+              value={selectedChannel}
+              onChange={onChannelChange}
+              options={wcChannels.map(ch => ({ value: String(ch.id), label: ch.name, hint: ch.brand_name || undefined }))}
+              placeholder={t('sync.selectStore')}
+            />
+          )}
+        </FormField>
+      )}
+    </AppDialog>
   );
 }
-
-/* ═══════════════════════════════════════════════════════════════════════════ */
-/* PREVIEW DIALOG                                                            */
-/* ═══════════════════════════════════════════════════════════════════════════ */
 
 interface PreviewDialogProps {
   open: boolean;
@@ -4501,115 +3313,94 @@ export function PreviewDialog({
   onSyncSelected, onSyncAll, isSyncingSelected, isPreviewing, onPageChange,
 }: Readonly<PreviewDialogProps>) {
   const { t } = useTranslation(['orderDialogs', 'common']);
-  const footer = data ? (
-    <div className="flex items-center gap-2 justify-between w-full">
-      <div className="flex gap-2">
-        <Button size="sm" onClick={onSyncSelected} disabled={isSyncingSelected || selectedIds.length === 0} className="gap-1.5 h-8 text-xs">
-          {isSyncingSelected ? <Loader2 className="size-3 animate-spin" /> : <Check className="size-3" />}
-          {t('preview.syncCount', { n: selectedIds.length })}
-        </Button>
-        <Button size="sm" onClick={onSyncAll} disabled={isSyncingSelected} variant="outline" className="gap-1.5 h-8 text-xs">
-          <RefreshCw className="size-3" /> {t('preview.backgroundSync')}
-        </Button>
-      </div>
-      <Button size="sm" variant="ghost" onClick={() => onOpenChange(false)} className="h-8 text-xs">{t('common:actions.close')}</Button>
-    </div>
-  ) : undefined;
+  const page = data?.page ?? 1;
+  const allSelected = !!data && data.orders.length > 0 && selectedIds.length === data.orders.length;
 
   return (
-    <ResponsiveSheet
-      open={open} onOpenChange={onOpenChange}
+    <AppDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      size="xl"
+      busy={isSyncingSelected}
       title={t('preview.title', { channel: data?.sales_channel_name ?? '' })}
-      description={t('preview.description')}
-      wide footer={footer}
+      description={data ? [
+        t('preview.shown', { n: data.total_count }),
+        t('preview.remote', { n: data.total_remote_count ?? data.total_count }),
+        t('preview.alreadyImported', { n: data.existing_count }),
+      ].join(' · ') : undefined}
+      footer={data && (
+        <>
+          <Button variant="outline" icon={RefreshCw} onClick={onSyncAll} disabled={isSyncingSelected}>
+            {t('preview.backgroundSync')}
+          </Button>
+          <Button icon={Check} loading={isSyncingSelected} onClick={onSyncSelected} disabled={isSyncingSelected || selectedIds.length === 0}>
+            {t('preview.syncCount', { n: selectedIds.length })}
+          </Button>
+        </>
+      )}
     >
       {data && (
-        <div className="space-y-4">
-          <div className="flex flex-wrap gap-2 text-xs">
-            <Badge variant="outline" className="gap-1"><Package className="size-3" /> {t('preview.shown', { n: data.total_count })}</Badge>
-            <Badge variant="outline" className="gap-1">{t('preview.remote', { n: data.total_remote_count ?? data.total_count })}</Badge>
-            <Badge className="gap-1 bg-emerald-600 hover:bg-emerald-600"><TrendingUp className="size-3" /> {t('preview.newOnPage', { n: data.new_count })}</Badge>
-            <Badge variant="secondary" className="gap-1"><Check className="size-3" /> {t('preview.alreadyImported', { n: data.existing_count })}</Badge>
-          </div>
-
-          <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-md bg-muted/40 border text-xs">
-            <div className="flex gap-1.5">
-              <Button size="sm" variant="outline" onClick={onSelectAll} className="h-6 text-[11px] px-2">{t('common:states.all')}</Button>
-              <Button size="sm" variant="outline" onClick={onDeselectAll} className="h-6 text-[11px] px-2">{t('common:states.none')}</Button>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="text-muted-foreground">{t('shared.selected', { count: selectedIds.length })}</span>
-              <div className="flex items-center gap-1">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => onPageChange?.(Math.max(1, (data.page ?? 1) - 1))}
-                  disabled={isPreviewing || !data.has_previous}
-                  className="h-6 px-2"
-                >
-                  <ChevronLeft className="size-3" />
-                </Button>
-                <span className="min-w-16 text-center text-[11px] text-muted-foreground">
-                  {data.page ?? 1}/{Math.max(1, data.total_pages ?? 1)}
-                </span>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => onPageChange?.((data.page ?? 1) + 1)}
-                  disabled={isPreviewing || !data.has_next}
-                  className="h-6 px-2"
-                >
-                  <ChevronRight className="size-3" />
-                </Button>
-              </div>
+        <div className="rounded-lg border" aria-busy={isPreviewing}>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 py-1 pr-1 pl-3">
+            <label className="flex min-h-9 cursor-pointer items-center gap-2.5 text-sm font-medium">
+              <Checkbox
+                checked={allSelected}
+                onCheckedChange={() => (allSelected ? onDeselectAll() : onSelectAll())}
+                disabled={data.orders.length === 0}
+              />
+              {selectedIds.length > 0 ? t('shared.selected', { count: selectedIds.length }) : t('common:actions.selectAll')}
+            </label>
+            <div className="flex items-center gap-1">
+              <Button
+                variant="ghost"
+                size="icon"
+                icon={ChevronLeft}
+                aria-label={t('common:pagination.previousPage')}
+                onClick={() => onPageChange?.(Math.max(1, page - 1))}
+                disabled={isPreviewing || !data.has_previous}
+              />
+              <span className="text-sm text-muted-foreground tabular-nums">
+                {t('common:pagination.pageOf', { page, pages: Math.max(1, data.total_pages ?? 1) })}
+              </span>
+              <Button
+                variant="ghost"
+                size="icon"
+                icon={ChevronRight}
+                aria-label={t('common:pagination.nextPage')}
+                onClick={() => onPageChange?.(page + 1)}
+                disabled={isPreviewing || !data.has_next}
+              />
             </div>
           </div>
 
-          <div className="rounded-lg border overflow-hidden">
-            <Table>
-              <TableHeader>
-                <TableRow className="hover:bg-transparent">
-                  <TableHead className="w-10 h-8">
-                    <Checkbox
-                      checked={selectedIds.length === data.orders.length && data.orders.length > 0}
-                      onCheckedChange={c => c ? onSelectAll() : onDeselectAll()}
-                    />
-                  </TableHead>
-                  <TableHead className="h-8 text-xs font-medium">{t('preview.order')}</TableHead>
-                  <TableHead className="h-8 text-xs font-medium">{t('create.customerTitle')}</TableHead>
-                  <TableHead className="h-8 text-xs font-medium hidden sm:table-cell">{t('common:fields.status')}</TableHead>
-                  <TableHead className="h-8 text-xs font-medium text-right">{t('common:fields.total')}</TableHead>
-                  <TableHead className="h-8 text-xs font-medium w-16">{t('common:fields.type')}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {data.orders.map(o => (
-                  <TableRow key={o.wc_id} className="hover:bg-muted/30 cursor-pointer" onClick={() => onToggleOrder(o.wc_id)}>
-                    <TableCell onClick={e => e.stopPropagation()}>
-                      <Checkbox checked={selectedIds.includes(o.wc_id)} onCheckedChange={() => onToggleOrder(o.wc_id)} />
-                    </TableCell>
-                    <TableCell className="font-mono text-xs">{o.order_number || o.wc_id}</TableCell>
-                    <TableCell>
-                      <p className="text-sm font-medium truncate max-w-[120px]">{o.customer_name || '—'}</p>
-                    </TableCell>
-                    <TableCell className="hidden sm:table-cell">
-                      <Badge variant="outline" className="text-[11px]">{o.status}</Badge>
-                    </TableCell>
-                    <TableCell className="text-right tabular-nums text-sm font-medium">{o.currency} {o.total}</TableCell>
-                    <TableCell>
-                      {o.exists_locally
-                        ? <Badge variant="secondary" className="text-[10px] gap-0.5"><RefreshCw className="size-2.5" /> {t('preview.update')}</Badge>
-                        : <Badge className="text-[10px] gap-0.5 bg-emerald-600 hover:bg-emerald-600"><Plus className="size-2.5" /> {t('preview.new')}</Badge>
-                      }
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
+          {isPreviewing ? <ListLoading /> : data.orders.length === 0 ? (
+            <ListMessage icon={SearchX} title={t('common:states.noResults')} />
+          ) : (
+            <ul className="divide-y">
+              {data.orders.map(o => (
+                <li key={o.wc_id}>
+                  <label className="flex cursor-pointer items-center gap-3 px-3 py-2.5 hover:bg-muted/50">
+                    <Checkbox checked={selectedIds.includes(o.wc_id)} onCheckedChange={() => onToggleOrder(o.wc_id)} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-medium break-words">{o.customer_name || '—'}</span>
+                      <span className="block text-xs text-muted-foreground tabular-nums">
+                        #{o.order_number || o.wc_id} · {humanizeCode(o.status)}
+                      </span>
+                    </span>
+                    <span className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-3">
+                      <span className="text-sm font-medium tabular-nums">{formatMoney(o.total, o.currency)}</span>
+                      <Badge variant={o.exists_locally ? 'secondary' : 'default'}>
+                        {o.exists_locally ? t('preview.update') : t('preview.new')}
+                      </Badge>
+                    </span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
-    </ResponsiveSheet>
+    </AppDialog>
   );
 }
 
@@ -4617,87 +3408,76 @@ export function PreviewDialog({
 /* LOGS DIALOG — Timeline layout                                             */
 /* ═══════════════════════════════════════════════════════════════════════════ */
 
-/** Visual tone palette for a log entry's icon chip + accents. */
-type LogTone = 'green' | 'blue' | 'indigo' | 'purple' | 'amber' | 'red' | 'slate' | 'sky';
+/** What an entry means at a glance: done, failed or cancelled, to watch, moved on, or routine. */
+type LogTone = 'success' | 'danger' | 'warning' | 'info' | 'neutral';
 
-const TONE_STYLES: Record<LogTone, { chip: string; icon: string }> = {
-  green:  { chip: 'bg-emerald-100 dark:bg-emerald-950/50', icon: 'text-emerald-600 dark:text-emerald-400' },
-  blue:   { chip: 'bg-blue-100 dark:bg-blue-950/50',       icon: 'text-blue-600 dark:text-blue-400' },
-  indigo: { chip: 'bg-indigo-100 dark:bg-indigo-950/50',   icon: 'text-indigo-600 dark:text-indigo-400' },
-  purple: { chip: 'bg-purple-100 dark:bg-purple-950/50',   icon: 'text-purple-600 dark:text-purple-400' },
-  amber:  { chip: 'bg-amber-100 dark:bg-amber-950/50',     icon: 'text-amber-600 dark:text-amber-400' },
-  red:    { chip: 'bg-red-100 dark:bg-red-950/50',         icon: 'text-red-600 dark:text-red-400' },
-  slate:  { chip: 'bg-slate-100 dark:bg-slate-800/60',     icon: 'text-slate-500 dark:text-slate-400' },
-  sky:    { chip: 'bg-sky-100 dark:bg-sky-950/50',         icon: 'text-sky-600 dark:text-sky-400' },
+const LOG_TONES: Record<LogTone, string> = {
+  success: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-400',
+  danger: 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-400',
+  warning: 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-400',
+  info: 'bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-400',
+  neutral: 'bg-muted text-muted-foreground',
 };
+
+interface LogChip { label: string; tone: LogTone; icon: LucideIcon }
 
 /** Per-action presentation: a friendly label (translation key), an icon and a tone. */
 const LOG_META = {
-  CREATED:                    { labelKey: 'logs.actions.created', tone: 'green',  icon: Plus },
-  UPDATED:                    { labelKey: 'logs.actions.updated', tone: 'blue',   icon: Pencil },
-  SOFT_DELETED:               { labelKey: 'logs.actions.softDeleted', tone: 'red',    icon: Trash2 },
-  RESTORED:                   { labelKey: 'logs.actions.restored', tone: 'green',  icon: Undo2 },
-  DISCOUNT_APPLIED:           { labelKey: 'logs.actions.discountApplied', tone: 'purple', icon: Percent },
-  STATUS_CHANGED:             { labelKey: 'logs.actions.statusChanged', tone: 'indigo', icon: RefreshCw },
-  WOOCOMMERCE_STATUS_CHANGED: { labelKey: 'logs.actions.woocommerceStatusChanged', tone: 'sky',    icon: Globe },
-  LOCAL_STATUS_CHANGED:       { labelKey: 'logs.actions.localStatusChanged', tone: 'indigo', icon: RefreshCw },
-  CONTACT_STATUS_CHANGED:     { labelKey: 'logs.actions.contactStatusChanged', tone: 'blue',   icon: Phone },
-  DELAY_DATE_CHANGED:         { labelKey: 'logs.actions.delayDateChanged', tone: 'amber',  icon: CalendarClock },
-  RETURN_EXCHANGE_CHANGED:    { labelKey: 'logs.actions.returnExchangeChanged', tone: 'amber',  icon: RotateCcw },
-  EDIT_LOCK_ACQUIRED:         { labelKey: 'logs.actions.editLockAcquired', tone: 'slate',  icon: Lock },
-  EDIT_LOCK_RELEASED:         { labelKey: 'logs.actions.editLockReleased', tone: 'slate',  icon: Unlock },
-  EDIT_LOCK_TAKEN_OVER:       { labelKey: 'logs.actions.editLockTakenOver', tone: 'amber',  icon: Lock },
-  OUTCOME_CONFIRMED:          { labelKey: 'logs.actions.outcomeConfirmed', tone: 'green',  icon: ThumbsUp },
-  OUTCOME_DELAYED:            { labelKey: 'logs.actions.outcomeDelayed', tone: 'amber',  icon: Clock },
-  OUTCOME_CANCELLED:          { labelKey: 'logs.actions.outcomeCancelled', tone: 'red',    icon: Ban },
-  SYNC_RECEIVED:              { labelKey: 'logs.actions.syncReceived', tone: 'sky',    icon: RefreshCw },
-  SYNC_FAILED:                { labelKey: 'logs.actions.syncFailed', tone: 'red',    icon: AlertTriangle },
-  DELIVERY_QUEUED:            { labelKey: 'logs.actions.deliveryQueued', tone: 'blue',   icon: Truck },
-  DELIVERY_SUBMITTED:         { labelKey: 'logs.actions.deliverySubmitted', tone: 'blue',   icon: Send },
-  DELIVERY_ACCEPTED:          { labelKey: 'logs.actions.deliveryAccepted', tone: 'green',  icon: CheckCircle },
-  DELIVERY_FAILED:            { labelKey: 'logs.actions.deliveryFailed', tone: 'red',    icon: XCircle },
-  DELIVERY_DELIVERED:         { labelKey: 'logs.actions.deliveryDelivered', tone: 'green',  icon: PackageCheck },
-  DELIVERY_RETURNED:          { labelKey: 'logs.actions.deliveryReturned', tone: 'amber',  icon: Undo2 },
-  SENT_TO_POS:                { labelKey: 'logs.actions.sentToPos', tone: 'blue',   icon: Store },
-  POS_VALIDATED:              { labelKey: 'logs.actions.posValidated', tone: 'green',  icon: CheckCircle },
-  RETURN_PROCESSED:           { labelKey: 'logs.actions.returnProcessed', tone: 'amber',  icon: RotateCcw },
-  STOCK_RESTORED:             { labelKey: 'logs.actions.stockRestored', tone: 'green',  icon: Boxes },
-  PACKAGED:                   { labelKey: 'logs.actions.packaged', tone: 'green',  icon: Package },
-  PACKAGING_UPDATED:          { labelKey: 'logs.actions.packagingUpdated', tone: 'blue',   icon: Package },
-  PACKAGING_REVERSED:         { labelKey: 'logs.actions.packagingReversed', tone: 'amber',  icon: Undo2 },
-  RETURN_TYPE_SET:            { labelKey: 'logs.actions.returnTypeSet', tone: 'amber',  icon: RotateCcw },
-  FINAL_OUTCOME_CHANGED:      { labelKey: 'logs.actions.finalOutcomeChanged', tone: 'indigo', icon: TrendingUp },
-  DAMAGED_STOCK_RECORDED:     { labelKey: 'logs.actions.damagedStockRecorded', tone: 'red',    icon: AlertTriangle },
-  REPLACEMENT_DEDUCTED:       { labelKey: 'logs.actions.replacementDeducted', tone: 'amber',  icon: Boxes },
-  WORKFLOW_STATUS_CHANGED:    { labelKey: 'logs.actions.workflowStatusChanged', tone: 'indigo', icon: RefreshCw },
-  AUTO_CANCELLED:             { labelKey: 'logs.actions.autoCancelled', tone: 'red',    icon: Ban },
-  POINTS_GRANTED:             { labelKey: 'logs.actions.pointsGranted', tone: 'purple', icon: Award },
-  POINTS_REVERSED:            { labelKey: 'logs.actions.pointsReversed', tone: 'amber',  icon: Award },
-  WC_PRODUCT_LINKED:          { labelKey: 'logs.actions.wcProductLinked', tone: 'sky',    icon: Link2 },
-  WC_PRODUCT_UNLINKED:        { labelKey: 'logs.actions.wcProductUnlinked', tone: 'slate',  icon: Unlink },
-  ORDER_STATUS_CHANGED:       { labelKey: 'logs.actions.orderStatusChanged', tone: 'indigo', icon: RefreshCw },
-  MANUAL_STATUS_OVERRIDE:     { labelKey: 'logs.actions.manualStatusOverride', tone: 'amber',  icon: ShieldAlert },
-  WC_CANCEL_SYNCED:           { labelKey: 'logs.actions.wcCancelSynced', tone: 'sky', icon: Globe },
-  WC_SYNC_RETRIED:            { labelKey: 'logs.actions.wcSyncRetried', tone: 'sky',    icon: RefreshCw },
+  CREATED:                    { labelKey: 'logs.actions.created', tone: 'success', icon: Plus },
+  UPDATED:                    { labelKey: 'logs.actions.updated', tone: 'info', icon: Pencil },
+  SOFT_DELETED:               { labelKey: 'logs.actions.softDeleted', tone: 'danger', icon: Trash2 },
+  RESTORED:                   { labelKey: 'logs.actions.restored', tone: 'success', icon: Undo2 },
+  DISCOUNT_APPLIED:           { labelKey: 'logs.actions.discountApplied', tone: 'neutral', icon: Percent },
+  STATUS_CHANGED:             { labelKey: 'logs.actions.statusChanged', tone: 'info', icon: RefreshCw },
+  WOOCOMMERCE_STATUS_CHANGED: { labelKey: 'logs.actions.woocommerceStatusChanged', tone: 'info', icon: Globe },
+  LOCAL_STATUS_CHANGED:       { labelKey: 'logs.actions.localStatusChanged', tone: 'info', icon: RefreshCw },
+  CONTACT_STATUS_CHANGED:     { labelKey: 'logs.actions.contactStatusChanged', tone: 'info', icon: Phone },
+  DELAY_DATE_CHANGED:         { labelKey: 'logs.actions.delayDateChanged', tone: 'warning', icon: CalendarClock },
+  RETURN_EXCHANGE_CHANGED:    { labelKey: 'logs.actions.returnExchangeChanged', tone: 'warning', icon: RotateCcw },
+  EDIT_LOCK_ACQUIRED:         { labelKey: 'logs.actions.editLockAcquired', tone: 'neutral', icon: Lock },
+  EDIT_LOCK_RELEASED:         { labelKey: 'logs.actions.editLockReleased', tone: 'neutral', icon: Unlock },
+  EDIT_LOCK_TAKEN_OVER:       { labelKey: 'logs.actions.editLockTakenOver', tone: 'warning', icon: Lock },
+  OUTCOME_CONFIRMED:          { labelKey: 'logs.actions.outcomeConfirmed', tone: 'success', icon: ThumbsUp },
+  OUTCOME_DELAYED:            { labelKey: 'logs.actions.outcomeDelayed', tone: 'warning', icon: Clock },
+  OUTCOME_CANCELLED:          { labelKey: 'logs.actions.outcomeCancelled', tone: 'danger', icon: Ban },
+  SYNC_RECEIVED:              { labelKey: 'logs.actions.syncReceived', tone: 'info', icon: RefreshCw },
+  SYNC_FAILED:                { labelKey: 'logs.actions.syncFailed', tone: 'danger', icon: AlertTriangle },
+  DELIVERY_QUEUED:            { labelKey: 'logs.actions.deliveryQueued', tone: 'info', icon: Truck },
+  DELIVERY_SUBMITTED:         { labelKey: 'logs.actions.deliverySubmitted', tone: 'info', icon: Send },
+  DELIVERY_ACCEPTED:          { labelKey: 'logs.actions.deliveryAccepted', tone: 'success', icon: CheckCircle },
+  DELIVERY_FAILED:            { labelKey: 'logs.actions.deliveryFailed', tone: 'danger', icon: XCircle },
+  DELIVERY_DELIVERED:         { labelKey: 'logs.actions.deliveryDelivered', tone: 'success', icon: PackageCheck },
+  DELIVERY_RETURNED:          { labelKey: 'logs.actions.deliveryReturned', tone: 'warning', icon: Undo2 },
+  SENT_TO_POS:                { labelKey: 'logs.actions.sentToPos', tone: 'info', icon: Store },
+  POS_VALIDATED:              { labelKey: 'logs.actions.posValidated', tone: 'success', icon: CheckCircle },
+  RETURN_PROCESSED:           { labelKey: 'logs.actions.returnProcessed', tone: 'warning', icon: RotateCcw },
+  STOCK_RESTORED:             { labelKey: 'logs.actions.stockRestored', tone: 'success', icon: Boxes },
+  PACKAGED:                   { labelKey: 'logs.actions.packaged', tone: 'success', icon: Package },
+  PACKAGING_UPDATED:          { labelKey: 'logs.actions.packagingUpdated', tone: 'info', icon: Package },
+  PACKAGING_REVERSED:         { labelKey: 'logs.actions.packagingReversed', tone: 'warning', icon: Undo2 },
+  RETURN_TYPE_SET:            { labelKey: 'logs.actions.returnTypeSet', tone: 'warning', icon: RotateCcw },
+  FINAL_OUTCOME_CHANGED:      { labelKey: 'logs.actions.finalOutcomeChanged', tone: 'info', icon: TrendingUp },
+  DAMAGED_STOCK_RECORDED:     { labelKey: 'logs.actions.damagedStockRecorded', tone: 'danger', icon: AlertTriangle },
+  REPLACEMENT_DEDUCTED:       { labelKey: 'logs.actions.replacementDeducted', tone: 'warning', icon: Boxes },
+  WORKFLOW_STATUS_CHANGED:    { labelKey: 'logs.actions.workflowStatusChanged', tone: 'info', icon: RefreshCw },
+  AUTO_CANCELLED:             { labelKey: 'logs.actions.autoCancelled', tone: 'danger', icon: Ban },
+  POINTS_GRANTED:             { labelKey: 'logs.actions.pointsGranted', tone: 'neutral', icon: Award },
+  POINTS_REVERSED:            { labelKey: 'logs.actions.pointsReversed', tone: 'warning', icon: Award },
+  WC_PRODUCT_LINKED:          { labelKey: 'logs.actions.wcProductLinked', tone: 'info', icon: Link2 },
+  WC_PRODUCT_UNLINKED:        { labelKey: 'logs.actions.wcProductUnlinked', tone: 'neutral', icon: Unlink },
+  ORDER_STATUS_CHANGED:       { labelKey: 'logs.actions.orderStatusChanged', tone: 'info', icon: RefreshCw },
+  MANUAL_STATUS_OVERRIDE:     { labelKey: 'logs.actions.manualStatusOverride', tone: 'warning', icon: ShieldAlert },
+  WC_CANCEL_SYNCED:           { labelKey: 'logs.actions.wcCancelSynced', tone: 'info', icon: Globe },
+  WC_SYNC_RETRIED:            { labelKey: 'logs.actions.wcSyncRetried', tone: 'info', icon: RefreshCw },
 } as const satisfies Record<string, { labelKey: string; tone: LogTone; icon: LucideIcon }>;
 
 type LogActionMeta = (typeof LOG_META)[keyof typeof LOG_META];
 
 /** Called at render time, so the label follows the current language. */
-function logMeta(action: string, fallbackLabel?: string): { label: string; tone: LogTone; icon: LucideIcon } {
+function logMeta(action: string, fallbackLabel?: string): LogChip {
   const meta = (LOG_META as Record<string, LogActionMeta | undefined>)[action];
   if (meta) return { label: i18n.t(`orderDialogs:${meta.labelKey}`), tone: meta.tone, icon: meta.icon };
-  return {
-    label: fallbackLabel || action.replace(/_/g, ' ').toLowerCase().replace(/^./, (c) => c.toUpperCase()),
-    tone: 'slate',
-    icon: History,
-  };
-}
-
-/** snake_case / kebab-case key → "Title case" label. */
-function humanizeKey(key: string): string {
-  const spaced = key.replace(/[_-]+/g, ' ').trim();
-  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+  return { label: fallbackLabel || humanizeCode(action.toLowerCase()), tone: 'neutral', icon: History };
 }
 
 /** Translated labels for the detail keys the server writes most often. */
@@ -4748,29 +3528,18 @@ const LOG_DETAIL_LABELS = {
 /** Detail key → label in the current language (unknown keys are humanized). */
 function logDetailLabel(key: string): string {
   const labelKey = (LOG_DETAIL_LABELS as Record<string, (typeof LOG_DETAIL_LABELS)[keyof typeof LOG_DETAIL_LABELS] | undefined>)[key];
-  return labelKey ? i18n.t(`orderDialogs:${labelKey}`) : humanizeKey(key);
-}
-
-/** Humanize a status-like token, but leave free text (with spaces) untouched. */
-function humanizeToken(value: string): string {
-  if (!value || value.includes(' ')) return value;
-  const spaced = value.replace(/[_-]+/g, ' ').trim();
-  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+  return labelKey ? i18n.t(`orderDialogs:${labelKey}`) : humanizeCode(key);
 }
 
 /** Render any JSON detail value as a compact, readable string. */
 function formatLogValue(value: unknown): string {
   if (value === null || value === undefined || value === '') return '—';
   if (typeof value === 'boolean') return value ? i18n.t('common:actions.yes') : i18n.t('common:actions.no');
-  if (typeof value === 'number') return String(value);
   if (typeof value === 'string') {
-    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) {
-      const d = new Date(value);
-      if (!Number.isNaN(d.getTime())) {
-        return formatDateTime(d, { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-      }
-    }
-    return humanizeToken(value);
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) return formatDateTime(value);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return formatDate(value);
+    // A status code reads better in words; free text, numbers and references stay as they are.
+    return /^[a-z]+([_-][a-z]+)*$/i.test(value) ? orderStatusLabel(value) : value;
   }
   if (Array.isArray(value)) {
     return value.length ? value.map((v) => formatLogValue(v)).join(', ') : '—';
@@ -4780,8 +3549,7 @@ function formatLogValue(value: unknown): string {
       .map(([k, v]) => `${logDetailLabel(k)}: ${formatLogValue(v)}`)
       .join(' · ');
   }
-  // Remaining primitives: bigint / symbol / function.
-  return typeof value === 'bigint' ? value.toString() : '—';
+  return typeof value === 'number' ? String(value) : '—';
 }
 
 /** Pairs of detail keys that represent a "before → after" transition (labels are translation keys). */
@@ -4805,13 +3573,13 @@ const LOG_TEXT_KEYS = new Set([
 ]);
 
 /** A clear WooCommerce sync-status pill for sync-related entries (or any entry whose details carry a sync_status). */
-function syncPillFor(log: OrderLogEntry): { label: string; tone: LogTone; icon: LucideIcon } | null {
+function syncPillFor(log: OrderLogEntry): LogChip | null {
   switch (log.action) {
-    case 'SYNC_RECEIVED':   return { label: i18n.t('orderDialogs:logs.actions.syncReceived'), tone: 'green', icon: CheckCircle };
-    case 'SYNC_FAILED':     return { label: i18n.t('orderDialogs:logs.actions.syncFailed'), tone: 'red', icon: XCircle };
-    case 'WC_CANCEL_SYNCED':return { label: i18n.t('orderDialogs:logs.pills.cancelPushed'), tone: 'sky', icon: Globe };
-    case 'WC_SYNC_RETRIED': return { label: i18n.t('orderDialogs:logs.pills.syncRetried'), tone: 'sky', icon: RefreshCw };
-    case 'WOOCOMMERCE_STATUS_CHANGED': return { label: i18n.t('orderDialogs:logs.pills.wcUpdated'), tone: 'sky', icon: Globe };
+    case 'SYNC_RECEIVED':   return { label: i18n.t('orderDialogs:logs.actions.syncReceived'), tone: 'success', icon: CheckCircle };
+    case 'SYNC_FAILED':     return { label: i18n.t('orderDialogs:logs.actions.syncFailed'), tone: 'danger', icon: XCircle };
+    case 'WC_CANCEL_SYNCED':return { label: i18n.t('orderDialogs:logs.pills.cancelPushed'), tone: 'info', icon: Globe };
+    case 'WC_SYNC_RETRIED': return { label: i18n.t('orderDialogs:logs.pills.syncRetried'), tone: 'info', icon: RefreshCw };
+    case 'WOOCOMMERCE_STATUS_CHANGED': return { label: i18n.t('orderDialogs:logs.pills.wcUpdated'), tone: 'info', icon: Globe };
     default: break;
   }
   // Reads the server's sync_status code (not display text), so this stays
@@ -4819,24 +3587,13 @@ function syncPillFor(log: OrderLogEntry): { label: string; tone: LogTone; icon: 
   const ss = log.details?.sync_status;
   if (typeof ss === 'string' && ss) {
     const norm = ss.toLowerCase();
-    if (norm.includes('fail')) return { label: i18n.t('orderDialogs:logs.actions.syncFailed'), tone: 'red', icon: XCircle };
-    if (norm.includes('pending') || norm.includes('queue')) return { label: i18n.t('orderDialogs:logs.pills.pending'), tone: 'amber', icon: Clock };
+    if (norm.includes('fail')) return { label: i18n.t('orderDialogs:logs.actions.syncFailed'), tone: 'danger', icon: XCircle };
+    if (norm.includes('pending') || norm.includes('queue')) return { label: i18n.t('orderDialogs:logs.pills.pending'), tone: 'warning', icon: Clock };
     if (norm.includes('sync') || norm.includes('success') || norm.includes('done') || norm.includes('complete')) {
-      return { label: i18n.t('orderDialogs:logs.pills.synced'), tone: 'green', icon: CheckCircle };
+      return { label: i18n.t('orderDialogs:logs.pills.synced'), tone: 'success', icon: CheckCircle };
     }
   }
   return null;
-}
-
-function SyncPill({ pill }: Readonly<{ pill: { label: string; tone: LogTone; icon: LucideIcon } }>) {
-  const t = TONE_STYLES[pill.tone];
-  const Icon = pill.icon;
-  return (
-    <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${t.chip} ${t.icon}`}>
-      <Icon className="size-3" />
-      {pill.label}
-    </span>
-  );
 }
 
 /** Human-readable rendering of a log entry's `details` blob (never raw JSON). */
@@ -4862,48 +3619,28 @@ function LogDetails({ details, hideKeys }: Readonly<{ details: Record<string, un
   if (transitions.length === 0 && rows.length === 0) return null;
 
   return (
-    <div className="mt-2 space-y-1.5 rounded-lg border bg-muted/40 px-2.5 py-2">
-      {transitions.map((tr) => (
-        <div key={`t-${tr.label}`} className="flex flex-wrap items-center gap-1.5 text-[11px]">
-          <span className="text-muted-foreground">{tr.label}</span>
-          <span className="rounded bg-background px-1.5 py-0.5 font-medium text-muted-foreground line-through decoration-muted-foreground/40">
-            {formatLogValue(tr.from)}
-          </span>
+    <div className="mt-2 space-y-1.5 rounded-lg bg-muted/50 px-3 py-2 text-xs">
+      {transitions.map(transition => (
+        <div key={transition.label} className="flex flex-wrap items-center gap-1.5">
+          <span className="text-muted-foreground">{transition.label}</span>
+          <span className="text-muted-foreground line-through">{formatLogValue(transition.from)}</span>
           <ArrowRight className="size-3 text-muted-foreground" />
-          <span className="rounded bg-primary/10 px-1.5 py-0.5 font-semibold text-foreground">
-            {formatLogValue(tr.to)}
-          </span>
+          <span className="font-semibold">{formatLogValue(transition.to)}</span>
         </div>
       ))}
-      {rows.map(([k, v]) => {
-        const asText = LOG_TEXT_KEYS.has(k) || (typeof v === 'string' && v.length > 36);
-        if (asText) {
-          return (
-            <div key={k} className="text-[11px]">
-              <span className="text-muted-foreground">{logDetailLabel(k)}</span>
-              <p className="mt-0.5 whitespace-pre-wrap break-words rounded bg-background px-2 py-1 text-foreground">
-                {formatLogValue(v)}
-              </p>
-            </div>
-          );
-        }
+      {rows.map(([key, value]) => {
+        const asText = LOG_TEXT_KEYS.has(key) || (typeof value === 'string' && value.length > 36);
         return (
-          <div key={k} className="flex items-start justify-between gap-3 text-[11px]">
-            <span className="shrink-0 text-muted-foreground">{logDetailLabel(k)}</span>
-            <span className="break-words text-right font-medium text-foreground">{formatLogValue(v)}</span>
+          <div key={key} className={asText ? undefined : 'flex items-start justify-between gap-3'}>
+            <span className="shrink-0 text-muted-foreground">{logDetailLabel(key)}</span>
+            <p className={cn('min-w-0 break-words', asText ? 'whitespace-pre-wrap' : 'text-right font-medium')}>
+              {formatLogValue(value)}
+            </p>
           </div>
         );
       })}
     </div>
   );
-}
-
-function formatLogTime(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return formatDateTime(d, {
-    day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
-  });
 }
 
 interface LogsDialogProps {
@@ -4917,108 +3654,84 @@ interface LogsDialogProps {
 export function LogsDialog({ open, onOpenChange, orderNumber, logs, isLoading }: Readonly<LogsDialogProps>) {
   const { t } = useTranslation('orderDialogs');
   return (
-    <ResponsiveSheet
+    <AppDialog
       open={open}
       onOpenChange={onOpenChange}
       title={t('logs.title', { number: orderNumber ?? '' })}
       description={t('logs.description')}
     >
-      {isLoading ? (
-        <div className="flex flex-col items-center justify-center gap-2 py-12">
-          <Loader2 className="size-5 animate-spin text-muted-foreground" />
-          <p className="text-xs text-muted-foreground">{t('logs.loading')}</p>
-        </div>
-      ) : logs.length === 0 ? (
-        <div className="space-y-2 py-12 text-center">
-          <History className="mx-auto size-6 text-muted-foreground/30" />
-          <p className="text-sm text-muted-foreground">{t('logs.empty')}</p>
-        </div>
+      {isLoading ? <ListLoading title={t('logs.loading')} /> : logs.length === 0 ? (
+        <ListMessage icon={History} title={t('logs.empty')} />
       ) : (
-        <div className="relative pl-1">
+        <div className="relative">
           {/* Spine that threads through the icon chips */}
-          <div className="absolute left-[15px] top-3 bottom-3 w-px bg-border" />
-
-          <div className="space-y-3">
-            {logs.map((log) => {
-              const meta = logMeta(log.action, log.action_display);
-              const tone = TONE_STYLES[meta.tone];
-              const Icon = meta.icon;
+          <div className="absolute top-3 bottom-3 left-3.5 w-px bg-border" />
+          <ul className="space-y-4">
+            {logs.map(log => {
+              const { label, tone, icon: Icon } = logMeta(log.action, log.action_display);
               const pill = syncPillFor(log);
-              // Avoid showing the sync_status key twice when the pill already conveys it.
-              const hideKeys = pill ? new Set(['sync_status']) : undefined;
               return (
-                <div key={log.id} className="relative flex gap-3">
-                  <div className={`relative z-10 flex size-7 shrink-0 items-center justify-center rounded-full ring-4 ring-background ${tone.chip}`}>
-                    <Icon className={`size-3.5 ${tone.icon}`} />
-                  </div>
-                  <div className="min-w-0 flex-1 pb-1">
+                <li key={log.id} className="relative flex gap-3">
+                  <span className={cn('z-10 flex size-7 shrink-0 items-center justify-center rounded-full ring-4 ring-background', LOG_TONES[tone])}>
+                    <Icon className="size-3.5" />
+                  </span>
+                  <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                      <span className="text-sm font-semibold leading-tight">{meta.label}</span>
-                      {pill && <SyncPill pill={pill} />}
+                      <span className="text-sm font-semibold">{label}</span>
+                      {pill && pill.label !== label && (
+                        <Badge variant="outline" className={cn('border-transparent', LOG_TONES[pill.tone])}>
+                          <pill.icon /> {pill.label}
+                        </Badge>
+                      )}
                     </div>
-                    <p className="mt-0.5 text-[11px] text-muted-foreground">
-                      {formatLogTime(log.created_at)}
-                      {' · '}
-                      <span className="font-medium text-foreground">{log.user_name || t('logs.system')}</span>
+                    <p className="text-xs text-muted-foreground">
+                      {formatDateTime(log.created_at)} · <span className="font-medium text-foreground">{log.user_name || t('logs.system')}</span>
                     </p>
-                    <LogDetails details={log.details} hideKeys={hideKeys} />
+                    {/* The pill already says what sync_status holds. */}
+                    <LogDetails details={log.details} hideKeys={pill ? new Set(['sync_status']) : undefined} />
                   </div>
-                </div>
+                </li>
               );
             })}
-          </div>
+          </ul>
         </div>
       )}
-    </ResponsiveSheet>
+    </AppDialog>
   );
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════ */
-/* MESSAGE ALERT                                                             */
+/* SYNC ERRORS                                                               */
 /* ═══════════════════════════════════════════════════════════════════════════ */
 
-interface MessageAlertProps {
+interface SyncErrorsDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  message: string;
-  type: 'success' | 'error' | 'warning';
-  details?: string[];
+  /** How many orders were created, updated and refused. */
+  summary: string;
+  /** One line per refused order. */
+  details: string[];
 }
 
-export function MessageAlert({ open, onOpenChange, message, type, details }: Readonly<MessageAlertProps>) {
-  const { t } = useTranslation('orderDialogs');
-  const theme = {
-    success: { ring: 'bg-emerald-100', icon: <CheckCircle className="size-5 text-emerald-600" />, title: t('message.success') },
-    error:   { ring: 'bg-red-100',     icon: <XCircle className="size-5 text-red-600" />,          title: t('message.error') },
-    warning: { ring: 'bg-amber-100',   icon: <AlertTriangle className="size-5 text-amber-600" />,  title: t('message.warning') },
-  }[type];
-  const hasDetails = !!details?.length;
+/** The list of refused orders is too long for a toast. */
+export function SyncErrorsDialog({ open, onOpenChange, summary, details }: Readonly<SyncErrorsDialogProps>) {
+  const { t } = useTranslation(['orderDialogs', 'common']);
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent className={hasDetails ? 'max-w-md' : 'max-w-xs'}>
-        <AlertDialogHeader className="text-center">
-          <div className={`size-10 rounded-full mx-auto mb-2 flex items-center justify-center ${theme.ring}`}>
-            {theme.icon}
-          </div>
-          <AlertDialogTitle className="text-sm font-semibold">{theme.title}</AlertDialogTitle>
-          <AlertDialogDescription className="text-sm">{message}</AlertDialogDescription>
-        </AlertDialogHeader>
-        {hasDetails && (
-          <div className="max-h-56 overflow-y-auto rounded-md border bg-muted/40 p-2 text-left">
-            <ul className="space-y-1.5">
-              {(details ?? []).map((d, i) => (
-                <li key={i} className="flex gap-2 text-xs text-red-700 dark:text-red-400">
-                  <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
-                  <span className="min-w-0 break-words">{d}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
+    <AppDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      size="sm"
+      title={t('sync.doneWithErrors')}
+      footer={<Button onClick={() => onOpenChange(false)}>{t('common:actions.close')}</Button>}
+    >
+      <div className="space-y-3">
+        <Notice>{summary}</Notice>
+        {details.length > 0 && (
+          <ul className="list-disc space-y-1.5 pl-5 text-sm break-words">
+            {details.map((detail, index) => <li key={index}>{detail}</li>)}
+          </ul>
         )}
-        <AlertDialogFooter className="justify-center sm:justify-center">
-          <AlertDialogAction onClick={() => onOpenChange(false)} className="min-w-[80px] h-8 text-sm">{t('channelStock.ok')}</AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+      </div>
+    </AppDialog>
   );
 }

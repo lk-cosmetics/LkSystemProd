@@ -120,24 +120,7 @@
     });
   }
 
-  export function useProduct(id: number) {
-    return useQuery({
-      queryKey: productsKeys.detail(id),
-      queryFn: () => productService.getProductById(id),
-      enabled: !!id,
-    });
-  }
-
-  export function usePackStock(productId: number, enabled = true) {
-    return useQuery({
-      queryKey: productsKeys.packStock(productId),
-      queryFn: () => productService.getPackStock(productId),
-      enabled: enabled && !!productId,
-      staleTime: 30 * 1000,
-    });
-  }
-
-  // ============================================================================
+      // ============================================================================
   // MUTATIONS
   // ============================================================================
 
@@ -152,19 +135,7 @@
     });
   }
 
-  export function useUpdateProduct() {
-    const queryClient = useQueryClient();
-    return useMutation({
-      mutationFn: ({ id, data, imageFile }: { id: number; data: UpdateProductRequest; imageFile?: File | null }) =>
-        productService.updateProduct(id, data, imageFile),
-      onSuccess: (_data, variables) => {
-        queryClient.invalidateQueries({ queryKey: productsKeys.detail(variables.id) });
-        queryClient.invalidateQueries({ queryKey: productsKeys.all });
-      },
-    });
-  }
-
-  export function usePartialUpdateProduct() {
+    export function usePartialUpdateProduct() {
     const queryClient = useQueryClient();
     return useMutation({
       mutationFn: ({ id, data, imageFile }: { id: number; data: Partial<UpdateProductRequest>; imageFile?: File | null }) =>

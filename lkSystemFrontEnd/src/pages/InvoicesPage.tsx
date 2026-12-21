@@ -1,607 +1,394 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  CalendarDays,
-  ChevronLeft,
-  ChevronRight,
-  Eye,
-  FileText,
-  Loader2,
-  RefreshCw,
-  Search,
-  SlidersHorizontal,
-  Trash2,
-} from 'lucide-react';
+/**
+ * The invoices of the company: those issued from orders and those written by
+ * hand. A row opens the invoice, ready to print.
+ */
+import { useCallback, useRef, useState } from 'react';
+import { FileText, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
-import { Trans } from '@/i18n/Trans';
+import { ChoiceSelect } from '@/components/common/ChoiceSelect';
+import { Page } from '@/components/common/Page';
+import { ConfirmDialog } from '@/components/common/ConfirmDialog';
+import { ListMessage } from '@/components/common/ListMessage';
+import { PageHeader } from '@/components/common/PageHeader';
+import { PageCheckbox, RowCheckbox } from '@/components/common/RowCheckbox';
+import { SelectionBar } from '@/components/common/SelectionBar';
+import { ServerList } from '@/components/common/ServerList';
+import { InvoicePreviewDialog, invoiceFromManual, invoiceFromOrder } from '@/components/invoice';
+import { ManualInvoiceDialog } from '@/components/invoice/ManualInvoiceDialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
-import { InvoicePreviewDialog, invoiceFromOrder } from '@/components/invoice';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { hasPermission } from '@/hooks/useAuth';
-import { useAuthStore } from '@/store/authStore';
+import { useBulkAction } from '@/hooks/useBulkAction';
+import { useDialog } from '@/hooks/useDialog';
+import type { RowSelection } from '@/hooks/useRowSelection';
+import { useServerList, type ListQuery } from '@/hooks/useServerList';
+import { formatDate } from '@/i18n/format';
+import { cn } from '@/lib/utils';
 import { companyService } from '@/services/company.service';
+import { invoiceService, type ManualInvoice } from '@/services/invoice.service';
 import {
   orderService,
-  type InvoiceMutationPayload,
   type InvoiceListItem,
   type InvoiceListParams,
-  type InvoiceSettings,
+  type InvoiceMutationPayload,
 } from '@/services/order.service';
+import { useAuthStore } from '@/store/authStore';
 import type { Company, OrderDetail } from '@/types';
-import { formatDate } from '@/i18n/format';
-import { buildPaginationItems } from './orderQueue';
+import { apiErrorMessage } from '@/utils/apiError';
+import { formatMoney } from '@/utils/money';
 
-const PAGE_SIZE = 20;
+type Ordering = NonNullable<InvoiceListParams['ordering']>;
 
-/** Invoice dates in the interface language (Tunis time). */
-const formatInvoiceDate = (value: string) =>
-  formatDate(value, { day: '2-digit', month: 'short', year: 'numeric' });
+/** In this order; labelled by `invoices:sort`. */
+const SORTS = [
+  ['-date', 'newest'],
+  ['date', 'oldest'],
+  ['-invoice_number', 'highestNumber'],
+  ['invoice_number', 'lowestNumber'],
+  ['-total', 'highestTotal'],
+  ['total', 'lowestTotal'],
+  ['client', 'clientAZ'],
+] as const satisfies readonly (readonly [Ordering, string])[];
 
-const formatMoney = (currency: string, value: string) =>
-  new Intl.NumberFormat('fr-TN', {
-    style: 'currency',
-    currency: currency || 'TND',
-    minimumFractionDigits: 3,
-  }).format(Number(value) || 0);
+/** An order and a manual invoice may have the same id: the manual ones count below zero. */
+const rowId = (row: InvoiceListItem) => (row.kind === 'MANUAL' ? -row.id : row.id);
 
-/** The server's ``detail`` message (already in the user's language), if any. */
-function apiDetail(error: unknown): string | undefined {
-  return (
-    error as { response?: { data?: { detail?: string } } }
-  ).response?.data?.detail;
-}
+const dateLabel = (value: string) => formatDate(value, { day: '2-digit', month: 'short', year: 'numeric' });
 
-function apiError(error: unknown, fallback: string) {
-  return apiDetail(error) ?? fallback;
-}
+/** What the preview shows: an invoice and the company that issued it. */
+type Opened =
+  | { kind: 'ORDER'; order: OrderDetail; company: Company }
+  | { kind: 'MANUAL'; invoice: ManualInvoice; company: Company };
 
 export default function InvoicesPage() {
   const { t } = useTranslation(['invoices', 'common']);
   const user = useAuthStore(state => state.user);
   const canEditNumbers = hasPermission(user, 'edit_invoice_numbers');
-  const companyCache = useRef(new Map<number, Company>());
+  const canWrite = hasPermission(user, 'manage_manual_invoices');
+  const canDelete = (row: InvoiceListItem) => (row.kind === 'MANUAL' ? canWrite : canEditNumbers);
 
-  const [rows, setRows] = useState<InvoiceListItem[]>([]);
-  const [settings, setSettings] = useState<InvoiceSettings | null>(null);
-  const [count, setCount] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [openingId, setOpeningId] = useState<number | null>(null);
-  // ``null`` = no error; ``detail`` = the server message, or ``null`` to show
-  // the generic text (translated at render, so it follows a language switch).
-  const [error, setError] = useState<{ detail: string | null } | null>(null);
-
-  const [search, setSearch] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
-  const [ordering, setOrdering] = useState<NonNullable<InvoiceListParams['ordering']>>('-date');
-  const [page, setPage] = useState(1);
-  const [pageJump, setPageJump] = useState('1');
+  const [ordering, setOrdering] = useState<Ordering>('-date');
+  const [nextNumber, setNextNumber] = useState<string | null>(null);
 
+  const fetchPage = useCallback((query: ListQuery) => {
+    // The next free number changes with the list: read both together.
+    orderService.getInvoiceSettings()
+      .then(settings => setNextNumber(settings.next_invoice_number))
+      .catch(() => setNextNumber(null));
+    return orderService.getInvoices({
+      page: query.page,
+      page_size: query.page_size,
+      ordering,
+      ...(query.search ? { search: query.search } : {}),
+      ...(dateFrom ? { date_from: dateFrom } : {}),
+      ...(dateTo ? { date_to: dateTo } : {}),
+    });
+  }, [dateFrom, dateTo, ordering]);
+  const list = useServerList('invoices', fetchPage, rowId);
+  const { rows, selection, paging, reload } = list;
+
+  const [opened, setOpened] = useState<Opened | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
-  const [selectedOrder, setSelectedOrder] = useState<OrderDetail | null>(null);
-  const [selectedCompany, setSelectedCompany] = useState<Company | null>(null);
+  const [openingId, setOpeningId] = useState<number | null>(null);
+  const form = useDialog<ManualInvoice | null>(null);
+  const deletion = useDialog<InvoiceListItem[]>([]);
+  const { busy, run } = useBulkAction();
 
-  const [deleteTarget, setDeleteTarget] = useState<InvoiceListItem | null>(null);
-  const [deleting, setDeleting] = useState(false);
+  const companies = useRef(new Map<number, Company>());
+  const companyOf = async (id: number) => {
+    const known = companies.current.get(id) ?? await companyService.getCompanyById(id);
+    companies.current.set(id, known);
+    return known;
+  };
 
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setDebouncedSearch(search.trim());
-      setPage(1);
-    }, 300);
-    return () => window.clearTimeout(timer);
-  }, [search]);
-
-  const loadInvoices = useCallback(async (quiet = false) => {
-    quiet ? setRefreshing(true) : setLoading(true);
-    setError(null);
-    try {
-      const [list, nextSettings] = await Promise.all([
-        orderService.getInvoices({
-          page,
-          page_size: PAGE_SIZE,
-          ordering,
-          ...(debouncedSearch ? { search: debouncedSearch } : {}),
-          ...(dateFrom ? { date_from: dateFrom } : {}),
-          ...(dateTo ? { date_to: dateTo } : {}),
-        }),
-        orderService.getInvoiceSettings(),
-      ]);
-      setRows(list.results);
-      setCount(list.count);
-      setSettings(nextSettings);
-    } catch (loadError) {
-      setError({ detail: apiDetail(loadError) ?? null });
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [dateFrom, dateTo, debouncedSearch, ordering, page]);
-
-  useEffect(() => {
-    void loadInvoices();
-  }, [loadInvoices]);
-
-  const totalPages = Math.max(1, Math.ceil(count / PAGE_SIZE));
-  const paginationItems = useMemo(
-    () => buildPaginationItems(page, totalPages),
-    [page, totalPages],
-  );
-
-  useEffect(() => {
-    if (page > totalPages) setPage(totalPages);
-    setPageJump(String(Math.min(page, totalPages)));
-  }, [page, totalPages]);
+  const preview = (next: Opened) => {
+    setOpened(next);
+    setPreviewOpen(true);
+  };
 
   const openInvoice = async (row: InvoiceListItem) => {
-    setOpeningId(row.id);
+    setOpeningId(rowId(row));
     try {
-      const order = await orderService.getById(row.id);
-      let company = companyCache.current.get(order.company) ?? null;
-      if (!company) {
-        company = await companyService.getCompanyById(order.company);
-        companyCache.current.set(order.company, company);
+      if (row.kind === 'MANUAL') {
+        const invoice = await invoiceService.getManual(row.id);
+        preview({ kind: 'MANUAL', invoice, company: await companyOf(invoice.company) });
+      } else {
+        const order = await orderService.getById(row.id);
+        preview({ kind: 'ORDER', order, company: await companyOf(order.company) });
       }
-      setSelectedOrder(order);
-      setSelectedCompany(company);
-      setPreviewOpen(true);
-    } catch (openError) {
-      toast.error(apiError(openError, t('errors.open')));
+    } catch (error) {
+      toast.error(apiErrorMessage(error, { fallback: t('errors.open') }));
     } finally {
       setOpeningId(null);
     }
   };
 
-  const updateSelectedInvoice = async (payload: InvoiceMutationPayload) => {
-    if (!selectedOrder) return;
-    const updated = await orderService.updateInvoice(selectedOrder.id, payload);
-    setSelectedOrder(updated);
-    await loadInvoices(true);
-    toast.success(t('toasts.updated', { number: updated.invoice_number }));
+  const saveOrderInvoice = async (payload: InvoiceMutationPayload) => {
+    if (opened?.kind !== 'ORDER') return;
+    const order = await orderService.updateInvoice(opened.order.id, payload);
+    setOpened({ ...opened, order });
+    void reload();
+    toast.success(t('toasts.updated', { number: order.invoice_number }));
   };
 
-  const confirmDeleteInvoice = async () => {
-    if (!deleteTarget) return;
-    setDeleting(true);
+  /** A saved invoice is shown at once: printing it is the usual next step. */
+  const showSaved = async (invoice: ManualInvoice) => {
+    toast.success(t(form.data ? 'toasts.updated' : 'toasts.created', { number: invoice.invoice_number }));
+    void reload();
     try {
-      // Deletes only the invoice (clears it from the registry); the order is
-      // never touched. ``id`` is the order id behind the invoice.
-      await orderService.deleteInvoice(deleteTarget.id);
-      toast.success(t('toasts.deleted', { number: deleteTarget.invoice_number }));
-      setDeleteTarget(null);
-      await loadInvoices(true);
-    } catch (deleteError) {
-      toast.error(apiError(deleteError, t('errors.delete')));
-    } finally {
-      setDeleting(false);
+      preview({ kind: 'MANUAL', invoice, company: await companyOf(invoice.company) });
+    } catch (error) {
+      toast.error(apiErrorMessage(error, { fallback: t('errors.open') }));
     }
   };
 
-  const clearFilters = () => {
-    setSearch('');
-    setDebouncedSearch('');
+  const confirmDelete = async () => {
+    const targets = deletion.data;
+    const done = await run(() => invoiceService.deleteMany(targets), count => t('toasts.deleted', { count }));
+    deletion.setOpen(false);
+    if (done) void reload();
+  };
+
+  const changeFilter = (change: () => void) => {
+    change();
+    paging.setPage(1);
+  };
+  const clearFilters = () => changeFilter(() => {
     setDateFrom('');
     setDateTo('');
-    setOrdering('-date');
-    setPage(1);
-  };
+  });
 
-  const goToPage = () => {
-    const requested = Number(pageJump);
-    if (!Number.isFinite(requested)) return;
-    setPage(Math.min(totalPages, Math.max(1, Math.trunc(requested))));
-  };
+  const deletable = rows.filter(row => selection.has(rowId(row)) && canDelete(row));
+  const toDelete = deletion.data;
 
   return (
-    <div className="flex flex-1 flex-col gap-5 p-4 sm:p-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <div className="mb-1 flex items-center gap-2 text-sm font-medium text-primary">
-            <FileText className="size-4" />
-            {t('page.eyebrow')}
-          </div>
-          <h1 className="text-2xl font-bold tracking-tight">{t('page.title')}</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {t('page.subtitle')}
-          </p>
-        </div>
-        <Button
-          variant="outline"
-          className="gap-2 self-start sm:self-auto"
-          onClick={() => void loadInvoices(true)}
-          disabled={loading || refreshing}
-        >
-          <RefreshCw className={`size-4 ${refreshing ? 'animate-spin' : ''}`} />
-          {t('common:actions.refresh')}
-        </Button>
-      </div>
+    <Page>
+      <PageHeader
+        title={t('page.title')}
+        subtitle={t('page.subtitle')}
+        badge={nextNumber && (
+          <Badge variant="secondary" title={t('stats.nextNumberHint')} className="font-normal tabular-nums">
+            {t('stats.nextNumber', { number: nextNumber })}
+          </Badge>
+        )}
+      >
+        {canWrite && <Button icon={Plus} onClick={() => form.show(null)}>{t('page.new')}</Button>}
+      </PageHeader>
 
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Card className="gap-3 py-5">
-          <CardHeader className="px-5">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              {t('stats.nextNumber')}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="px-5">
-            <p className="font-mono text-2xl font-bold tracking-tight">
-              {settings?.next_invoice_number ?? t('stats.notAvailable')}
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {t('stats.nextNumberHint')}
-            </p>
-          </CardContent>
-        </Card>
-        <Card className="gap-3 py-5">
-          <CardHeader className="px-5">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              {t('stats.matching')}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="px-5">
-            <p className="text-2xl font-bold tracking-tight">{count}</p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {t('stats.matchingHint')}
-            </p>
-          </CardContent>
-        </Card>
-      </div>
-
-      <Card className="gap-4 py-5">
-        <CardHeader className="px-5">
-          <CardTitle className="flex items-center gap-2 text-base">
-            <SlidersHorizontal className="size-4" />
-            {t('filters.title')}
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="grid gap-3 px-5 md:grid-cols-2 xl:grid-cols-[minmax(260px,1fr)_170px_170px_220px_auto]">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+      <ServerList
+        list={list}
+        searchPlaceholder={t('filters.searchPlaceholder')}
+        filtered={Boolean(dateFrom || dateTo)}
+        onClearFilters={clearFilters}
+        filters={(
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
             <Input
-              value={search}
-              onChange={event => setSearch(event.target.value)}
-              placeholder={t('filters.searchPlaceholder')}
-              className="pl-9"
-            />
-          </div>
-          <div>
-            <Label htmlFor="invoice-date-from" className="sr-only">{t('filters.dateFrom')}</Label>
-            <Input
-              id="invoice-date-from"
               type="date"
               value={dateFrom}
-              onChange={event => {
-                setDateFrom(event.target.value);
-                setPage(1);
-              }}
+              max={dateTo || undefined}
+              aria-label={t('filters.dateFrom')}
+              title={t('filters.dateFrom')}
+              className="h-10 sm:h-9 sm:w-40"
+              onChange={event => changeFilter(() => setDateFrom(event.target.value))}
             />
-          </div>
-          <div>
-            <Label htmlFor="invoice-date-to" className="sr-only">{t('filters.dateTo')}</Label>
             <Input
-              id="invoice-date-to"
               type="date"
               value={dateTo}
-              onChange={event => {
-                setDateTo(event.target.value);
-                setPage(1);
-              }}
+              min={dateFrom || undefined}
+              aria-label={t('filters.dateTo')}
+              title={t('filters.dateTo')}
+              className="h-10 sm:h-9 sm:w-40"
+              onChange={event => changeFilter(() => setDateTo(event.target.value))}
+            />
+            <ChoiceSelect
+              label={t('filters.sortLabel')}
+              value={ordering}
+              onChange={value => changeFilter(() => setOrdering(value))}
+              options={SORTS.map(([value, label]) => ({ value, label: t(`sort.${label}`) }))}
+              className="col-span-2 sm:w-52"
             />
           </div>
-          <Select
-            value={ordering}
-            onValueChange={value => {
-              setOrdering(value as NonNullable<InvoiceListParams['ordering']>);
-              setPage(1);
-            }}
-          >
-            <SelectTrigger aria-label={t('filters.sortLabel')}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="-date">{t('sort.newest')}</SelectItem>
-              <SelectItem value="date">{t('sort.oldest')}</SelectItem>
-              <SelectItem value="-invoice_number">{t('sort.highestNumber')}</SelectItem>
-              <SelectItem value="invoice_number">{t('sort.lowestNumber')}</SelectItem>
-              <SelectItem value="-total">{t('sort.highestTotal')}</SelectItem>
-              <SelectItem value="total">{t('sort.lowestTotal')}</SelectItem>
-              <SelectItem value="client">{t('sort.clientAZ')}</SelectItem>
-            </SelectContent>
-          </Select>
-          <Button variant="ghost" onClick={clearFilters}>{t('filters.clear')}</Button>
-        </CardContent>
-      </Card>
+        )}
+        empty={(
+          <ListMessage icon={FileText} title={t('empty.title')} hint={t('empty.hint')}>
+            {canWrite && <Button icon={Plus} onClick={() => form.show(null)}>{t('page.new')}</Button>}
+          </ListMessage>
+        )}
+      >
+        <InvoiceRows
+          rows={rows}
+          openingId={openingId}
+          selection={canWrite || canEditNumbers ? selection : undefined}
+          onOpen={row => void openInvoice(row)}
+        />
+      </ServerList>
 
-      {error ? (
-        <Card className="items-center gap-3 border-destructive/40 p-8 text-center">
-          <p className="font-medium text-destructive">{error.detail ?? t('errors.load')}</p>
-          <Button variant="outline" onClick={() => void loadInvoices()}>{t('common:actions.retry')}</Button>
-        </Card>
-      ) : (
-        <Card className="gap-0 overflow-hidden py-0">
-          <div className="hidden overflow-x-auto md:block">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{t('table.invoice')}</TableHead>
-                  <TableHead>{t('table.client')}</TableHead>
-                  <TableHead>{t('table.order')}</TableHead>
-                  <TableHead>{t('table.companyBrand')}</TableHead>
-                  <TableHead>{t('common:fields.date')}</TableHead>
-                  <TableHead className="text-right">{t('common:fields.total')}</TableHead>
-                  <TableHead className="w-32 text-right">{t('common:fields.actions')}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {loading && Array.from({ length: 5 }).map((_, index) => (
-                  <TableRow key={index}>
-                    <TableCell colSpan={7}>
-                      <div className="h-9 animate-pulse rounded-md bg-muted" />
-                    </TableCell>
-                  </TableRow>
-                ))}
-                {!loading && rows.map(row => (
-                  <TableRow key={row.id}>
-                    <TableCell>
-                      <p className="font-mono font-semibold">{row.invoice_number}</p>
-                    </TableCell>
-                    <TableCell>
-                      <p className="font-medium">{row.client_name || t('table.walkIn')}</p>
-                      <p className="text-xs text-muted-foreground">{row.phone || t('table.noPhone')}</p>
-                    </TableCell>
-                    <TableCell className="font-mono text-xs">{row.order_number}</TableCell>
-                    <TableCell>
-                      <p className="text-sm">{row.company_name}</p>
-                      {row.brand_name && <p className="text-xs text-muted-foreground">{row.brand_name}</p>}
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-1.5 whitespace-nowrap text-sm">
-                        <CalendarDays className="size-3.5 text-muted-foreground" />
-                        {formatInvoiceDate(row.invoice_date)}
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-right font-semibold tabular-nums">
-                      {formatMoney(row.currency, row.total)}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <div className="flex items-center justify-end gap-1.5">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="gap-1.5"
-                          onClick={() => void openInvoice(row)}
-                          disabled={openingId !== null}
-                        >
-                          {openingId === row.id
-                            ? <Loader2 className="size-3.5 animate-spin" />
-                            : <Eye className="size-3.5" />}
-                          {t('table.view')}
-                        </Button>
-                        {canEditNumbers && (
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            className="size-8 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                            onClick={() => setDeleteTarget(row)}
-                            title={t('table.deleteTitle')}
-                            aria-label={t('table.deleteLabel', { number: row.invoice_number })}
-                          >
-                            <Trash2 className="size-4" />
-                          </Button>
-                        )}
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-
-          <div className="divide-y md:hidden">
-            {loading && Array.from({ length: 4 }).map((_, index) => (
-              <div key={index} className="p-4">
-                <div className="h-24 animate-pulse rounded-lg bg-muted" />
-              </div>
-            ))}
-            {!loading && rows.map(row => (
-              <div
-                key={row.id}
-                role="button"
-                tabIndex={0}
-                className="w-full cursor-pointer p-4 text-left transition-colors hover:bg-muted/40"
-                onClick={() => void openInvoice(row)}
-                onKeyDown={event => {
-                  if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault();
-                    void openInvoice(row);
-                  }
-                }}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="font-mono font-semibold">{row.invoice_number}</p>
-                    <p className="mt-1 truncate text-sm font-medium">{row.client_name || t('table.walkIn')}</p>
-                    <p className="text-xs text-muted-foreground">{row.phone || row.order_number}</p>
-                  </div>
-                  <div className="text-right">
-                    <p className="font-semibold tabular-nums">{formatMoney(row.currency, row.total)}</p>
-                    <p className="mt-1 text-xs text-muted-foreground">{formatInvoiceDate(row.invoice_date)}</p>
-                  </div>
-                </div>
-                <div className="mt-3 flex items-center justify-between">
-                  <Badge variant="secondary">{row.brand_name || row.company_name}</Badge>
-                  <div className="flex items-center gap-1">
-                    {openingId === row.id
-                      ? <Loader2 className="size-4 animate-spin" />
-                      : <Eye className="size-4 text-muted-foreground" />}
-                    {canEditNumbers && (
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        className="size-8 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                        onClick={event => {
-                          event.stopPropagation();
-                          setDeleteTarget(row);
-                        }}
-                        title={t('table.deleteTitle')}
-                        aria-label={t('table.deleteLabel', { number: row.invoice_number })}
-                      >
-                        <Trash2 className="size-4" />
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          {!loading && rows.length === 0 && (
-            <div className="p-12 text-center">
-              <FileText className="mx-auto mb-3 size-10 text-muted-foreground" />
-              <p className="font-medium">{t('empty.title')}</p>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {t('empty.hint')}
-              </p>
-            </div>
-          )}
-        </Card>
-      )}
-
-      {!loading && !error && count > 0 && (
-        <div className="flex flex-col gap-3 text-sm lg:flex-row lg:items-center lg:justify-between">
-          <span className="text-muted-foreground">
-            {t('common:pagination.showing', {
-              from: (page - 1) * PAGE_SIZE + 1,
-              to: Math.min(page * PAGE_SIZE, count),
-              total: count,
-            })}
-            {' · '}
-            {t('common:pagination.pageOf', { page, pages: totalPages })}
-          </span>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={page <= 1 || refreshing}
-              onClick={() => setPage(current => Math.max(1, current - 1))}
-            >
-              <ChevronLeft className="size-4" />
-              {t('common:actions.previous')}
-            </Button>
-            {paginationItems.map(item => (
-              typeof item === 'number' ? (
-                <Button
-                  key={item}
-                  variant={item === page ? 'default' : 'outline'}
-                  size="icon"
-                  className="size-8 text-xs"
-                  onClick={() => setPage(item)}
-                  aria-current={item === page ? 'page' : undefined}
-                >
-                  {item}
-                </Button>
-              ) : (
-                <span key={item} className="flex size-8 items-center justify-center text-muted-foreground">…</span>
-              )
-            ))}
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={page >= totalPages || refreshing}
-              onClick={() => setPage(current => Math.min(totalPages, current + 1))}
-            >
-              {t('common:actions.next')}
-              <ChevronRight className="size-4" />
-            </Button>
-            <div className="ml-1 flex items-center gap-1 border-l pl-2">
-              <Input
-                type="number"
-                min={1}
-                max={totalPages}
-                value={pageJump}
-                onChange={event => setPageJump(event.target.value)}
-                onKeyDown={event => {
-                  if (event.key === 'Enter') goToPage();
-                }}
-                className="h-8 w-16 text-center text-xs"
-                aria-label={t('pagination.pageNumberLabel', { pages: totalPages })}
-              />
-              <Button size="sm" variant="outline" className="h-8" onClick={goToPage}>{t('pagination.go')}</Button>
-            </div>
-          </div>
-        </div>
-      )}
+      <SelectionBar count={selection.count} busy={busy} onClear={selection.clear}>
+        {deletable.length > 0 && (
+          <Button size="sm" variant="destructive" icon={Trash2} disabled={busy} onClick={() => deletion.show(deletable)}>
+            {t('common:actions.delete')} ({deletable.length})
+          </Button>
+        )}
+      </SelectionBar>
 
       <InvoicePreviewDialog
         open={previewOpen}
         onOpenChange={setPreviewOpen}
-        data={selectedOrder ? invoiceFromOrder(selectedOrder, selectedCompany) : null}
-        canEditInvoice={canEditNumbers}
-        onSaveInvoice={updateSelectedInvoice}
+        data={opened && (opened.kind === 'MANUAL'
+          ? invoiceFromManual(opened.invoice, opened.company)
+          : invoiceFromOrder(opened.order, opened.company))}
+        canEditInvoice={opened?.kind === 'ORDER' && canEditNumbers}
+        onSaveInvoice={saveOrderInvoice}
+        onEdit={opened?.kind === 'MANUAL' && canWrite ? () => {
+          setPreviewOpen(false);
+          form.show(opened.invoice);
+        } : undefined}
       />
 
-      <AlertDialog
-        open={deleteTarget !== null}
-        onOpenChange={open => { if (!open) setDeleteTarget(null); }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle className="flex items-center gap-2">
-              <Trash2 className="size-5 text-destructive" />
-              {t('delete.title', { number: deleteTarget?.invoice_number ?? '' })}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              <Trans
-                ns="invoices"
-                i18nKey="delete.description"
-                values={{ order: deleteTarget?.order_number ?? '' }}
-                components={{ b: <strong /> }}
-              />
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleting}>{t('common:actions.cancel')}</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={event => { event.preventDefault(); void confirmDeleteInvoice(); }}
-              disabled={deleting}
-              className="bg-destructive hover:bg-destructive/90 gap-2"
+      <ManualInvoiceDialog
+        key={form.key}
+        open={form.open}
+        onOpenChange={form.setOpen}
+        invoice={form.data}
+        nextNumber={nextNumber}
+        onSaved={invoice => void showSaved(invoice)}
+      />
+
+      <ConfirmDialog
+        open={deletion.open}
+        onOpenChange={deletion.setOpen}
+        title={toDelete.length === 1
+          ? t('delete.title', { number: toDelete[0].invoice_number })
+          : t('delete.titleMany', { count: toDelete.length })}
+        description={(
+          <>
+            {toDelete.some(row => row.kind === 'ORDER') && <p>{t('delete.ofOrders')}</p>}
+            {toDelete.some(row => row.kind === 'MANUAL') && <p>{t('delete.manual')}</p>}
+            <p>{t('delete.numbers')}</p>
+          </>
+        )}
+        confirmLabel={t('delete.confirm', { count: toDelete.length })}
+        icon={Trash2}
+        destructive
+        busy={busy}
+        onConfirm={() => void confirmDelete()}
+      />
+    </Page>
+  );
+}
+
+/** The invoices: rows on a phone, a table from tablet up. */
+function InvoiceRows({ rows, openingId, selection, onOpen }: {
+  rows: InvoiceListItem[];
+  /** The one being fetched. */
+  openingId: number | null;
+  selection?: RowSelection;
+  onOpen: (row: InvoiceListItem) => void;
+}) {
+  const { t } = useTranslation(['invoices', 'common']);
+  const number = (row: InvoiceListItem) => (
+    <span className="flex items-center gap-2">
+      <span className="font-medium whitespace-nowrap tabular-nums">{row.invoice_number}</span>
+      {row.kind === 'MANUAL' && <Badge variant="outline" className="font-normal">{t('table.manual')}</Badge>}
+    </span>
+  );
+  const rowClass = (row: InvoiceListItem) => cn(
+    'cursor-pointer transition-colors data-[state=selected]:bg-muted/60',
+    openingId === rowId(row) && 'animate-pulse',
+  );
+
+  return (
+    <>
+      <ul className="divide-y text-sm md:hidden">
+        {rows.map(row => (
+          <li key={rowId(row)} className="flex items-start">
+            {selection && (
+              <span className="shrink-0 py-3.5 pl-4">
+                <RowCheckbox selection={selection} id={rowId(row)} name={row.invoice_number} />
+              </span>
+            )}
+            <button
+              type="button"
+              disabled={openingId !== null}
+              onClick={() => onOpen(row)}
+              className={cn('grid min-w-0 flex-1 gap-1 px-4 py-3 text-left active:bg-muted/60', rowClass(row))}
             >
-              {deleting && <Loader2 className="size-4 animate-spin" />}
-              {t('delete.confirm')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </div>
+              <span className="flex items-center justify-between gap-3">
+                {number(row)}
+                <span className="shrink-0 font-medium tabular-nums">{formatMoney(row.total, row.currency)}</span>
+              </span>
+              <span className="truncate">{row.client_name || t('table.walkIn')}</span>
+              <span className="flex justify-between gap-3 text-xs text-muted-foreground">
+                <span className="truncate">{[row.brand_name || row.company_name, row.order_number].filter(Boolean).join(' · ')}</span>
+                <span className="shrink-0">{dateLabel(row.invoice_date)}</span>
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+
+      <div className="hidden md:block">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              {selection && <TableHead className="w-10 pl-4"><PageCheckbox selection={selection} /></TableHead>}
+              <TableHead className="px-4">{t('table.invoice')}</TableHead>
+              <TableHead>{t('table.client')}</TableHead>
+              <TableHead>{t('table.order')}</TableHead>
+              <TableHead className="hidden lg:table-cell">{t('table.companyBrand')}</TableHead>
+              <TableHead>{t('common:fields.date')}</TableHead>
+              <TableHead className="px-4 text-right">{t('common:fields.total')}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.map(row => (
+              <TableRow
+                key={rowId(row)}
+                data-state={selection?.has(rowId(row)) ? 'selected' : undefined}
+                className={rowClass(row)}
+                onClick={() => openingId === null && onOpen(row)}
+              >
+                {selection && (
+                  <TableCell className="w-10 pl-4">
+                    <RowCheckbox selection={selection} id={rowId(row)} name={row.invoice_number} />
+                  </TableCell>
+                )}
+                <TableCell className="px-4 py-3">
+                  <button
+                    type="button"
+                    className="focus-visible:underline focus-visible:outline-none"
+                    disabled={openingId !== null}
+                    onClick={event => {
+                      event.stopPropagation();
+                      onOpen(row);
+                    }}
+                  >
+                    {number(row)}
+                  </button>
+                </TableCell>
+                <TableCell>
+                  <p>{row.client_name || t('table.walkIn')}</p>
+                  {row.phone && <p className="text-xs text-muted-foreground">{row.phone}</p>}
+                </TableCell>
+                <TableCell className="text-muted-foreground tabular-nums">{row.order_number || '—'}</TableCell>
+                <TableCell className="hidden lg:table-cell">
+                  <p>{row.company_name}</p>
+                  {row.brand_name && <p className="text-xs text-muted-foreground">{row.brand_name}</p>}
+                </TableCell>
+                <TableCell className="whitespace-nowrap">{dateLabel(row.invoice_date)}</TableCell>
+                <TableCell className="px-4 text-right font-medium whitespace-nowrap tabular-nums">
+                  {formatMoney(row.total, row.currency)}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+    </>
   );
 }

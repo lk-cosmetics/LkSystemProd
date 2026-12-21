@@ -1,9 +1,26 @@
 /**
- * Stock helpers for the order detail — shared by the Customer tab (per-product
- * stock badges) and the missing-stock confirmation guard (Confirm / Send
- * delivery). Pure functions only; the JSX badges live in OrderDialogs.tsx.
+ * Product lines and stock of an order — shared by the order popups (per-product
+ * stock badges, packaging, returns) and the missing-stock confirmation before
+ * sending to delivery. Pure functions only; the JSX badges live in
+ * OrderDialogs.tsx.
  */
-import type { OrderDetail, OrderChannelStock, OrderChannelStockItem } from '@/types';
+import type { OrderDetail, OrderChannelStock, OrderChannelStockItem, OrderLine } from '@/types';
+
+const isPackaging = (line: OrderLine) => line.product_type === 'packaging_item';
+
+/** What the customer ordered. */
+export function customerLinesOf(order: OrderDetail): OrderLine[] {
+  return order.customer_lines ?? order.lines.filter(line => !isPackaging(line) && !line.is_deleted);
+}
+
+/** The boxes, bags and labels used to pack it. */
+export function packagingLinesOf(order: OrderDetail): OrderLine[] {
+  return order.packaging_lines ?? order.lines.filter(line => isPackaging(line) && !line.is_deleted);
+}
+
+export function isPackLine(line: OrderLine): boolean {
+  return Boolean(line.is_pack || line.product_type === 'pack');
+}
 
 /** Clear, severity-ordered stock states surfaced to the team. */
 export type StockStatus = 'in' | 'low' | 'out' | 'unknown';

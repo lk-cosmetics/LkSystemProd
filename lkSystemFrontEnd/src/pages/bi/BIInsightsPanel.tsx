@@ -1,4 +1,4 @@
-import { memo, useMemo } from 'react';
+import { memo, useMemo, type ComponentType } from 'react';
 import {
   IconAlertTriangle,
   IconCircleCheck,
@@ -21,37 +21,38 @@ import { Skeleton } from '@/components/ui/skeleton';
 
 import type { BIInsightWarning, BISummary } from '@/services/bi.service';
 
-import { fmtPercent } from './utils';
+import { cn } from '@/lib/utils';
+
+import { fmtDelta } from './utils';
 
 interface Props {
   summary: BISummary | undefined;
   isLoading: boolean;
 }
 
+type Tone = 'positive' | 'negative' | 'neutral' | 'warning';
+
 interface InsightItem {
-  icon: React.ReactNode;
+  icon: ComponentType<{ className?: string }>;
   title: string;
   description: string;
-  tone: 'positive' | 'negative' | 'neutral' | 'warning';
+  tone: Tone;
 }
 
-function toneClasses(tone: InsightItem['tone']) {
-  switch (tone) {
-    case 'positive':
-      return 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300';
-    case 'negative':
-      return 'border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300';
-    case 'warning':
-      return 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300';
-    default:
-      return 'border-border bg-muted/30 text-foreground';
-  }
-}
+const TONES: Record<Tone, string> = {
+  positive: 'text-emerald-600 dark:text-emerald-400',
+  negative: 'text-red-600 dark:text-red-400',
+  warning: 'text-amber-600 dark:text-amber-400',
+  neutral: 'text-muted-foreground',
+};
+
+const trendIcon = (change: number) => (change >= 0 ? IconTrendingUp : IconTrendingDown);
+const trendTone = (change: number): Tone => (change >= 0 ? 'positive' : 'negative');
 
 function healthBadge(t: TFunction<'dashboard'>, health: BISummary['insights']['brand_health']) {
   if (health === 'healthy') {
     return (
-      <Badge className="gap-1 bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300">
+      <Badge className="gap-1 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
         <IconCircleCheck className="size-3.5" /> {t('insights.health.healthy')}
       </Badge>
     );
@@ -64,7 +65,7 @@ function healthBadge(t: TFunction<'dashboard'>, health: BISummary['insights']['b
     );
   }
   return (
-    <Badge className="gap-1 bg-amber-500/15 text-amber-700 hover:bg-amber-500/20 dark:text-amber-300">
+    <Badge className="gap-1 bg-amber-500/15 text-amber-700 dark:text-amber-300">
       <IconAlertTriangle className="size-3.5" /> {t('insights.health.watch')}
     </Badge>
   );
@@ -102,26 +103,26 @@ function BIInsightsPanelImpl({ summary, isLoading }: Props) {
     // Revenue trend
     const r = summary.growth.revenue;
     list.push({
-      icon: r >= 0 ? <IconTrendingUp className="size-4" /> : <IconTrendingDown className="size-4" />,
+      icon: trendIcon(r),
       title: r >= 0 ? t('insights.revenueUp') : t('insights.revenueDown'),
-      description: t('insights.revenueChange', { delta: fmtPercent(r) }),
-      tone: r >= 0 ? 'positive' : 'negative',
+      description: t('insights.revenueChange', { delta: fmtDelta(r) }),
+      tone: trendTone(r),
     });
 
     // Orders trend
     const o = summary.growth.orders;
     list.push({
-      icon: o >= 0 ? <IconTrendingUp className="size-4" /> : <IconTrendingDown className="size-4" />,
+      icon: trendIcon(o),
       title: o >= 0 ? t('insights.ordersUp') : t('insights.ordersDown'),
-      description: t('insights.ordersChange', { delta: fmtPercent(o) }),
-      tone: o >= 0 ? 'positive' : 'negative',
+      description: t('insights.ordersChange', { delta: fmtDelta(o) }),
+      tone: trendTone(o),
     });
 
     // Best channel
     if (summary.insights.best_channel) {
       const channel = channelLabel(t, summary.insights.best_channel);
       list.push({
-        icon: <IconInfoCircle className="size-4" />,
+        icon: IconInfoCircle,
         title: t('insights.bestChannel', { channel }),
         description: t('insights.bestChannelHint', { channel }),
         tone: 'neutral',
@@ -131,16 +132,16 @@ function BIInsightsPanelImpl({ summary, isLoading }: Props) {
     // AOV trend
     const aov = summary.growth.average_order_value;
     list.push({
-      icon: aov >= 0 ? <IconTrendingUp className="size-4" /> : <IconTrendingDown className="size-4" />,
+      icon: trendIcon(aov),
       title: aov >= 0 ? t('insights.aovUp') : t('insights.aovDown'),
-      description: t('insights.aovChange', { delta: fmtPercent(aov) }),
-      tone: aov >= 0 ? 'positive' : 'negative',
+      description: t('insights.aovChange', { delta: fmtDelta(aov) }),
+      tone: trendTone(aov),
     });
 
     // Concentration warnings (from backend)
     for (const w of summary.insights.warnings) {
       list.push({
-        icon: <IconAlertTriangle className="size-4" />,
+        icon: IconAlertTriangle,
         title: t('insights.concentrationRisk'),
         description: warningText(t, summary, w),
         tone: 'warning',
@@ -151,47 +152,36 @@ function BIInsightsPanelImpl({ summary, isLoading }: Props) {
   }, [summary, t]);
 
   return (
-    <div className="px-4 lg:px-6">
-      <Card>
-        <CardHeader className="flex flex-row items-start justify-between gap-2 space-y-0">
-          <div>
-            <CardTitle className="text-base">{t('insights.title')}</CardTitle>
-            <CardDescription>
-              {t('insights.description')}
-            </CardDescription>
+    <Card className="gap-4">
+      <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-2 px-4 sm:px-6">
+        <div className="space-y-1.5">
+          <CardTitle className="text-base">{t('insights.title')}</CardTitle>
+          <CardDescription>{t('insights.description')}</CardDescription>
+        </div>
+        {summary ? healthBadge(t, summary.insights.brand_health) : null}
+      </CardHeader>
+      <CardContent className="px-4 sm:px-6">
+        {isLoading && !summary ? (
+          <div className="grid gap-4 sm:grid-cols-2">
+            {Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-10 w-full" />)}
           </div>
-          {summary ? healthBadge(t, summary.insights.brand_health) : null}
-        </CardHeader>
-        <CardContent>
-          {isLoading && !summary ? (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {Array.from({ length: 4 }).map((_, i) => (
-                <Skeleton key={i} className="h-20 w-full rounded-md" />
-              ))}
-            </div>
-          ) : items.length === 0 ? (
-            <div className="py-4 text-sm text-muted-foreground">
-              {t('insights.empty')}
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {items.map((item, idx) => (
-                <div
-                  key={idx}
-                  className={`flex items-start gap-3 rounded-md border p-3 ${toneClasses(item.tone)}`}
-                >
-                  <div className="mt-0.5 shrink-0">{item.icon}</div>
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium">{item.title}</p>
-                    <p className="text-xs opacity-80">{item.description}</p>
-                  </div>
+        ) : items.length === 0 ? (
+          <p className="py-4 text-sm text-muted-foreground">{t('insights.empty')}</p>
+        ) : (
+          <ul className="grid gap-x-6 gap-y-4 sm:grid-cols-2">
+            {items.map(({ icon: Icon, title, description, tone }) => (
+              <li key={`${title} ${description}`} className="flex items-start gap-3">
+                <Icon className={cn('mt-0.5 size-4 shrink-0', TONES[tone])} />
+                <div className="min-w-0">
+                  <p className="text-sm font-medium">{title}</p>
+                  <p className="text-sm text-muted-foreground">{description}</p>
                 </div>
-              ))}
-            </div>
-          )}
-        </CardContent>
-      </Card>
-    </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 

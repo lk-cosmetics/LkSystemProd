@@ -22,11 +22,12 @@
 import {
   forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState,
 } from 'react';
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, Undo2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Trans } from '@/i18n/Trans';
 import { toast } from 'sonner';
 
+import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { orderService } from '@/services/order.service';
 import { useAuthStore } from '@/store/authStore';
 import { hasPermission } from '@/hooks/useAuth';
@@ -35,18 +36,15 @@ import type {
   OrderLogEntry, OrderStatus, SalesChannel,
 } from '@/types';
 import type { ReturnLineCondition } from '@/services/order.service';
+import { apiErrorMessage } from '@/utils/apiError';
 
 import {
   OrderDetailDialog, SendToPOSDialog, PackagingDialog, ReturnDialog, LogsDialog,
 } from './OrderDialogs';
 import { OrderMoveBackDialog, type MoveBackOrder } from './OrderMoveBackDialog';
-import { getMissingStock, type MissingStockLine } from './orderStock';
+import { customerLinesOf, getMissingStock, type MissingStockLine } from './orderStock';
 import { orderStatusLabel } from './orderStatusBadges';
 import { useBrandProducts } from './useBrandProducts';
-import { Button } from '@/components/ui/button';
-import {
-  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
-} from '@/components/ui/dialog';
 
 export interface OrderDetailControllerHandle {
   /** Open the detail popup on an order (acquires the working lock). */
@@ -81,29 +79,13 @@ export interface OrderDetailControllerProps {
   onBusyChange?: (busy: boolean) => void;
 }
 
-/** Self-contained error → message extractor (no host coupling). */
-function extractErrorMessage(error: unknown, fallback: string): string {
-  const data = (error as { response?: { data?: unknown } } | null)?.response?.data;
-  if (typeof data === 'string' && data) return data;
-  if (data && typeof data === 'object') {
-    const d = data as Record<string, unknown>;
-    const direct = d.detail ?? d.message ?? d.error;
-    if (typeof direct === 'string' && direct) return direct;
-    for (const v of Object.values(d)) {
-      if (typeof v === 'string' && v) return v;
-      if (Array.isArray(v) && typeof v[0] === 'string') return v[0];
-    }
-  }
-  return error instanceof Error ? error.message : fallback;
-}
-
 const CONFIRMED_STAGE = ['confirmed', 'packaging', 'done'];
 
 function OrderDetailControllerInner(
   { channels, onChanged, onClose, onCustomerIdentityChanged, onBusyChange }: OrderDetailControllerProps,
   ref: React.Ref<OrderDetailControllerHandle>,
 ) {
-  const { t } = useTranslation(['orders', 'common']);
+  const { t } = useTranslation(['orders', 'orderDialogs', 'common']);
   const user = useAuthStore(s => s.user);
 
   /* ── detail / edit state ─── */
@@ -124,7 +106,8 @@ function OrderDetailControllerInner(
     setActionFailures(prev => ({ ...prev, [id]: (prev[id] ?? 0) + 1 }));
   const resetActionFailure = (id: number) =>
     setActionFailures(prev => (prev[id] ? { ...prev, [id]: 0 } : prev));
-  const [stockWarn, setStockWarn] = useState<{ title: string; items: MissingStockLine[]; onProceed: () => void } | null>(null);
+  const [stockWarn, setStockWarn] = useState<{ items: MissingStockLine[]; onProceed: () => void } | null>(null);
+  const [unpackageConfirm, setUnpackageConfirm] = useState<{ onProceed: () => void } | null>(null);
   const [logsDialog, setLogsDialog] = useState(false);
   const [logsOrderNumber, setLogsOrderNumber] = useState<string | undefined>(undefined);
   const [orderLogs, setOrderLogs] = useState<OrderLogEntry[]>([]);
@@ -164,7 +147,7 @@ function OrderDetailControllerInner(
 
   const notify = useCallback((msg: string) => { toast.success(msg); }, []);
   const fail = useCallback((err: unknown, fallback: string) => {
-    toast.error(extractErrorMessage(err, fallback), { duration: 8000 });
+    toast.error(apiErrorMessage(err, { fallback, label: false }), { duration: 8000 });
   }, []);
   // Refresh the host list in the background — never blocks the popup.
   const refreshHost = useCallback(() => { void Promise.resolve(onChanged?.()).catch(() => undefined); }, [onChanged]);
@@ -192,9 +175,8 @@ function OrderDetailControllerInner(
 
   /* ── edit form snapshot (pure) ─── */
   const buildEditForm = (detail: OrderDetail): OrderEditRequest => {
-    const customerLines = detail.customer_lines ?? detail.lines.filter(line => line.product_type !== 'packaging_item');
     return {
-      lines: customerLines.map((l): OrderEditLineInput => ({
+      lines: customerLinesOf(detail).map((l): OrderEditLineInput => ({
         id: l.id, product: l.product, product_name: l.product_name,
         barcode: l.barcode, quantity: l.quantity, unit_price: l.unit_price,
       })),
@@ -369,7 +351,7 @@ function OrderDetailControllerInner(
   }, []);
 
   /* ── edit handlers ─── */
-  const updateEditLine = useCallback((index: number, key: 'quantity' | 'unit_price', value: string) => {
+  const updateEditLine = useCallback((index: number, key: 'quantity' | 'unit_price' | 'product_name', value: string) => {
     setEditForm(prev => {
       if (!prev) return prev;
       const lines = [...prev.lines];
@@ -378,29 +360,30 @@ function OrderDetailControllerInner(
       if (key === 'quantity') {
         const qty = Number(value);
         lines[index] = { ...cur, quantity: Number.isFinite(qty) && qty > 0 ? qty : 1 };
-      } else {
+      } else if (key === 'unit_price') {
         lines[index] = { ...cur, unit_price: String(value || '0.00') };
+      } else {
+        lines[index] = { ...cur, product_name: value };
       }
       return { ...prev, lines };
     });
   }, []);
 
   const editProductList = editProducts.products;
-  const updateEditLineProduct = useCallback((index: number, selectedValue: string) => {
+  const updateEditLineProduct = useCallback((index: number, productId: string | null) => {
     setEditForm(prev => {
       if (!prev) return prev;
       const lines = [...prev.lines];
       const cur = lines[index];
       if (!cur) return prev;
-      if (selectedValue === '__manual__') {
+      if (productId === null) {
         lines[index] = {
           ...cur, product: null, product_name: cur.product_name ?? '',
           quantity: cur.quantity || 1, unit_price: cur.unit_price || '0.00', barcode: cur.barcode || '',
         };
         return { ...prev, lines };
       }
-      const pid = Number(selectedValue);
-      const selectedProduct = editProductList.find(x => x.id === pid);
+      const selectedProduct = editProductList.find(product => product.id === Number(productId));
       if (!selectedProduct) return prev;
       const dupIndex = lines.findIndex((l, i) => i !== index && l.product === selectedProduct.id);
       if (dupIndex !== -1) {
@@ -710,20 +693,15 @@ function OrderDetailControllerInner(
     }
   });
 
-  const guardStock = (order: OrderDetail | null | undefined, title: string, run: (forced: boolean) => void) => {
+  /** Missing products are shown first; the user decides whether to send anyway. */
+  const submitDeliveryWithStockGuard = (id: number, order: OrderDetail | null) => {
     const missing = order ? getMissingStock(order) : [];
     if (missing.length > 0) {
-      setStockWarn({ title, items: missing, onProceed: () => run(true) });
+      setStockWarn({ items: missing, onProceed: () => { void handleSubmitDelivery(id, true); } });
     } else {
-      run(false);
+      void handleSubmitDelivery(id);
     }
   };
-  const submitDeliveryWithStockGuard = (id: number) =>
-    guardStock(
-      viewOrder?.id === id ? viewOrder : null,
-      t('detail.stockWarn.title'),
-      forced => { void handleSubmitDelivery(id, forced); },
-    );
 
   /* ── packaging popup ─── */
   const handlePackageFromDialog = (
@@ -747,10 +725,7 @@ function OrderDetailControllerInner(
     }
   });
 
-  const handleUnpackageFromDialog = () => {
-    if (!packagingDialogOrder) return;
-    if (!window.confirm(t('detail.confirmUnpackage'))) return;
-    const targetId = packagingDialogOrder.id;
+  const unpackageFromDialog = (targetId: number) => {
     void withBusy(async () => {
       try {
         const updated = await orderService.unpackageOrder(targetId);
@@ -804,7 +779,7 @@ function OrderDetailControllerInner(
         notify(t('detail.returnSaved'));
         return true;
       } catch (err) {
-        setReturnError(extractErrorMessage(err, t('detail.returnFailed')));
+        setReturnError(apiErrorMessage(err, { fallback: t('detail.returnFailed'), label: false }));
         return false;
       }
     });
@@ -819,8 +794,7 @@ function OrderDetailControllerInner(
     t('detail.packagingSaved'),
   );
 
-  const handleUnpackageOrder = (id: number) => {
-    if (!window.confirm(t('detail.confirmUnpackage'))) return;
+  const unpackageFromDetail = (id: number) => {
     void runLifecycleAction(
       () => orderService.unpackageOrder(id),
       t('detail.packagingReversed'),
@@ -846,14 +820,7 @@ function OrderDetailControllerInner(
     sendToDelivery: (id) => {
       if (busyRef.current) return;
       void loadForShortcut(id, t('detail.deliveryShortcutLoadFailed')).then(detail => {
-        if (!detail) return;
-        const missing = getMissingStock(detail);
-        const run = (forced: boolean) => { void handleSubmitDelivery(id, forced); };
-        if (missing.length > 0) {
-          setStockWarn({ title: t('detail.stockWarn.title'), items: missing, onProceed: () => run(true) });
-        } else {
-          run(false);
-        }
+        if (detail) submitDeliveryWithStockGuard(id, detail);
       });
     },
     openReturn: (order) => { void handleProcessReturn(order); },
@@ -868,7 +835,7 @@ function OrderDetailControllerInner(
   /* ── report busy/open so a host can pause auto-refresh ─── */
   const busy = !!viewOrder || detailLoading || mutatingOrder || savingEdit
     || sendPOSDialog || packagingDialogOpen || returnDialogOpen || logsDialog
-    || !!stockWarn || !!takeoverInfo || !!moveBackOrder;
+    || !!stockWarn || !!unpackageConfirm || !!takeoverInfo || !!moveBackOrder;
   useEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
 
   return (
@@ -896,12 +863,12 @@ function OrderDetailControllerInner(
         onRestoreDelayed={handleRestoreDelayed}
         onCancelOrder={handleCancelOrder}
         onOpenSendPOS={openSendPOSDialog}
-        onSendDelivery={submitDeliveryWithStockGuard}
+        onSendDelivery={id => submitDeliveryWithStockGuard(id, viewOrder?.id === id ? viewOrder : null)}
         onValidatePos={handleValidatePos}
         onOpenMoveBack={order => setMoveBackOrder(order)}
         onProcessReturn={handleProcessReturn}
         onPackageOrder={handlePackageOrder}
-        onUnpackageOrder={handleUnpackageOrder}
+        onUnpackageOrder={id => setUnpackageConfirm({ onProceed: () => unpackageFromDetail(id) })}
         onEditModeChange={handleEditModeChange}
         onUpdateLine={updateEditLine}
         onUpdateLineProduct={updateEditLineProduct}
@@ -969,13 +936,15 @@ function OrderDetailControllerInner(
         canPackage={canPackageOrders}
         warnings={packagingDialogWarnings}
         onPackageOrder={(items, allowUpdate) => { void handlePackageFromDialog(items, allowUpdate); }}
-        onUnpackageOrder={handleUnpackageFromDialog}
+        onUnpackageOrder={() => {
+          const id = packagingDialogOrder?.id;
+          if (id != null) setUnpackageConfirm({ onProceed: () => unpackageFromDialog(id) });
+        }}
       />
 
       <ReturnDialog
         open={returnDialogOpen}
         onOpenChange={(open) => {
-          if (!open && mutatingOrder) return; // never drop the classification mid-save
           setReturnDialogOpen(open);
           if (!open) { setReturnOrder(null); setReturnError(null); }
         }}
@@ -997,75 +966,73 @@ function OrderDetailControllerInner(
       />
 
       {/* Take-over confirmation shown when the order is locked by another user */}
-      <Dialog open={!!takeoverInfo} onOpenChange={(open) => { if (!open) setTakeoverInfo(null); }}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>{t('detail.takeover.title')}</DialogTitle>
-            <DialogDescription>
-              <Trans
-                t={t}
-                i18nKey="orders:detail.takeover.description"
-                values={{ name: takeoverInfo?.userName || t('lock.anotherUser') }}
-                components={{ b: <span className="font-semibold text-foreground" /> }}
-              />
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter className="gap-2 sm:gap-2">
-            <Button variant="outline" onClick={() => setTakeoverInfo(null)}>{t('common:actions.cancel')}</Button>
-            <Button
-              onClick={() => {
-                const id = takeoverInfo?.orderId;
-                setTakeoverInfo(null);
-                if (id != null) void takeOverLock(id);
-              }}
-            >
-              {t('detail.takeover.confirm')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        open={!!takeoverInfo}
+        onOpenChange={(open) => { if (!open) setTakeoverInfo(null); }}
+        title={t('detail.takeover.title')}
+        description={
+          <Trans
+            t={t}
+            i18nKey="orders:detail.takeover.description"
+            values={{ name: takeoverInfo?.userName || t('lock.anotherUser') }}
+            components={{ b: <span className="font-semibold text-foreground" /> }}
+          />
+        }
+        confirmLabel={t('detail.takeover.confirm')}
+        onConfirm={() => {
+          const id = takeoverInfo?.orderId;
+          setTakeoverInfo(null);
+          if (id != null) void takeOverLock(id);
+        }}
+      />
 
       {/* Missing-stock review — shown before Send-delivery proceeds. */}
-      <Dialog open={!!stockWarn} onOpenChange={(open) => { if (!open) setStockWarn(null); }}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-amber-700">
-              <AlertTriangle className="size-5" /> {stockWarn?.title}
-            </DialogTitle>
-            <DialogDescription>
-              {t('detail.stockWarn.description')}
-            </DialogDescription>
-          </DialogHeader>
-          <ul className="max-h-60 space-y-1.5 overflow-y-auto rounded-lg border bg-muted/30 p-3 text-sm">
-            {(stockWarn?.items ?? []).map(it => (
-              <li key={it.name} className="flex items-center justify-between gap-3">
-                <span className="min-w-0 truncate font-medium">{it.name}</span>
-                <span className="shrink-0 tabular-nums text-muted-foreground">
-                  <Trans
-                    t={t}
-                    i18nKey="orders:detail.stockWarn.line"
-                    values={{ required: it.required, available: it.available }}
-                    components={{
-                      req: <span className="font-semibold text-foreground" />,
-                      avail: <span className={`font-semibold ${it.available <= 0 ? 'text-rose-600' : 'text-amber-600'}`} />,
-                    }}
-                  />
-                </span>
-              </li>
-            ))}
-          </ul>
-          <p className="text-xs text-muted-foreground">{t('detail.stockWarn.question')}</p>
-          <DialogFooter className="gap-2 sm:gap-2">
-            <Button variant="outline" onClick={() => setStockWarn(null)}>{t('common:actions.cancel')}</Button>
-            <Button
-              className="bg-amber-600 hover:bg-amber-700"
-              onClick={() => { const proceed = stockWarn?.onProceed; setStockWarn(null); proceed?.(); }}
-            >
-              {t('detail.stockWarn.proceed')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        open={!!stockWarn}
+        onOpenChange={(open) => { if (!open) setStockWarn(null); }}
+        title={t('detail.stockWarn.title')}
+        description={t('detail.stockWarn.description')}
+        icon={AlertTriangle}
+        confirmLabel={t('detail.stockWarn.proceed')}
+        onConfirm={() => {
+          const proceed = stockWarn?.onProceed;
+          setStockWarn(null);
+          proceed?.();
+        }}
+      >
+        <ul className="max-h-60 space-y-1.5 overflow-y-auto rounded-lg border bg-muted/30 p-3 text-sm">
+          {(stockWarn?.items ?? []).map(it => (
+            <li key={it.name} className="flex items-center justify-between gap-3">
+              <span className="min-w-0 break-words font-medium">{it.name}</span>
+              <span className="shrink-0 text-muted-foreground tabular-nums">
+                <Trans
+                  t={t}
+                  i18nKey="orders:detail.stockWarn.line"
+                  values={{ required: it.required, available: it.available }}
+                  components={{
+                    req: <span className="font-semibold text-foreground" />,
+                    avail: <span className={`font-semibold ${it.available <= 0 ? 'text-red-700 dark:text-red-400' : 'text-amber-700 dark:text-amber-400'}`} />,
+                  }}
+                />
+              </span>
+            </li>
+          ))}
+        </ul>
+        <p className="text-sm text-muted-foreground">{t('detail.stockWarn.question')}</p>
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={!!unpackageConfirm}
+        onOpenChange={(open) => { if (!open) setUnpackageConfirm(null); }}
+        title={t('detail.confirmUnpackage')}
+        icon={Undo2}
+        confirmLabel={t('orderDialogs:packaging.reverse')}
+        onConfirm={() => {
+          const proceed = unpackageConfirm?.onProceed;
+          setUnpackageConfirm(null);
+          proceed?.();
+        }}
+      />
     </>
   );
 }
