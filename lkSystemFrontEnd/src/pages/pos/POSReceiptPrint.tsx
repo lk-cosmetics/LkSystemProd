@@ -70,7 +70,8 @@ export function POSReceiptPrint({ data }: { data: PrintableOrderData }) {
       ? logoSrc ?? (brandSlug ? `/brands/${brandSlug}.png` : DEFAULT_LOGO)
       : null;
 
-  const storeName = channel?.name || 'POS';
+  // Printed ticket: always French, whatever the interface language.
+  const storeName = channel?.name || 'Point de vente';
 
   const discount = Number(discountTotal ?? 0);
   const showDiscount = discount > 0.0005;

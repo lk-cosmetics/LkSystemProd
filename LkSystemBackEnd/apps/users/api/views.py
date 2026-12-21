@@ -3,20 +3,38 @@ LkSystem Users App - API Views
 ViewSets for User, Role, and Profile management.
 """
 
+from collections.abc import Mapping
+
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.core.cache.backends.locmem import LocMemCache
+from django.db.models import Q
+from django.utils import translation
+from django.utils.translation import gettext as _
 from rest_framework import viewsets, status, generics
 from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.views import APIView
+from rest_framework_simplejwt.exceptions import TokenError
+from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework.filters import SearchFilter, OrderingFilter
 from drf_spectacular.utils import extend_schema, extend_schema_view, OpenApiParameter
 
+from apps.rbac.services import PermissionService, visible_brand_ids
+from core.throttling import (
+    LOGIN_THROTTLES,
+    PASSWORD_RESET_THROTTLES,
+    InvitationIPThrottle,
+    PasswordResetIPThrottle,
+)
 from ..models import Profile
 from .serializers import (
     LkSystemTokenObtainPairSerializer,
+    issue_tokens,
     ProfileSerializer,
     UserListSerializer,
     UserDetailSerializer,
@@ -34,6 +52,81 @@ from .serializers import (
 from ..models import Invitation
 
 User = get_user_model()
+
+
+# =============================================================================
+# SCOPE HELPERS (shared by the user and profile endpoints)
+# =============================================================================
+
+def users_in_reach(user, queryset):
+    """Narrow a ``User`` queryset to the accounts ``user`` may see and manage.
+
+    Platform admins: the selected company, or everyone when none is selected.
+    Everyone else: their active company only (nothing without one). Inside it,
+    company-scoped roles see every account; brand / channel-scoped ones only the
+    accounts tied to the brands they reach — mirroring the ``_authz_manage_user``
+    edit guard, so a list never shows a user the caller could not manage.
+    """
+    if not user.is_authenticated:
+        return queryset.none()
+
+    if PermissionService.is_platform_admin(user):
+        if user.current_company_id:
+            queryset = queryset.filter(current_company_id=user.current_company_id)
+        return queryset
+
+    if not user.current_company_id:
+        return queryset.none()
+    queryset = queryset.filter(current_company_id=user.current_company_id)
+
+    if user.user_roles.filter(role__scope_type='company').exists():
+        return queryset
+    brand_ids = visible_brand_ids(user)
+    if brand_ids is None:
+        return queryset
+    if not brand_ids:
+        return queryset.none()
+    return queryset.filter(
+        Q(allowed_brands__id__in=brand_ids)
+        | Q(user_roles__brand_id__in=brand_ids)
+        | Q(user_roles__sales_channel__brand_id__in=brand_ids)
+    ).distinct()
+
+
+def can_view_user_profiles(user):
+    """May ``user`` read the personal file (identity documents, address…) of the
+    accounts in their reach? Holders of ``view_users`` or ``edit_users``."""
+    perms = PermissionService.get_capability_permissions(
+        user, company=user.current_company,
+    )
+    return bool(perms & {'view_users', 'edit_users'})
+
+
+class _PasswordChangeAttempts:
+    """Failed password changes of one user: 5 per 15 minutes, then 429.
+
+    Counted in the shared cache (Redis). That cache swallows connection errors
+    (IGNORE_EXCEPTIONS), which used to switch this limit off silently while
+    Redis was down; a write the shared cache drops now lands in a per-process
+    memory store, so the limit still holds (per worker) during an outage.
+    """
+
+    LIMIT = 5
+    WINDOW = 15 * 60
+    _fallback = LocMemCache('users-password-change-attempts', {})
+
+    def __init__(self, user_id):
+        self.key = f'password_change_attempts:{user_id}'
+        self.count = max(cache.get(self.key) or 0, self._fallback.get(self.key) or 0)
+
+    def record_failure(self):
+        self.count += 1
+        if not cache.set(self.key, self.count, timeout=self.WINDOW):
+            self._fallback.set(self.key, self.count, timeout=self.WINDOW)
+
+    def clear(self):
+        cache.delete(self.key)
+        self._fallback.delete(self.key)
 
 
 # =============================================================================
@@ -55,6 +148,9 @@ class LkSystemTokenObtainPairView(TokenObtainPairView):
     """
     permission_classes = [AllowAny]
     serializer_class = LkSystemTokenObtainPairSerializer
+    # Per IP and per matricule: stops password guessing, from one machine or
+    # spread over many.
+    throttle_classes = LOGIN_THROTTLES
 
 
 # =============================================================================
@@ -87,7 +183,9 @@ class ForgotPasswordView(APIView):
     """
     permission_classes = [AllowAny]
     serializer_class = ForgotPasswordSerializer
-    
+    # Per IP, and a cap on the e-mails sent to one address (no inbox flooding).
+    throttle_classes = PASSWORD_RESET_THROTTLES
+
     def post(self, request):
         serializer = ForgotPasswordSerializer(
             data=request.data,
@@ -97,7 +195,7 @@ class ForgotPasswordView(APIView):
         serializer.save()
         
         return Response({
-            'message': 'If an account with this email exists, a password reset link has been sent.',
+            'message': _('If an account with this email exists, a password reset link has been sent.'),
             'email': serializer.validated_data['email'],
         })
 
@@ -127,14 +225,19 @@ class ResetPasswordView(APIView):
     """
     permission_classes = [AllowAny]
     serializer_class = ResetPasswordSerializer
-    
+    # Per IP only. The per-address counter is shared with forgot-password and
+    # set to 3/hour: request + open the link + submit would already use it up,
+    # so one rejected password would lock the user out. The 256-bit token
+    # cannot be guessed, the IP limit is what matters here.
+    throttle_classes = [PasswordResetIPThrottle]
+
     def post(self, request):
         serializer = ResetPasswordSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         serializer.save()
         
         return Response({
-            'message': 'Password has been reset successfully. You can now login with your new password.',
+            'message': _('Password has been reset successfully. You can now log in with your new password.'),
         })
 
 
@@ -159,36 +262,47 @@ class ValidateResetTokenView(APIView):
     """
     permission_classes = [AllowAny]
     serializer_class = ValidateResetTokenSerializer
-    
+    throttle_classes = [PasswordResetIPThrottle]  # see ResetPasswordView
+
     def post(self, request):
         serializer = ValidateResetTokenSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         
         return Response({
             'valid': True,
-            'message': 'Token is valid. You can reset your password.',
+            'message': _('Token is valid. You can reset your password.'),
         })
 
 
 @extend_schema(
     tags=['Auth'],
-    summary='Logout (invalidate tokens)',
-    description='Logout the user. Note: With JWT, tokens are stateless. This endpoint is for frontend compatibility.',
+    summary='Logout (revoke the refresh token)',
+    description=(
+        'Body: `{"refresh": "<refresh token>"}`. The refresh token is blacklisted, '
+        'so it can no longer mint access tokens. Always answers 200.'
+    ),
 )
 class LogoutView(APIView):
     """
-    Logout endpoint for frontend compatibility.
-    POST /api/v1/auth/logout/
-    
-    Note: JWT tokens are stateless. The frontend should:
-    1. Delete the tokens from local storage
-    2. Optionally call this endpoint for logging purposes
+    POST /api/v1/auth/logout/ — ends the session of the refresh token sent.
+
+    No authentication: an expired access token must not prevent a logout, and
+    the signed refresh token is the proof of the session. Idempotent; a missing,
+    expired, forged or already revoked token leaves nothing to revoke.
     """
     permission_classes = [AllowAny]
-    
+    authentication_classes = []
+
     def post(self, request):
+        data = request.data if isinstance(request.data, Mapping) else {}
+        raw = data.get('refresh')
+        if isinstance(raw, str) and raw:
+            try:
+                RefreshToken(raw).blacklist()
+            except TokenError:
+                pass
         return Response({
-            'message': 'Logged out successfully. Please delete your tokens.',
+            'message': _('Logged out successfully. Please delete your tokens.'),
         })
 
 
@@ -273,44 +387,19 @@ class UserViewSet(viewsets.ModelViewSet):
             queryset = queryset.prefetch_related(
                 'allowed_brands', 'profile', 'user_roles__role',
             )
-        
-        # ── Scope the user list to exactly what the caller may manage ──────
-        from django.db.models import Q
-        from apps.rbac.services import PermissionService, visible_brand_ids
 
-        user = self.request.user
-        if not user.is_authenticated:
-            return queryset.none()
+        # Scope the user list to exactly what the caller may manage.
+        return users_in_reach(self.request.user, queryset)
 
-        # Platform admin: scoped to the selected company in workspace context;
-        # with no company selected, every user (global mode).
-        if PermissionService.is_platform_admin(user):
-            if user.current_company_id:
-                queryset = queryset.filter(current_company_id=user.current_company_id)
-            return queryset
-
-        # Everyone else is confined to their active company.
-        if not user.current_company_id:
-            return queryset.none()
-        queryset = queryset.filter(current_company_id=user.current_company_id)
-
-        # Company-scoped managers (CEO / Company Manager) see every user in the
-        # company. Brand/channel-scoped managers (e.g. Brand Manager) see only
-        # users tied to the brand(s) they can reach — mirroring the
-        # _authz_manage_user edit guard, so the list never exposes a user the
-        # caller could not manage anyway.
-        if user.user_roles.filter(role__scope_type='company').exists():
-            return queryset
-        brand_ids = visible_brand_ids(user)
-        if brand_ids is None:
-            return queryset
-        if not brand_ids:
-            return queryset.none()
-        return queryset.filter(
-            Q(allowed_brands__id__in=brand_ids)
-            | Q(user_roles__brand_id__in=brand_ids)
-            | Q(user_roles__sales_channel__brand_id__in=brand_ids)
-        ).distinct()
+    def retrieve(self, request, *args, **kwargs):
+        """User details. The nested personal file (identity documents, birth
+        date, address…) follows the ``/users/profiles/`` rule: only the account
+        owner and holders of ``view_users`` / ``edit_users`` see it."""
+        instance = self.get_object()
+        data = self.get_serializer(instance).data
+        if instance.id != request.user.id and not can_view_user_profiles(request.user):
+            data['profile'] = None
+        return Response(data)
 
     # ── Authorization for destructive / privileged actions on OTHER users ──
     # Fields that scope or authorize an account. Nobody sets them on their own
@@ -328,7 +417,8 @@ class UserViewSet(viewsets.ModelViewSet):
             data.pop(field, None)
         return data
 
-    def _authz_manage_user(self, actor, target, *, codename, allow_self):
+    @staticmethod
+    def _authz_manage_user(actor, target, *, codename, allow_self):
         """Authorize ``actor`` deleting / admin-editing ``target``.
 
         Permission- AND privilege-based, never role-name hard-coded:
@@ -340,13 +430,10 @@ class UserViewSet(viewsets.ModelViewSet):
              Manager (or any lower role) from deleting / deactivating the CEO,
              derived purely from permissions + scope_type, with no role names.
         """
-        from rest_framework.exceptions import PermissionDenied
-        from apps.rbac.services import PermissionService
-
         if actor.id == target.id:
             if allow_self:
                 return
-            raise PermissionDenied('You cannot perform this action on your own account.')
+            raise PermissionDenied(_('You cannot perform this action on your own account.'))
 
         if actor.is_superuser:
             return
@@ -367,16 +454,16 @@ class UserViewSet(viewsets.ModelViewSet):
                         has_perm = True
                         break
         if not has_perm:
-            raise PermissionDenied('You do not have permission to manage this user.')
+            raise PermissionDenied(_('You do not have permission to manage this user.'))
 
         # (2) Privilege guard — never act on someone more privileged than you.
         if PermissionService.is_platform_admin(target):
-            raise PermissionDenied('You cannot manage a platform administrator.')
+            raise PermissionDenied(_('You cannot manage a platform administrator.'))
         actor_perms = PermissionService.get_user_permissions(actor)
         target_perms = PermissionService.get_user_permissions(target)
         if not target_perms <= actor_perms:
             raise PermissionDenied(
-                'You cannot manage a user whose permissions exceed your own.'
+                _('You cannot manage a user whose permissions exceed your own.')
             )
 
     def destroy(self, request, *args, **kwargs):
@@ -480,28 +567,26 @@ Change the password for a user with role-based permission hierarchy.
         Change user's password with role-based permissions.
         POST /api/v1/users/{id}/change_password/
         """
-        from django.core.cache import cache
         from django.core.mail import send_mail
         from django.conf import settings
         import logging
-        
+
         logger = logging.getLogger(__name__)
         target_user = self.get_object()
         requesting_user = request.user
-        
+
         # =================================================================
-        # RATE LIMITING: 5 attempts per 15 minutes per user
+        # RATE LIMITING: 5 failed attempts per 15 minutes per user
         # =================================================================
-        rate_limit_key = f'password_change_attempts:{requesting_user.id}'
-        attempts = cache.get(rate_limit_key, 0)
-        
-        if attempts >= 5:
+        attempts = _PasswordChangeAttempts(requesting_user.id)
+
+        if attempts.count >= _PasswordChangeAttempts.LIMIT:
             logger.warning(
                 f'Rate limit exceeded for password change. '
                 f'User: {requesting_user.matricule}, Target: {target_user.matricule}'
             )
             return Response(
-                {'detail': 'Too many password change attempts. Please try again in 15 minutes.'},
+                {'detail': _('Too many password change attempts. Please try again in 15 minutes.')},
                 status=status.HTTP_429_TOO_MANY_REQUESTS
             )
         
@@ -513,14 +598,13 @@ Change the password for a user with role-based permission hierarchy.
         )
         
         if not permission_granted:
-            # Increment rate limit counter on failed permission
-            cache.set(rate_limit_key, attempts + 1, timeout=900)  # 15 minutes
+            attempts.record_failure()
             logger.warning(
                 f'Unauthorized password change attempt. '
                 f'User: {requesting_user.matricule} tried to change {target_user.matricule}'
             )
             return Response(
-                {'detail': 'You do not have permission to change this user\'s password.'},
+                {'detail': _('You do not have permission to change this user\'s password.')},
                 status=status.HTTP_403_FORBIDDEN
             )
         
@@ -533,21 +617,22 @@ Change the password for a user with role-based permission hierarchy.
         )
         
         if not serializer.is_valid():
-            # Increment rate limit counter on validation failure
-            cache.set(rate_limit_key, attempts + 1, timeout=900)
+            attempts.record_failure()
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-        
-        # Change the password
+
+        # Change the password. Every session opened with the old one ends
+        # (a thief holding a token is thrown out); the caller's own session
+        # continues with the fresh tokens returned below.
         target_user.set_password(serializer.validated_data['new_password'])
+        target_user.end_sessions()
         target_user.save()
-        
-        # Clear rate limit on success
-        cache.delete(rate_limit_key)
-        
+
+        attempts.clear()
+
         # =================================================================
         # LOGGING: Record password change event
         # =================================================================
-        is_self_change = requesting_user == target_user
+        is_self_change = requesting_user.id == target_user.id
         logger.info(
             f'Password changed successfully. '
             f'Target: {target_user.matricule}, '
@@ -561,25 +646,32 @@ Change the password for a user with role-based permission hierarchy.
         # =================================================================
         try:
             if target_user.email:
-                subject = 'LkSystem - Your Password Has Been Changed'
-                
-                if is_self_change:
-                    message = (
-                        f'Hello {target_user.get_full_name()},\n\n'
-                        f'Your password was successfully changed.\n\n'
-                        f'If you did not make this change, please contact your administrator immediately.\n\n'
-                        f'Best regards,\n'
-                        f'LkSystem Team'
-                    )
-                else:
-                    message = (
-                        f'Hello {target_user.get_full_name()},\n\n'
-                        f'Your password was changed by {requesting_user.get_full_name()} ({permission_type}).\n\n'
-                        f'If you did not authorize this change, please contact your administrator immediately.\n\n'
-                        f'Best regards,\n'
-                        f'LkSystem Team'
-                    )
-                
+                # The email goes out in the account owner's language, not the
+                # language of whoever made the change.
+                with translation.override(getattr(target_user, 'language', None) or 'fr'):
+                    subject = _('LkSystem - Your Password Has Been Changed')
+
+                    if is_self_change:
+                        message = _(
+                            'Hello %(name)s,\n\n'
+                            'Your password was successfully changed.\n\n'
+                            'If you did not make this change, please contact your administrator immediately.\n\n'
+                            'Best regards,\n'
+                            'LkSystem Team'
+                        ) % {'name': target_user.get_full_name()}
+                    else:
+                        message = _(
+                            'Hello %(name)s,\n\n'
+                            'Your password was changed by %(changed_by)s (%(permission_type)s).\n\n'
+                            'If you did not authorize this change, please contact your administrator immediately.\n\n'
+                            'Best regards,\n'
+                            'LkSystem Team'
+                        ) % {
+                            'name': target_user.get_full_name(),
+                            'changed_by': requesting_user.get_full_name(),
+                            'permission_type': permission_type,
+                        }
+
                 send_mail(
                     subject=subject,
                     message=message,
@@ -589,12 +681,16 @@ Change the password for a user with role-based permission hierarchy.
                 )
         except Exception as e:
             logger.error(f'Failed to send password change notification email: {e}')
-        
-        return Response({
-            'detail': 'Password changed successfully.',
+
+        payload = {
+            'detail': _('Password changed successfully.'),
             'changed_by': permission_type,
             'email_notification_sent': bool(target_user.email),
-        })
+        }
+        if is_self_change:
+            # The tokens of this request were just revoked with the others.
+            payload.update(issue_tokens(target_user))
+        return Response(payload)
     
     def _check_password_change_permission(self, requesting_user, target_user):
         """
@@ -625,9 +721,6 @@ Change the password for a user with role-based permission hierarchy.
         # as editing or deleting the user: nobody resets the password of a
         # platform admin or of someone whose permissions exceed their own —
         # that is an account takeover (e.g. a Manager resetting the CEO's).
-        from rest_framework.exceptions import PermissionDenied
-        from apps.rbac.services import PermissionService
-
         try:
             self._authz_manage_user(
                 requesting_user, target_user, codename='edit_users', allow_self=False,
@@ -659,7 +752,7 @@ Change the password for a user with role-based permission hierarchy.
         brand_id = request.query_params.get('brand_id')
         if not brand_id:
             return Response(
-                {'detail': 'brand_id parameter is required.'},
+                {'detail': _('The brand_id parameter is required.')},
                 status=status.HTTP_400_BAD_REQUEST
             )
         
@@ -731,21 +824,36 @@ class InvitationListView(generics.ListAPIView):
     description='Cancel a pending invitation by ID.',
 )
 class CancelInvitationView(APIView):
-    """POST /api/v1/users/invitations/{id}/cancel/"""
+    """POST /api/v1/users/invitations/{id}/cancel/
+
+    Allowed for the inviter, a platform admin, or anyone who may invite users
+    into the invitation's company (``create_users`` there, the permission the
+    invite endpoint requires). Anyone else gets the same 404 as for an unknown
+    id, so other companies' invitations cannot be probed.
+    """
     permission_classes = [IsAuthenticated]
 
+    @staticmethod
+    def _may_cancel(user, invitation):
+        if invitation.invited_by_id == user.id or PermissionService.is_platform_admin(user):
+            return True
+        return bool(invitation.company_id) and 'create_users' in (
+            PermissionService.get_capability_permissions(user, company=invitation.company)
+        )
+
     def post(self, request, pk):
-        try:
-            invitation = Invitation.objects.get(
-                pk=pk, status=Invitation.Status.PENDING,
-            )
-        except Invitation.DoesNotExist:
+        invitation = (
+            Invitation.objects.select_related('company')
+            .filter(pk=pk, status=Invitation.Status.PENDING)
+            .first()
+        )
+        if invitation is None or not self._may_cancel(request.user, invitation):
             return Response(
-                {'detail': 'Invitation not found or already processed.'},
+                {'detail': _('Invitation not found or already processed.')},
                 status=status.HTTP_404_NOT_FOUND,
             )
         invitation.cancel()
-        return Response({'detail': 'Invitation cancelled.'})
+        return Response({'detail': _('Invitation cancelled.')})
 
 
 @extend_schema(
@@ -757,6 +865,7 @@ class CancelInvitationView(APIView):
 class ValidateInvitationView(APIView):
     """POST /api/v1/auth/validate-invitation/"""
     permission_classes = [AllowAny]
+    throttle_classes = [InvitationIPThrottle]
 
     def post(self, request):
         serializer = ValidateInvitationSerializer(data=request.data)
@@ -782,13 +891,14 @@ class ValidateInvitationView(APIView):
 class AcceptInvitationView(APIView):
     """POST /api/v1/auth/accept-invitation/"""
     permission_classes = [AllowAny]
+    throttle_classes = [InvitationIPThrottle]
 
     def post(self, request):
         serializer = AcceptInvitationSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
         return Response({
-            'message': 'Account created successfully. You can now log in.',
+            'message': _('Account created successfully. You can now log in.'),
             'matricule': user.matricule,
             'email': user.email,
         }, status=status.HTTP_201_CREATED)
@@ -801,8 +911,11 @@ class AcceptInvitationView(APIView):
 @extend_schema_view(
     list=extend_schema(
         tags=['Profiles'],
-        summary='List all profiles',
-        description='Returns a paginated list of all user profiles.',
+        summary='List profiles',
+        description=(
+            'Your own profile, plus the profiles of the users you can view or '
+            'manage (view_users / edit_users), paginated.'
+        ),
     ),
     retrieve=extend_schema(
         tags=['Profiles'],
@@ -822,31 +935,50 @@ class AcceptInvitationView(APIView):
 )
 class ProfileViewSet(viewsets.ModelViewSet):
     """
-    API ViewSet for Profile management.
-    
+    API ViewSet for Profile management (identity documents, address, diploma…).
+
     Endpoints:
-    - GET /api/v1/users/profiles/ - List all profiles
+    - GET /api/v1/users/profiles/ - List the profiles you may see
     - GET /api/v1/users/profiles/{id}/ - Get profile details
-    - PUT /api/v1/users/profiles/{id}/ - Update a profile
+    - PUT/PATCH /api/v1/users/profiles/{id}/ - Update a profile
+    - DELETE /api/v1/users/profiles/{id}/ - Delete a profile
     - GET /api/v1/users/profiles/my_profile/ - Get current user's profile
+
+    Read: your own profile, plus — with ``view_users`` / ``edit_users`` — the
+    profiles of the accounts you see on the Users page (``users_in_reach``).
+    Write: your own profile, or someone else's with ``edit_users`` over them
+    (``UserViewSet._authz_manage_user``: scope + privilege guard).
+    No create: every account gets its profile automatically (signals.py).
     """
-    
+
     queryset = Profile.objects.all()
     serializer_class = ProfileSerializer
     permission_classes = [IsAuthenticated]
+    http_method_names = ['get', 'put', 'patch', 'delete', 'head', 'options']
     filter_backends = [DjangoFilterBackend, SearchFilter]
     filterset_fields = ['is_complete', 'gender', 'education_level']
     search_fields = ['cin_number', 'user__matricule', 'user__email']
-    
+
     def get_queryset(self):
-        """Optimize and filter by company."""
         queryset = super().get_queryset().select_related('user', 'user__current_company')
-        
         user = self.request.user
-        if not user.is_superuser and user.current_company:
-            queryset = queryset.filter(user__current_company=user.current_company)
-        
-        return queryset
+        own = Q(user_id=user.id)
+        if not can_view_user_profiles(user):
+            return queryset.filter(own)
+        return queryset.filter(own | Q(user__in=users_in_reach(user, User.objects.all())))
+
+    def _authorize_write(self, profile):
+        UserViewSet._authz_manage_user(
+            self.request.user, profile.user, codename='edit_users', allow_self=True,
+        )
+
+    def update(self, request, *args, **kwargs):
+        self._authorize_write(self.get_object())
+        return super().update(request, *args, **kwargs)
+
+    def destroy(self, request, *args, **kwargs):
+        self._authorize_write(self.get_object())
+        return super().destroy(request, *args, **kwargs)
     
     @extend_schema(
         tags=['Profiles'],

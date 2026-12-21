@@ -9,9 +9,14 @@ from django.db import transaction
 from django.core.mail import send_mail
 from django.conf import settings
 from django.template.loader import render_to_string
+from django.utils import translation
+from django.utils.translation import gettext as _
 from rest_framework import serializers
-from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
+from rest_framework_simplejwt.exceptions import AuthenticationFailed
+from rest_framework_simplejwt.serializers import TokenObtainPairSerializer, TokenRefreshSerializer
+from rest_framework_simplejwt.settings import api_settings as jwt_settings
 
+from ..authentication import SESSION_ENDED, TOKEN_VERSION_CLAIM, token_is_current
 from ..models import Profile, PasswordResetToken, Invitation
 from apps.rbac.models import Role
 
@@ -36,6 +41,9 @@ class LkSystemTokenObtainPairSerializer(TokenObtainPairSerializer):
     @classmethod
     def get_token(cls, user):
         token = super().get_token(user)
+
+        # ── Session generation (server-side revocation, see authentication.py) ──
+        token[TOKEN_VERSION_CLAIM] = user.token_version
 
         # ── Identity ──
         token['matricule'] = user.matricule
@@ -125,9 +133,35 @@ class LkSystemTokenObtainPairSerializer(TokenObtainPairSerializer):
             'current_brand_id': user.current_brand_id,
             'allowed_brand_ids': user.get_allowed_brand_ids(),
             'hidden_pages': PermissionService.hidden_page_keys(user),
+            'language': user.language,
         }
 
         return data
+
+
+class LkSystemTokenRefreshSerializer(TokenRefreshSerializer):
+    """Token refresh that refuses an ended session.
+
+    SimpleJWT checks the signature, expiry and blacklist; this also refuses the
+    refresh token of a deleted or deactivated account and one issued before
+    the user's password changed (``token_version``). The new tokens keep the
+    claims of the refresh token, ``token_version`` included.
+    """
+
+    def validate(self, attrs):
+        refresh = self.token_class(attrs['refresh'])
+        user = User.objects.filter(
+            **{jwt_settings.USER_ID_FIELD: refresh.get(jwt_settings.USER_ID_CLAIM)}
+        ).first()
+        if user is None or not user.is_active or not token_is_current(refresh, user):
+            raise AuthenticationFailed(SESSION_ENDED, code='token_revoked')
+        return super().validate(attrs)
+
+
+def issue_tokens(user):
+    """A fresh access/refresh pair for ``user``, with the same claims as login."""
+    refresh = LkSystemTokenObtainPairSerializer.get_token(user)
+    return {'access': str(refresh.access_token), 'refresh': str(refresh)}
 
 
 # =============================================================================
@@ -292,6 +326,7 @@ class UserDetailSerializer(serializers.ModelSerializer):
             'last_login',
             'profile',
             'avatar',
+            'language',
         ]
         read_only_fields = ['id', 'matricule', 'date_joined', 'last_login']
 
@@ -376,6 +411,7 @@ class CreateEmployeeSerializer(serializers.ModelSerializer):
             'last_name',
             'current_company',
             'allowed_brands',
+            'language',
             # Profile fields
             'cin_number',
             'phone',
@@ -396,7 +432,7 @@ class CreateEmployeeSerializer(serializers.ModelSerializer):
         # Password confirmation
         if attrs.get('password') != attrs.get('password_confirm'):
             raise serializers.ValidationError({
-                'password_confirm': 'Passwords do not match.'
+                'password_confirm': _('Passwords do not match.')
             })
 
         # RBAC isolation + privilege ceiling on the assigned role.
@@ -416,7 +452,7 @@ class CreateEmployeeSerializer(serializers.ModelSerializer):
             target_company = attrs.get('current_company') or getattr(actor, 'current_company', None)
             if 'create_users' not in PermissionService.get_capability_permissions(actor, company=target_company):
                 raise serializers.ValidationError(
-                    'You do not have permission to create users.'
+                    _('You do not have permission to create users.')
                 )
 
         if role is not None and actor is not None:
@@ -429,18 +465,18 @@ class CreateEmployeeSerializer(serializers.ModelSerializer):
                 actor_company_id = getattr(actor, 'current_company_id', None)
                 if role.scope_type == 'platform':
                     raise serializers.ValidationError({
-                        'role_id': 'You cannot assign a platform role.'
+                        'role_id': _('You cannot assign a platform role.')
                     })
                 if not actor_company_id:
                     raise serializers.ValidationError({
-                        'role_id': 'You must belong to a company to assign roles.'
+                        'role_id': _('You must belong to a company to assign roles.')
                     })
                 # A company-owned role must match the actor's company; a global
                 # default role (company IS NULL) may be assigned by any company.
                 if role.company_id is not None and role.company_id != actor_company_id:
                     raise serializers.ValidationError({
-                        'role_id': 'You can only assign roles that belong to '
-                                   'your company.'
+                        'role_id': _('You can only assign roles that belong to '
+                                     'your company.')
                     })
                 # Cannot grant a role more powerful than the actor.
                 assert_within_ceiling(
@@ -467,10 +503,10 @@ class CreateEmployeeSerializer(serializers.ModelSerializer):
             return None
         RegexValidator(
             regex=r'^[A-Z0-9]+$',
-            message='CIN must contain only uppercase letters and numbers.',
+            message=_('CIN must contain only uppercase letters and numbers.'),
         )(cin)
         if Profile.objects.filter(cin_number=cin).exists():
-            raise serializers.ValidationError('A profile with this CIN already exists.')
+            raise serializers.ValidationError(_('A profile with this CIN already exists.'))
         return cin
 
     def validate_allowed_brands(self, value):
@@ -484,7 +520,7 @@ class CreateEmployeeSerializer(serializers.ModelSerializer):
         if not company_id:
             if value:
                 raise serializers.ValidationError(
-                    'Cannot assign brands without a company.'
+                    _('Cannot assign brands without a company.')
                 )
             return value
         
@@ -499,8 +535,8 @@ class CreateEmployeeSerializer(serializers.ModelSerializer):
         
         if invalid_brands:
             raise serializers.ValidationError(
-                f"The following brands do not belong to the selected company: "
-                f"{', '.join(invalid_brands)}"
+                _('The following brands do not belong to the selected company: %(brands)s')
+                % {'brands': ', '.join(invalid_brands)}
             )
         
         return value
@@ -622,6 +658,7 @@ class UpdateUserSerializer(serializers.ModelSerializer):
             'allowed_brands',
             'assigned_sales_channel',
             'is_active',
+            'language',
         ]
 
     def _is_platform_admin(self):
@@ -639,7 +676,7 @@ class UpdateUserSerializer(serializers.ModelSerializer):
         if instance and value and instance.current_company_id != getattr(value, 'id', None):
             if not self._is_platform_admin():
                 raise serializers.ValidationError(
-                    'Only a platform admin can move a user between companies.'
+                    _('Only a platform admin can move a user between companies.')
                 )
         return value
 
@@ -663,7 +700,7 @@ class UpdateUserSerializer(serializers.ModelSerializer):
             if not effective_company:
                 if brands:
                     raise serializers.ValidationError({
-                        'allowed_brands': 'Cannot assign brands to a user without a company.',
+                        'allowed_brands': _('Cannot assign brands to a user without a company.'),
                     })
             else:
                 invalid = [
@@ -673,8 +710,8 @@ class UpdateUserSerializer(serializers.ModelSerializer):
                 if invalid:
                     raise serializers.ValidationError({
                         'allowed_brands': (
-                            f"The following brands do not belong to the user's company: "
-                            f"{', '.join(invalid)}"
+                            _("The following brands do not belong to the user's company: %(brands)s")
+                            % {'brands': ', '.join(invalid)}
                         ),
                     })
 
@@ -688,7 +725,7 @@ class UpdateUserSerializer(serializers.ModelSerializer):
             eff_company_id = getattr(effective_company, 'id', None)
             if not eff_company_id or channel.brand.company_id != eff_company_id:
                 raise serializers.ValidationError({
-                    'assigned_sales_channel': "Sales channel does not belong to the user's company.",
+                    'assigned_sales_channel': _("Sales channel does not belong to the user's company."),
                 })
 
             # (b) The channel's brand must be one the user can reach. Skip only
@@ -705,7 +742,7 @@ class UpdateUserSerializer(serializers.ModelSerializer):
                 eff_brand_ids = {getattr(b, 'id', b) for b in (eff_brands or [])}
                 if channel.brand_id not in eff_brand_ids:
                     raise serializers.ValidationError({
-                        'assigned_sales_channel': "Sales channel must belong to one of the user's brands.",
+                        'assigned_sales_channel': _("Sales channel must belong to one of the user's brands."),
                     })
 
             # (c) A non-platform actor may only pin a user to a sales point
@@ -717,7 +754,7 @@ class UpdateUserSerializer(serializers.ModelSerializer):
                 reachable = visible_sales_channel_ids(actor)
                 if reachable is not None and channel.id not in reachable:
                     raise serializers.ValidationError({
-                        'assigned_sales_channel': 'That sales point is outside your scope.',
+                        'assigned_sales_channel': _('That sales point is outside your scope.'),
                     })
         return attrs
 
@@ -837,7 +874,7 @@ class ChangePasswordSerializer(serializers.Serializer):
     def validate(self, attrs):
         if attrs['new_password'] != attrs['new_password_confirm']:
             raise serializers.ValidationError({
-                'new_password_confirm': 'New passwords do not match.'
+                'new_password_confirm': _('New passwords do not match.')
             })
         
         # Check if old_password is required based on permission hierarchy
@@ -851,7 +888,7 @@ class ChangePasswordSerializer(serializers.Serializer):
         # Superadmin, CEO, Manager changing other users don't need old password
         if not can_skip_old_password and not attrs.get('old_password'):
             raise serializers.ValidationError({
-                'old_password': 'This field is required when changing your own password.'
+                'old_password': _('This field is required when changing your own password.')
             })
         
         return attrs
@@ -868,7 +905,7 @@ class ChangePasswordSerializer(serializers.Serializer):
             return value
         
         if not target_user.check_password(value):
-            raise serializers.ValidationError('Old password is incorrect.')
+            raise serializers.ValidationError(_('Old password is incorrect.'))
         return value
     
     def _can_change_others_password(self, requesting_user, target_user):
@@ -972,23 +1009,23 @@ class ForgotPasswordSerializer(serializers.Serializer):
             frontend_url = getattr(settings, 'FRONTEND_URL', 'http://localhost:5173')
             reset_url = f"{frontend_url}/reset-password?token={token}&email={email}"
             
-            # Send email
-            subject = 'LkSystem - Password Reset Request'
-            message = f"""
-Hello {user.get_full_name() or user.matricule},
-
-You requested a password reset for your LkSystem account.
-
-Click the link below to reset your password:
-{reset_url}
-
-This link will expire in 1 hour.
-
-If you did not request this reset, please ignore this email.
-
-Best regards,
-LkSystem Team
-            """
+            # Send email, in the account owner's language (the request may
+            # come from a logged-out browser in another language).
+            with translation.override(getattr(user, 'language', None) or 'fr'):
+                subject = _('LkSystem - Password Reset Request')
+                message = _(
+                    'Hello %(name)s,\n\n'
+                    'You requested a password reset for your LkSystem account.\n\n'
+                    'Click the link below to reset your password:\n'
+                    '%(reset_url)s\n\n'
+                    'This link will expire in 1 hour.\n\n'
+                    'If you did not request this reset, please ignore this email.\n\n'
+                    'Best regards,\n'
+                    'LkSystem Team'
+                ) % {
+                    'name': user.get_full_name() or user.matricule,
+                    'reset_url': reset_url,
+                }
             
             send_mail(
                 subject=subject,
@@ -1003,6 +1040,28 @@ LkSystem Team
             pass
         
         return {'email': email}
+
+
+def _usable_reset_token(email, token):
+    """The unused, unexpired reset token matching this e-mail and token.
+
+    Unknown e-mail, unknown / used / expired token: one and the same error, so
+    the endpoints cannot tell anyone which e-mails have an account.
+    """
+    reset_token = (
+        PasswordResetToken.objects.select_related('user')
+        .filter(
+            user__email=email.lower(),
+            token=PasswordResetToken.hash_token(token),
+            is_used=False,
+        )
+        .first()
+    )
+    if reset_token is None or not reset_token.is_valid:
+        raise serializers.ValidationError({
+            'token': _('This reset link is invalid or has expired. Please request a new one.'),
+        })
+    return reset_token
 
 
 class ResetPasswordSerializer(serializers.Serializer):
@@ -1027,48 +1086,23 @@ class ResetPasswordSerializer(serializers.Serializer):
         # Password confirmation
         if attrs['new_password'] != attrs['new_password_confirm']:
             raise serializers.ValidationError({
-                'new_password_confirm': 'Passwords do not match.'
+                'new_password_confirm': _('Passwords do not match.')
             })
         
-        # Validate token
-        email = attrs['email'].lower()
-        token = attrs['token']
-        
-        try:
-            user = User.objects.get(email=email)
-            reset_token = PasswordResetToken.objects.get(
-                user=user,
-                token=token,
-                is_used=False
-            )
-            
-            if not reset_token.is_valid:
-                raise serializers.ValidationError({
-                    'token': 'This reset link has expired. Please request a new one.'
-                })
-            
-            attrs['user'] = user
-            attrs['reset_token'] = reset_token
-            
-        except User.DoesNotExist:
-            raise serializers.ValidationError({
-                'email': 'Invalid email address.'
-            })
-        except PasswordResetToken.DoesNotExist:
-            raise serializers.ValidationError({
-                'token': 'Invalid or expired reset token.'
-            })
-        
+        reset_token = _usable_reset_token(attrs['email'], attrs['token'])
+        attrs['user'] = reset_token.user
+        attrs['reset_token'] = reset_token
         return attrs
-    
+
     def create(self, validated_data):
         """Reset the password."""
         user = validated_data['user']
         reset_token = validated_data['reset_token']
         new_password = validated_data['new_password']
-        
-        # Set new password
+
+        # Set new password; whoever was signed in with the old one is signed out.
         user.set_password(new_password)
+        user.end_sessions()
         user.save()
         
         # Mark token as used
@@ -1085,31 +1119,7 @@ class ValidateResetTokenSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         """Validate the token is valid."""
-        email = attrs['email'].lower()
-        token = attrs['token']
-
-        try:
-            user = User.objects.get(email=email)
-            reset_token = PasswordResetToken.objects.get(
-                user=user,
-                token=token,
-                is_used=False
-            )
-
-            if not reset_token.is_valid:
-                raise serializers.ValidationError({
-                    'token': 'This reset link has expired.'
-                })
-
-        except User.DoesNotExist:
-            raise serializers.ValidationError({
-                'email': 'Invalid email address.'
-            })
-        except PasswordResetToken.DoesNotExist:
-            raise serializers.ValidationError({
-                'token': 'Invalid or expired reset token.'
-            })
-
+        _usable_reset_token(attrs['email'], attrs['token'])
         return attrs
 
 
@@ -1134,7 +1144,7 @@ class InviteEmployeeSerializer(serializers.Serializer):
     def validate_email(self, value):
         value = value.lower()
         if User.objects.filter(email=value).exists():
-            raise serializers.ValidationError('A user with this email already exists.')
+            raise serializers.ValidationError(_('A user with this email already exists.'))
         return value
 
     def validate_role_id(self, value):
@@ -1142,7 +1152,7 @@ class InviteEmployeeSerializer(serializers.Serializer):
         try:
             Role.objects.get(id=value)
         except Role.DoesNotExist:
-            raise serializers.ValidationError('Role does not exist.')
+            raise serializers.ValidationError(_('Role does not exist.'))
         return value
 
     def validate_company_id(self, value):
@@ -1150,7 +1160,7 @@ class InviteEmployeeSerializer(serializers.Serializer):
         try:
             Company.objects.get(id=value)
         except Company.DoesNotExist:
-            raise serializers.ValidationError('Company does not exist.')
+            raise serializers.ValidationError(_('Company does not exist.'))
         return value
 
     def validate(self, attrs):
@@ -1178,7 +1188,7 @@ class InviteEmployeeSerializer(serializers.Serializer):
         request = self.context.get('request')
         inviter = request.user if request else None
         if not inviter or not inviter.is_authenticated:
-            raise serializers.ValidationError('Authentication required.')
+            raise serializers.ValidationError(_('Authentication required.'))
 
         if not inviter.is_superuser:
             # Capability check across the inviter's active company INCLUDING its
@@ -1189,7 +1199,7 @@ class InviteEmployeeSerializer(serializers.Serializer):
             )
             if 'create_users' not in inviter_perms:
                 raise serializers.ValidationError(
-                    "You don't have permission to invite users to this company."
+                    _("You don't have permission to invite users to this company.")
                 )
             # The one escalation the permission ceiling below cannot catch: a
             # non-platform admin must never mint a platform-scoped (cross-company)
@@ -1197,7 +1207,7 @@ class InviteEmployeeSerializer(serializers.Serializer):
             if (role.scope_type or '').lower() == 'platform' \
                     and not PermissionService.is_platform_admin(inviter):
                 raise serializers.ValidationError({
-                    'role_id': "You can't invite a user to a platform-wide role.",
+                    'role_id': _("You can't invite a user to a platform-wide role."),
                 })
             # Tenant isolation: the role must be one owned by the target
             # company, never a global template or another tenant's role.
@@ -1208,8 +1218,8 @@ class InviteEmployeeSerializer(serializers.Serializer):
                     and role.company_id is not None
                     and role.company_id != company.id):
                 raise serializers.ValidationError({
-                    'role_id': 'You can only invite users to roles that belong '
-                               'to this company.'
+                    'role_id': _('You can only invite users to roles that belong '
+                                 'to this company.')
                 })
             # Privilege ceiling — the real escalation guard: the inviter may only
             # grant a role whose permissions are a subset of their own. This lets
@@ -1230,7 +1240,7 @@ class InviteEmployeeSerializer(serializers.Serializer):
             if invalid.exists():
                 names = ', '.join(invalid.values_list('name', flat=True))
                 raise serializers.ValidationError({
-                    'brand_ids': f'These brands do not belong to the company: {names}'
+                    'brand_ids': _('These brands do not belong to the company: %(names)s') % {'names': names}
                 })
             attrs['_brands'] = list(brands)
         else:
@@ -1243,11 +1253,11 @@ class InviteEmployeeSerializer(serializers.Serializer):
                 sc = SalesChannel.objects.get(id=sc_id)
             except SalesChannel.DoesNotExist:
                 raise serializers.ValidationError({
-                    'sales_channel_id': 'Sales channel does not exist.'
+                    'sales_channel_id': _('Sales channel does not exist.')
                 })
             if sc.brand.company_id != company.id:
                 raise serializers.ValidationError({
-                    'sales_channel_id': 'Sales channel does not belong to this company.'
+                    'sales_channel_id': _('Sales channel does not belong to this company.')
                 })
             attrs['_sales_channel'] = sc
         else:
@@ -1262,14 +1272,15 @@ class InviteEmployeeSerializer(serializers.Serializer):
         if scope == 'brand' and not attrs['_brands']:
             raise serializers.ValidationError({
                 'brand_ids': (
-                    f"{role.name} is brand-scoped — pick at least one brand. "
-                    f"Without it the resulting user would have no effective permissions."
+                    _('%(role)s is brand-scoped — pick at least one brand. '
+                      'Without it the resulting user would have no effective permissions.')
+                    % {'role': role.name}
                 ),
             })
         if scope == 'channel' and not attrs['_sales_channel']:
             raise serializers.ValidationError({
                 'sales_channel_id': (
-                    f"{role.name} is channel-scoped — pick a sales channel."
+                    _('%(role)s is channel-scoped — pick a sales channel.') % {'role': role.name}
                 ),
             })
 
@@ -1280,8 +1291,8 @@ class InviteEmployeeSerializer(serializers.Serializer):
         if role_requires_sales_point(role) and not attrs['_sales_channel']:
             raise serializers.ValidationError({
                 'sales_channel_id': (
-                    f"{role.name} works at a single sales point — pick the sales "
-                    f"channel this user will operate."
+                    _('%(role)s works at a single sales point — pick the sales '
+                      'channel this user will operate.') % {'role': role.name}
                 ),
             })
 
@@ -1306,17 +1317,23 @@ class InviteEmployeeSerializer(serializers.Serializer):
             f"?token={invitation.token}&email={invitation.email}"
         )
 
-        subject = 'LkSystem - You\'ve Been Invited'
-        message = (
-            f"Hello,\n\n"
-            f"You've been invited to join LkSystem by "
-            f"{request.user.get_full_name() or request.user.matricule}.\n\n"
-            f"Click the link below to create your account:\n"
-            f"{invite_url}\n\n"
-            f"This link expires in 72 hours.\n\n"
-            f"Best regards,\n"
-            f"LkSystem Team"
-        )
+        # The invitee has no account (so no language) yet: write to them in
+        # the inviter's language.
+        inviter_language = getattr(request.user, 'language', None) or translation.get_language()
+        with translation.override(inviter_language):
+            subject = _("LkSystem - You've Been Invited")
+            message = _(
+                'Hello,\n\n'
+                "You've been invited to join LkSystem by %(inviter)s.\n\n"
+                'Click the link below to create your account:\n'
+                '%(invite_url)s\n\n'
+                'This link expires in 72 hours.\n\n'
+                'Best regards,\n'
+                'LkSystem Team'
+            ) % {
+                'inviter': request.user.get_full_name() or request.user.matricule,
+                'invite_url': invite_url,
+            }
 
         send_mail(
             subject=subject,
@@ -1374,12 +1391,12 @@ class ValidateInvitationSerializer(serializers.Serializer):
             )
         except Invitation.DoesNotExist:
             raise serializers.ValidationError({
-                'token': 'Invalid or expired invitation.'
+                'token': _('Invalid or expired invitation.')
             })
 
         if not invitation.is_valid:
             raise serializers.ValidationError({
-                'token': 'This invitation has expired.'
+                'token': _('This invitation has expired.')
             })
 
         attrs['_invitation'] = invitation
@@ -1408,7 +1425,7 @@ class AcceptInvitationSerializer(serializers.Serializer):
     def validate(self, attrs):
         if attrs['password'] != attrs['password_confirm']:
             raise serializers.ValidationError({
-                'password_confirm': 'Passwords do not match.'
+                'password_confirm': _('Passwords do not match.')
             })
 
         email = attrs['email'].lower()
@@ -1422,17 +1439,17 @@ class AcceptInvitationSerializer(serializers.Serializer):
             )
         except Invitation.DoesNotExist:
             raise serializers.ValidationError({
-                'token': 'Invalid or expired invitation.'
+                'token': _('Invalid or expired invitation.')
             })
 
         if not invitation.is_valid:
             raise serializers.ValidationError({
-                'token': 'This invitation has expired.'
+                'token': _('This invitation has expired.')
             })
 
         if User.objects.filter(email=email).exists():
             raise serializers.ValidationError({
-                'email': 'A user with this email already exists.'
+                'email': _('A user with this email already exists.')
             })
 
         attrs['_invitation'] = invitation
@@ -1450,11 +1467,11 @@ class AcceptInvitationSerializer(serializers.Serializer):
         # silently produce a zero-permission user. Fail loudly instead.
         if invitation.role is None:
             raise serializers.ValidationError({
-                'token': 'This invitation\'s role no longer exists. Please request a new invitation.',
+                'token': _("This invitation's role no longer exists. Please request a new invitation."),
             })
         if company is None:
             raise serializers.ValidationError({
-                'token': 'This invitation\'s company no longer exists. Please request a new invitation.',
+                'token': _("This invitation's company no longer exists. Please request a new invitation."),
             })
 
         # Generate matricule

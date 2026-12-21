@@ -8,6 +8,7 @@ from rest_framework_simplejwt.views import TokenRefreshView, TokenVerifyView
 from rest_framework.permissions import AllowAny
 from drf_spectacular.utils import extend_schema
 
+from core.throttling import TokenRefreshIPThrottle
 from .api.views import (
     LkSystemTokenObtainPairView,
     ForgotPasswordView,
@@ -44,7 +45,9 @@ urlpatterns = [
 # Extend SimpleJWT views with schema and AllowAny permission
 @extend_schema(tags=['Auth'], summary='Refresh access token', description='Get a new access token using the refresh token.')
 class PublicTokenRefreshView(TokenRefreshView):
+    # Serializer: SIMPLE_JWT['TOKEN_REFRESH_SERIALIZER'] (refuses ended sessions).
     permission_classes = [AllowAny]
+    throttle_classes = [TokenRefreshIPThrottle]
 
 
 @extend_schema(tags=['Auth'], summary='Verify token', description='Verify if a token is valid.')

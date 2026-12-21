@@ -15,6 +15,7 @@
  *   4. Manual fallback input always available
  */
 import { useState, useRef, useEffect, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Camera,
   Keyboard,
@@ -27,6 +28,7 @@ import type { Html5Qrcode as Html5QrcodeType } from 'html5-qrcode';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog } from '@/components/ui/dialog';
+import i18n from '@/i18n';
 import {
   POSDialogBody,
   POSDialogContent,
@@ -64,7 +66,7 @@ const sanitizeFeedbackMessage = (message: string): string => {
   if (!normalized) return '';
 
   if (looksLikeHtml || normalized.length > 220) {
-    return 'Unexpected server error. Please retry. You can use Copy error to share details.';
+    return i18n.t('posUi:scanner.errors.unexpectedServer');
   }
 
   return normalized;
@@ -87,6 +89,7 @@ export function POSCameraScanner({
   feedbackMessage,
   feedbackType,
 }: POSCameraScannerProps) {
+  const { t } = useTranslation(['posUi', 'common']);
   const scannerRef = useRef<Html5QrcodeType | null>(null);
   const lastDetectedRef = useRef<string>('');
   const cooldownRef = useRef<number>(0);
@@ -130,7 +133,9 @@ export function POSCameraScanner({
 
     const container = document.getElementById(SCANNER_ELEMENT_ID);
     if (!container) {
-      setCameraError('Le scanner n’est pas prêt. Veuillez réessayer.');
+      // i18n.t (not the hook's t) keeps this callback stable, so switching the
+      // language does not restart the camera.
+      setCameraError(i18n.t('posUi:scanner.errors.notReady'));
       return;
     }
 
@@ -185,32 +190,26 @@ export function POSCameraScanner({
           msg.includes('NotAllowedError') ||
           msg.includes('undefined'))
       ) {
-        setCameraError('La caméra nécessite une connexion HTTPS sécurisée.');
+        setCameraError(i18n.t('posUi:scanner.errors.httpsRequired'));
       } else if (
         msg.includes('NotAllowedError') ||
         msg.includes('Permission')
       ) {
-        setCameraError(
-          'Accès à la caméra refusé. Autorisez la caméra puis réessayez.'
-        );
+        setCameraError(i18n.t('posUi:scanner.errors.permissionDenied'));
       } else if (msg.includes('NotFoundError') || msg.includes('no camera')) {
-        setCameraError('Aucune caméra détectée sur cet appareil.');
+        setCameraError(i18n.t('posUi:scanner.errors.notFound'));
       } else if (
         msg.includes('NotReadableError') ||
         msg.includes('Could not start')
       ) {
-        setCameraError(
-          'La caméra est déjà utilisée par une autre application.'
-        );
+        setCameraError(i18n.t('posUi:scanner.errors.inUse'));
       } else if (
         msg.includes('not supported') ||
         msg.includes('getUserMedia')
       ) {
-        setCameraError(
-          'La caméra n’est pas prise en charge par ce navigateur. Vérifiez que la page utilise HTTPS.'
-        );
+        setCameraError(i18n.t('posUi:scanner.errors.notSupported'));
       } else {
-        setCameraError(`Erreur caméra : ${msg}`);
+        setCameraError(i18n.t('posUi:scanner.errors.generic', { message: msg }));
       }
     }
   }, [stopScanner]);
@@ -294,11 +293,11 @@ export function POSCameraScanner({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <POSDialogContent size="default">
         <POSDialogHeader
-          title="Scanner un code-barres"
+          title={t('scanner.title')}
           description={
             mode === 'camera'
-              ? 'Placez le code-barres du produit devant la caméra.'
-              : 'Saisissez le code-barres manuellement.'
+              ? t('scanner.cameraHint')
+              : t('scanner.manualHint')
           }
           aside={<Camera className="size-6" />}
         />
@@ -318,7 +317,7 @@ export function POSCameraScanner({
                 <div className="absolute inset-0 flex items-center justify-center bg-black/60 rounded-lg">
                   <div className="flex flex-col items-center gap-2 text-white">
                     <Loader2 className="size-8 animate-spin" />
-                    <p className="text-sm">Démarrage de la caméra…</p>
+                    <p className="text-sm">{t('scanner.starting')}</p>
                   </div>
                 </div>
               )}
@@ -331,7 +330,7 @@ export function POSCameraScanner({
               <div className="flex items-start gap-2">
                 <AlertTriangle className="size-4 shrink-0 mt-0.5" />
                 <div className="min-w-0 flex-1">
-                  <p className="font-medium">Caméra indisponible</p>
+                  <p className="font-medium">{t('scanner.unavailable')}</p>
                   <p className="mt-1 text-sm leading-5 break-words whitespace-pre-wrap">
                     {cameraError}
                   </p>
@@ -340,10 +339,14 @@ export function POSCameraScanner({
               <div className="mt-3 flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-h-5 text-xs">
                   {copyState === 'copied' && (
-                    <span className="text-emerald-700">Erreur copiée</span>
+                    <span className="text-emerald-700">
+                      {t('scanner.errorCopied')}
+                    </span>
                   )}
                   {copyState === 'failed' && (
-                    <span className="text-destructive">Copie impossible.</span>
+                    <span className="text-destructive">
+                      {t('scanner.copyFailed')}
+                    </span>
                   )}
                 </div>
                 <div className="flex w-full gap-2 sm:w-auto">
@@ -355,12 +358,12 @@ export function POSCameraScanner({
                     {copyState === 'copied' ? (
                       <>
                         <Check className="mr-1 size-3.5" />
-                        Copié
+                        {t('common:actions.copied')}
                       </>
                     ) : (
                       <>
                         <Copy className="mr-1 size-3.5" />
-                        Copier l’erreur
+                        {t('scanner.copyError')}
                       </>
                     )}
                   </Button>
@@ -369,7 +372,7 @@ export function POSCameraScanner({
                     className="h-11 flex-1 sm:flex-none"
                     onClick={() => startScanner()}
                   >
-                    Réessayer
+                    {t('common:actions.retry')}
                   </Button>
                 </div>
               </div>
@@ -381,7 +384,7 @@ export function POSCameraScanner({
             <div className="space-y-3">
               <div className="flex gap-2">
                 <Input
-                  placeholder="Saisir le code-barres…"
+                  placeholder={t('scanner.manualPlaceholder')}
                   value={manualBarcode}
                   onChange={e => setManualBarcode(e.target.value)}
                   className="flex-1"
@@ -394,7 +397,7 @@ export function POSCameraScanner({
                   onClick={handleManualSubmit}
                   disabled={manualBarcode.trim().length < 3}
                 >
-                  Rechercher
+                  {t('common:actions.search')}
                 </Button>
               </div>
             </div>
@@ -421,17 +424,17 @@ export function POSCameraScanner({
             {mode === 'camera' ? (
               <>
                 <Keyboard className="size-4" />
-                Saisie manuelle
+                {t('scanner.manualEntry')}
               </>
             ) : (
               <>
                 <Camera className="size-4" />
-                Utiliser la caméra
+                {t('scanner.useCamera')}
               </>
             )}
           </POSSecondaryButton>
           <POSPrimaryButton onClick={() => onOpenChange(false)}>
-            Fermer
+            {t('common:actions.close')}
           </POSPrimaryButton>
         </POSDialogFooter>
       </POSDialogContent>

@@ -17,11 +17,14 @@ import { Input } from '@/components/ui/input';
 import { useState, FormEvent } from 'react';
 import { useAuthStore } from '@/store/authStore';
 import { useNavigate, Link } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import { LanguageToggle } from '@/components/LanguageMenu';
 
 export function LoginForm({
   className,
   ...props
 }: React.ComponentProps<'div'>) {
+  const { t } = useTranslation('auth');
   const [matricule, setMatricule] = useState('');
   const [password, setPassword] = useState('');
   const { login, isLoading, error, clearError } = useAuthStore();
@@ -50,11 +53,12 @@ export function LoginForm({
 
   return (
     <div className={cn('login-form flex flex-col gap-6', className)} {...props}>
+      <LanguageToggle className="self-end" />
       <Card className="login-card">
         <CardHeader className="login-card-header">
-          <CardTitle className="login-card-title">Login to your account</CardTitle>
+          <CardTitle className="login-card-title">{t('login.title')}</CardTitle>
           <CardDescription className="login-card-description">
-            Enter your matricule and password to access your account
+            {t('login.description')}
           </CardDescription>
         </CardHeader>
         <CardContent className="login-card-content">
@@ -69,12 +73,12 @@ export function LoginForm({
               )}
 
               <Field className="login-field">
-                <FieldLabel htmlFor="matricule">Matricule</FieldLabel>
+                <FieldLabel htmlFor="matricule">{t('login.matricule')}</FieldLabel>
                 <Input
                   className="login-input"
                   id="matricule"
                   type="text"
-                  placeholder="Enter your matricule"
+                  placeholder={t('login.matriculePlaceholder')}
                   required
                   value={matricule}
                   onChange={e => setMatricule(e.target.value)}
@@ -84,12 +88,12 @@ export function LoginForm({
 
               <Field className="login-field">
                 <div className="login-password-label-row flex items-center">
-                  <FieldLabel htmlFor="password">Password</FieldLabel>
+                  <FieldLabel htmlFor="password">{t('login.password')}</FieldLabel>
                   <Link
                     to="/forgot-password"
                     className="login-forgot-link ml-auto inline-block text-sm underline-offset-4 hover:underline"
                   >
-                    Forgot your password?
+                    {t('login.forgot')}
                   </Link>
                 </div>
                 <Input
@@ -105,10 +109,10 @@ export function LoginForm({
 
               <Field className="login-actions">
                 <Button className="login-submit" type="submit" disabled={isLoading}>
-                  {isLoading ? 'Logging in...' : 'Login'}
+                  {isLoading ? t('login.submitting') : t('login.submit')}
                 </Button>
                 <FieldDescription className="login-help-text text-center">
-                  Don&apos;t have an account? Contact your administrator
+                  {t('login.noAccount')}
                 </FieldDescription>
               </Field>
             </FieldGroup>

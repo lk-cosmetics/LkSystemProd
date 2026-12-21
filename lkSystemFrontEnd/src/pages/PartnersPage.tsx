@@ -4,6 +4,7 @@
  * actions, statement) in a side sheet (`?account=12`).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { AlertTriangle, ChevronRight, Plus, RefreshCw, Search, Settings2, Truck, Users } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -17,6 +18,7 @@ import { num } from '@/components/partners/format';
 import { usePartnerSettings } from '@/components/partners/usePartnerSettings';
 import { panelId, useUrlPanel } from '@/components/partners/useUrlPanel';
 import { hasPermission } from '@/hooks/useAuth';
+import i18n from '@/i18n';
 import { cn } from '@/lib/utils';
 import {
   formatDt,
@@ -31,12 +33,14 @@ type Side = 'supplier' | 'customer';
 
 const PAGE_SIZE = 25;
 
-const SIDES: { value: Side; label: string }[] = [
-  { value: 'supplier', label: 'Suppliers' },
-  { value: 'customer', label: 'Wholesale customers' },
-];
+/** Label keys in `partners:partnersPage`, translated at render. */
+const SIDES = [
+  { value: 'supplier', label: 'partnersPage.suppliers' },
+  { value: 'customer', label: 'partnersPage.customers' },
+] as const satisfies readonly { value: Side; label: string }[];
 
 export default function PartnersPage() {
+  const { t } = useTranslation(['partners', 'common']);
   const user = useAuthStore(state => state.user);
   const permissions = {
     canManage: hasPermission(user, 'manage_partners'),
@@ -98,7 +102,7 @@ export default function PartnersPage() {
       setSelected(current => list.results.find(partner => partner.id === current?.id) ?? current);
     } catch (error) {
       if (request !== requestRef.current) return;
-      setLoadError(partnerApiError(error, 'Check the connection, then try again.'));
+      setLoadError(partnerApiError(error, i18n.t('common:errors.network')));
     } finally {
       if (request === requestRef.current) setFetching(false);
     }
@@ -121,7 +125,7 @@ export default function PartnersPage() {
       .then(partner => !stale && setSelected(partner))
       .catch(error => {
         if (stale) return;
-        toast.error(partnerApiError(error, 'This account could not be opened.'));
+        toast.error(partnerApiError(error, i18n.t('partners:partnersPage.openFailed')));
         close();
       });
     return () => { stale = true; };
@@ -151,44 +155,55 @@ export default function PartnersPage() {
     <div className="flex w-full flex-1 flex-col gap-4 px-4 pb-4 sm:gap-6 sm:p-6 lg:px-8">
       <header className="flex items-center justify-between gap-4 sm:items-end">
         <div className="min-w-0">
-          <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">Partners</h1>
+          <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">{t('partnersPage.title')}</h1>
           <p className="mt-1 hidden text-sm text-muted-foreground sm:block">
-            The suppliers we buy from, the customers who buy wholesale, and what is owed each way.
+            {t('partnersPage.description')}
           </p>
         </div>
         <div className="flex shrink-0 gap-1 sm:gap-2">
-          <Button variant="ghost" className="gap-2" onClick={() => setSettingsOpen(true)} aria-label="Tax settings">
+          <Button variant="ghost" className="gap-2" onClick={() => setSettingsOpen(true)} aria-label={t('ui.taxSettings')}>
             <Settings2 className="size-4" />
-            <span className="hidden sm:inline">Tax settings</span>
+            <span className="hidden sm:inline">{t('ui.taxSettings')}</span>
           </Button>
           {permissions.canManage && (
             <Button className="gap-2" onClick={openCreate}>
               <Plus className="size-4" />
-              {isSupplier ? 'New supplier' : 'New customer'}
+              {isSupplier ? t('partnersPage.newSupplier') : t('partnersPage.newCustomer')}
             </Button>
           )}
         </div>
       </header>
 
-      <Segmented label="Partner type" value={side} options={SIDES} onChange={value => { setSide(value); setPage(1); }} />
+      <Segmented
+        label={t('ui.partnerType')}
+        value={side}
+        options={SIDES.map(option => ({ value: option.value, label: t(option.label) }))}
+        onChange={value => { setSide(value); setPage(1); }}
+      />
 
       <div className="grid grid-cols-2 overflow-hidden rounded-xl border bg-card sm:grid-cols-3">
         <Figure
-          label={isSupplier ? 'We owe suppliers' : 'Customers owe us'}
+          label={isSupplier ? t('partnersPage.weOweSuppliers') : t('partnersPage.customersOweUs')}
           value={balance === null ? '…' : formatDt(balance)}
         />
         <Figure
           className="border-l"
-          label="Overdue"
+          label={t('partnersPage.overdue')}
           value={overdue === null ? '…' : formatDt(overdue)}
           tone={overdue !== null && num(overdue) > 0 ? 'rose' : undefined}
-          detail={overdue !== null && num(overdue) === 0 ? 'Nothing past its due date' : 'Past the due date'}
+          detail={overdue !== null && num(overdue) === 0 ? t('ui.nothingPastDue') : t('partnersPage.pastDue')}
         />
         <Figure
           className="col-span-2 border-t sm:col-span-1 sm:border-l sm:border-t-0"
-          label={isSupplier ? 'Our cheques & traites, next 30 days' : 'Their cheques & traites, next 30 days'}
+          label={isSupplier ? t('partnersPage.ourCheques') : t('partnersPage.theirCheques')}
           value={summary ? formatDt(upcoming.total) : '…'}
-          detail={summary ? (upcoming.count ? `${upcoming.count} to ${isSupplier ? 'be cashed' : 'cash'}` : 'None due') : undefined}
+          detail={summary
+            ? (upcoming.count
+              ? (isSupplier
+                ? t('partnersPage.toBeCashed', { count: upcoming.count })
+                : t('partnersPage.toCash', { count: upcoming.count }))
+              : t('partnersPage.noneDue'))
+            : undefined}
         />
       </div>
 
@@ -201,15 +216,15 @@ export default function PartnersPage() {
               enterKeyHint="search"
               value={search}
               onChange={event => setSearch(event.target.value)}
-              placeholder="Name, phone, city, M/F"
+              placeholder={t('partnersPage.searchPlaceholder')}
               className="h-10 pl-9 sm:h-9"
-              aria-label="Search partners"
+              aria-label={t('partnersPage.searchLabel')}
             />
           </div>
           <div className="flex items-center justify-between gap-4">
             <label className="flex items-center gap-2 py-1 text-sm text-muted-foreground">
               <Switch checked={showInactive} onCheckedChange={value => { setShowInactive(value); setPage(1); }} />
-              Show deactivated
+              {t('partnersPage.showDeactivated')}
             </label>
             <Button
               size="icon"
@@ -217,7 +232,7 @@ export default function PartnersPage() {
               className="size-9"
               onClick={() => void load()}
               disabled={fetching}
-              aria-label="Refresh"
+              aria-label={t('common:actions.refresh')}
             >
               <RefreshCw className={cn('size-4', fetching && 'animate-spin')} />
             </Button>
@@ -230,18 +245,16 @@ export default function PartnersPage() {
           <ListSkeleton rows={5} />
         ) : rows.length === 0 ? (
           debouncedSearch ? (
-            <EmptyState icon={Search} title="No match" body={`Nobody matches “${debouncedSearch}”. Try a phone number or part of the name.`} />
+            <EmptyState icon={Search} title={t('partnersPage.noMatch')} body={t('partnersPage.noMatchBody', { search: debouncedSearch })} />
           ) : (
             <EmptyState
               icon={isSupplier ? Truck : Users}
-              title={isSupplier ? 'No supplier yet' : 'No wholesale customer yet'}
-              body={isSupplier
-                ? 'Add the companies you buy from. Their purchases, payments and what we owe them are tracked here.'
-                : 'Add the shops and resellers who buy from you in bulk. Their sales and what they owe are tracked here.'}
+              title={isSupplier ? t('partnersPage.noSupplier') : t('partnersPage.noCustomer')}
+              body={isSupplier ? t('partnersPage.noSupplierBody') : t('partnersPage.noCustomerBody')}
               action={permissions.canManage && (
                 <Button className="gap-2" onClick={openCreate}>
                   <Plus className="size-4" />
-                  {isSupplier ? 'Add a supplier' : 'Add a customer'}
+                  {isSupplier ? t('partnersPage.addSupplier') : t('partnersPage.addCustomer')}
                 </Button>
               )}
             />
@@ -296,6 +309,7 @@ function PartnerList({ rows, isSupplier, onOpen }: {
   isSupplier: boolean;
   onOpen: (partner: Partner) => void;
 }) {
+  const { t } = useTranslation(['partners', 'common']);
   const items = rows.map(partner => ({
     partner,
     owed: isSupplier ? partner.payable : partner.receivable,
@@ -303,15 +317,15 @@ function PartnerList({ rows, isSupplier, onOpen }: {
     contact: [
       partner.contact_name,
       partner.phone,
-      partner.kind === 'BOTH' ? 'supplier & customer' : '',
-      partner.is_active ? '' : 'deactivated',
-    ].filter(Boolean).join(' · ') || 'No contact details',
+      partner.kind === 'BOTH' ? t('partnersPage.bothShort') : '',
+      partner.is_active ? '' : t('partnersPage.deactivatedShort'),
+    ].filter(Boolean).join(' · ') || t('partnersPage.noContact'),
   }));
 
   const overdueNote = (late: number) => late > 0 && (
     <span className="inline-flex items-center gap-1 whitespace-nowrap text-xs text-rose-700 dark:text-rose-300">
       <AlertTriangle className="size-3" />
-      {formatDt(late)} overdue
+      {t('ui.overdueAmount', { amount: formatDt(late) })}
     </span>
   );
   const owedTone = (owed: string) => (num(owed) === 0 ? 'text-muted-foreground' : 'font-medium');
@@ -343,10 +357,10 @@ function PartnerList({ rows, isSupplier, onOpen }: {
         <table className="w-full text-sm">
           <thead className="text-xs text-muted-foreground">
             <tr className="border-b">
-              <th className="px-4 py-2.5 text-left font-medium">Name</th>
-              <th className="hidden px-4 py-2.5 text-left font-medium md:table-cell">City</th>
-              <th className="hidden px-4 py-2.5 text-right font-medium lg:table-cell">Documents</th>
-              <th className="px-4 py-2.5 text-right font-medium">{isSupplier ? 'We owe' : 'They owe'}</th>
+              <th className="px-4 py-2.5 text-left font-medium">{t('common:fields.name')}</th>
+              <th className="hidden px-4 py-2.5 text-left font-medium md:table-cell">{t('common:fields.city')}</th>
+              <th className="hidden px-4 py-2.5 text-right font-medium lg:table-cell">{t('partnersPage.documents')}</th>
+              <th className="px-4 py-2.5 text-right font-medium">{isSupplier ? t('statement.weOwe') : t('statement.theyOwe')}</th>
               <th className="w-10" />
             </tr>
           </thead>

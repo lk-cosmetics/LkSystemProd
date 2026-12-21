@@ -7,7 +7,7 @@ import logging
 import mimetypes
 from pathlib import PurePosixPath
 from typing import Optional, Dict, Any, List
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 from decimal import Decimal, InvalidOperation
 
 import requests
@@ -21,6 +21,7 @@ from apps.categories.models import Category
 from apps.products.models import Product
 from apps.sales_channels.models import SalesChannel
 from core.services import BaseWooCommerceService
+from core.url_safety import UnsafeURLError, assert_safe_outbound_url
 from core.webhooks import WebhookContext
 from core.webhooks.decorators import WebhookHandlerMixin
 
@@ -244,6 +245,53 @@ class ProductService(BaseWooCommerceService[Product], WebhookHandlerMixin):
         except (InvalidOperation, ValueError, TypeError):
             return Decimal('0.00')
 
+    MAX_IMAGE_BYTES = 8 * 1024 * 1024
+    MAX_IMAGE_REDIRECTS = 3
+
+    def _open_image_url(self, image_url: str, wc_product_id: int | None):
+        """GET a remote image, following at most a few redirects by hand.
+
+        The URL comes from the WooCommerce payload, so every hop is checked
+        before connecting: a public URL must not be able to redirect the server
+        to an internal address (cloud metadata, localhost, private network).
+        Returns the streaming response, or None when refused or failed.
+        """
+        url = image_url
+        for _hop in range(self.MAX_IMAGE_REDIRECTS + 1):
+            try:
+                assert_safe_outbound_url(url)
+            except UnsafeURLError as exc:
+                logger.warning(
+                    'Refusing WooCommerce product image URL wc_id=%s: %s', wc_product_id, exc,
+                )
+                return None
+            try:
+                response = requests.get(url, timeout=12, stream=True, allow_redirects=False)
+            except requests.RequestException as exc:
+                logger.warning(
+                    'Could not download WooCommerce product image wc_id=%s: %s',
+                    wc_product_id,
+                    exc,
+                )
+                return None
+            if not response.is_redirect:
+                try:
+                    response.raise_for_status()
+                except requests.RequestException as exc:
+                    response.close()
+                    logger.warning(
+                        'Could not download WooCommerce product image wc_id=%s: %s',
+                        wc_product_id,
+                        exc,
+                    )
+                    return None
+                return response
+            location = response.headers.get('Location', '')
+            response.close()
+            url = urljoin(url, location)
+        logger.warning('Too many redirects for WooCommerce product image wc_id=%s', wc_product_id)
+        return None
+
     def _download_primary_image(self, image_url: str, wc_product_id: int | None) -> str:
         """Download the WooCommerce primary image into backend media storage.
 
@@ -253,40 +301,37 @@ class ProductService(BaseWooCommerceService[Product], WebhookHandlerMixin):
         if not image_url or not wc_product_id:
             return ''
         parsed = urlparse(image_url)
-        if parsed.scheme not in {'http', 'https'}:
-            return ''
 
-        try:
-            response = requests.get(image_url, timeout=12, stream=True)
-            response.raise_for_status()
-        except requests.RequestException as exc:
-            logger.warning(
-                'Could not download WooCommerce product image wc_id=%s: %s',
-                wc_product_id,
-                exc,
-            )
+        response = self._open_image_url(image_url, wc_product_id)
+        if response is None:
             return ''
+        with response:
+            content_type = response.headers.get('Content-Type', '').split(';')[0].strip().lower()
+            if content_type and not content_type.startswith('image/'):
+                logger.warning(
+                    'Skipping non-image WooCommerce media wc_id=%s content_type=%s',
+                    wc_product_id,
+                    content_type,
+                )
+                return ''
 
-        content_type = response.headers.get('Content-Type', '').split(';')[0].strip().lower()
-        if content_type and not content_type.startswith('image/'):
-            logger.warning(
-                'Skipping non-image WooCommerce media wc_id=%s content_type=%s',
-                wc_product_id,
-                content_type,
-            )
-            return ''
-
-        max_bytes = 8 * 1024 * 1024
-        chunks: list[bytes] = []
-        total = 0
-        for chunk in response.iter_content(chunk_size=64 * 1024):
-            if not chunk:
-                continue
-            total += len(chunk)
-            if total > max_bytes:
+            # Refuse early when the server announces a too-large body; the
+            # running total below still guards a missing or lying header.
+            declared = response.headers.get('Content-Length', '')
+            if declared.isdigit() and int(declared) > self.MAX_IMAGE_BYTES:
                 logger.warning('Skipping oversized WooCommerce image wc_id=%s', wc_product_id)
                 return ''
-            chunks.append(chunk)
+
+            chunks: list[bytes] = []
+            total = 0
+            for chunk in response.iter_content(chunk_size=64 * 1024):
+                if not chunk:
+                    continue
+                total += len(chunk)
+                if total > self.MAX_IMAGE_BYTES:
+                    logger.warning('Skipping oversized WooCommerce image wc_id=%s', wc_product_id)
+                    return ''
+                chunks.append(chunk)
 
         suffix = PurePosixPath(parsed.path).suffix.lower()
         if not suffix:

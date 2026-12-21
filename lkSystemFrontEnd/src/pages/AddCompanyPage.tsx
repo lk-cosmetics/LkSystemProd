@@ -3,6 +3,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { Building2, Mail, Phone, MapPin, FileText, Camera, Ban, Briefcase } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
@@ -30,6 +31,7 @@ import {
 import { useAuthStore } from '@/store/authStore';
 import { isPlatformAdmin } from '@/hooks/useAuth';
 import { useCreateCompany } from '@/hooks/queries';
+import { companyFieldLabel } from '@/services/company.service';
 
 // Tunisia Governorates (Cities)
 const TUNISIA_CITIES = [
@@ -59,14 +61,26 @@ const TUNISIA_CITIES = [
   'Kebili',
 ] as const;
 
+// Validation messages are translation keys (namespace `companies`), translated
+// when shown so they follow the interface language.
+const VALIDATION = {
+  nameMin: 'validation.nameMin',
+  invalidEmail: 'validation.invalidEmail',
+  cityRequired: 'validation.cityRequired',
+} as const;
+type ValidationKey = (typeof VALIDATION)[keyof typeof VALIDATION];
+const VALIDATION_KEYS: readonly string[] = Object.values(VALIDATION);
+const isValidationKey = (message: string | undefined): message is ValidationKey =>
+  message !== undefined && VALIDATION_KEYS.includes(message);
+
 // Zod validation schema
 const companySchema = z.object({
-  name: z.string().min(2, 'Company name must be at least 2 characters'),
+  name: z.string().min(2, VALIDATION.nameMin),
   legal_name: z.string(),
   abbreviation: z.string(),
-  email: z.union([z.literal(''), z.string().email({ message: 'Invalid email address' })]),
+  email: z.union([z.literal(''), z.string().email({ message: VALIDATION.invalidEmail })]),
   phone: z.string(),
-  city: z.enum(TUNISIA_CITIES, { message: 'Please select a city' }),
+  city: z.enum(TUNISIA_CITIES, { message: VALIDATION.cityRequired }),
   address: z.string().optional(),
   matricule_fiscale: z.string().optional(),
   registre_commerce: z.string().optional(),
@@ -78,6 +92,10 @@ const companySchema = z.object({
 type CompanyFormData = z.infer<typeof companySchema>;
 
 export default function AddCompanyPage() {
+  const { t } = useTranslation(['companies', 'common']);
+  // Our schema messages are keys; any other message is shown as it is.
+  const validationText = (message: string | undefined) =>
+    isValidationKey(message) ? t(message) : message;
   const { user } = useAuthStore();
   const navigate = useNavigate();
   const createCompanyMutation = useCreateCompany();
@@ -161,7 +179,7 @@ export default function AddCompanyPage() {
       setShowConfirmDialog(false);
       
       // Extract detailed error message
-      let errorMsg = 'Failed to create company. Please try again.';
+      let errorMsg = t('add.createFailed');
       
       if (error && typeof error === 'object') {
         const err = error as { response?: { data?: unknown; message?: string }; message?: string };
@@ -175,18 +193,22 @@ export default function AddCompanyPage() {
             const fieldErrors: string[] = [];
             
             Object.entries(data as Record<string, unknown>).forEach(([field, messages]) => {
-              const fieldName = field.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+              // Errors not tied to a field are shown without a label.
+              const line = (msg: unknown) =>
+                field === 'non_field_errors'
+                  ? String(msg)
+                  : t('feedback.fieldError', { field: companyFieldLabel(field), message: String(msg) });
               if (Array.isArray(messages)) {
                 messages.forEach(msg => {
-                  fieldErrors.push(`${fieldName}: ${msg}`);
+                  fieldErrors.push(line(msg));
                 });
               } else if (typeof messages === 'string') {
-                fieldErrors.push(`${fieldName}: ${messages}`);
+                fieldErrors.push(line(messages));
               }
             });
             
             if (fieldErrors.length > 0) {
-              errorMsg = 'Validation errors:\n\n' + fieldErrors.join('\n');
+              errorMsg = t('feedback.validationErrors', { errors: fieldErrors.join('\n') });
             }
           }
           // Handle string error message
@@ -207,9 +229,9 @@ export default function AddCompanyPage() {
           const errMsg = (err as any).message;
           if (typeof errMsg === 'string') {
             if (errMsg.includes('Network Error')) {
-              errorMsg = 'Network error. Please check your connection and ensure the backend is running.';
+              errorMsg = t('add.networkError');
             } else if (errMsg.includes('timeout')) {
-              errorMsg = 'Request timeout. Please try again.';
+              errorMsg = t('feedback.timeout');
             } else {
               errorMsg = errMsg;
             }
@@ -233,12 +255,12 @@ export default function AddCompanyPage() {
       <div className="flex flex-1 items-center justify-center p-4">
         <Card className="p-8 max-w-md text-center">
           <Ban className="size-16 mx-auto text-red-500 mb-4" />
-          <h2 className="text-2xl font-bold mb-2">Access Denied</h2>
+          <h2 className="text-2xl font-bold mb-2">{t('accessDenied.title')}</h2>
           <p className="text-l-text-2 dark:text-d-text-2">
-            You need SuperAdmin privileges to access this page.
+            {t('accessDenied.superAdminMessage')}
           </p>
           <Button onClick={() => navigate('/dashboard')} className="mt-4">
-            Back to Dashboard
+            {t('accessDenied.backToDashboard')}
           </Button>
         </Card>
       </div>
@@ -249,9 +271,9 @@ export default function AddCompanyPage() {
     <div className="flex flex-1 flex-col gap-4 p-4 lg:p-6">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight">Add New Company</h1>
+          <h1 className="text-3xl font-bold tracking-tight">{t('add.title')}</h1>
           <p className="text-l-text-2 dark:text-d-text-2 mt-2">
-            Create a new company profile. Only company name is required.
+            {t('add.subtitle')}
           </p>
         </div>
       </div>
@@ -261,7 +283,7 @@ export default function AddCompanyPage() {
           {/* Logo Section */}
           <div className="flex flex-col items-center gap-4 pb-6 border-b">
             <Avatar className="size-20 sm:size-24">
-              <AvatarImage src={logoPreview} alt="Company logo" />
+              <AvatarImage src={logoPreview} alt={t('add.logoAlt')} />
               <AvatarFallback>
                 <Building2 className="size-12" />
               </AvatarFallback>
@@ -281,16 +303,16 @@ export default function AddCompanyPage() {
                 className="gap-2"
               >
                 <Camera className="size-4" />
-                {logoFile ? 'Change Logo' : 'Upload Logo'}
+                {logoFile ? t('add.changeLogo') : t('add.uploadLogo')}
               </Button>
               {logoFile && (
                 <Button type="button" variant="ghost" onClick={handleRemoveLogo}>
-                  Remove
+                  {t('common:actions.remove')}
                 </Button>
               )}
             </div>
             <p className="text-xs text-l-text-3 dark:text-d-text-3">
-              Optional company logo
+              {t('add.logoHint')}
             </p>
           </div>
 
@@ -298,45 +320,45 @@ export default function AddCompanyPage() {
           <div className="space-y-4">
             <h3 className="text-lg font-semibold flex items-center gap-2">
               <Building2 className="size-5" />
-              Basic Information
+              {t('form.basicInfo')}
             </h3>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label htmlFor="name">Company Name *</Label>
+                <Label htmlFor="name">{t('fields.name')} *</Label>
                 <Input
                   id="name"
                   {...register('name')}
-                  placeholder="Company Inc."
+                  placeholder={t('form.namePlaceholder')}
                   className={errors.name ? 'border-red-500' : ''}
                 />
                 {errors.name && (
-                  <p className="text-sm text-red-500">{errors.name.message}</p>
+                  <p className="text-sm text-red-500">{validationText(errors.name.message)}</p>
                 )}
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="legal_name">Legal Name</Label>
+                <Label htmlFor="legal_name">{t('fields.legalName')}</Label>
                 <Input
                   id="legal_name"
                   {...register('legal_name')}
-                  placeholder="Company Inc. SARL"
+                  placeholder={t('form.legalNamePlaceholder')}
                   className={errors.legal_name ? 'border-red-500' : ''}
                 />
                 {errors.legal_name && (
-                  <p className="text-sm text-red-500">{errors.legal_name.message}</p>
+                  <p className="text-sm text-red-500">{validationText(errors.legal_name.message)}</p>
                 )}
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="abbreviation">Abbreviation</Label>
+                <Label htmlFor="abbreviation">{t('fields.abbreviation')}</Label>
                 <Input
                   id="abbreviation"
                   {...register('abbreviation')}
                   placeholder="COMP"
                   className={errors.abbreviation ? 'border-red-500' : ''}
                 />
-                <p className="text-xs text-l-text-3 dark:text-d-text-3">Leave empty to auto-generate</p>
+                <p className="text-xs text-l-text-3 dark:text-d-text-3">{t('add.abbreviationHint')}</p>
               </div>
             </div>
           </div>
@@ -345,29 +367,29 @@ export default function AddCompanyPage() {
           <div className="space-y-4">
             <h3 className="text-lg font-semibold flex items-center gap-2">
               <Mail className="size-5" />
-              Contact Information
+              {t('form.contactInfo')}
             </h3>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label htmlFor="email">Email</Label>
+                <Label htmlFor="email">{t('fields.email')}</Label>
                 <div className="relative">
                   <Mail className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
                   <Input
                     id="email"
                     type="email"
                     {...register('email')}
-                    placeholder="contact@company.com"
+                    placeholder={t('form.emailPlaceholder')}
                     className={`pl-10 ${errors.email ? 'border-red-500' : ''}`}
                   />
                 </div>
                 {errors.email && (
-                  <p className="text-sm text-red-500">{errors.email.message}</p>
+                  <p className="text-sm text-red-500">{validationText(errors.email.message)}</p>
                 )}
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="phone">Phone</Label>
+                <Label htmlFor="phone">{t('fields.phone')}</Label>
                 <div className="relative">
                   <Phone className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
                   <Input
@@ -377,11 +399,11 @@ export default function AddCompanyPage() {
                     className={`pl-10 ${errors.phone ? 'border-red-500' : ''}`}
                   />
                 </div>
-                <p className="text-xs text-l-text-3 dark:text-d-text-3">Optional, add contact number if available</p>
+                <p className="text-xs text-l-text-3 dark:text-d-text-3">{t('add.phoneHint')}</p>
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="city">City *</Label>
+                <Label htmlFor="city">{t('fields.city')} *</Label>
                 <div className="relative">
                   <MapPin className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3 z-10 pointer-events-none" />
                   <Select
@@ -392,7 +414,7 @@ export default function AddCompanyPage() {
                       id="city"
                       className={`pl-10 ${errors.city ? 'border-red-500' : ''}`}
                     >
-                      <SelectValue placeholder="Select a city" />
+                      <SelectValue placeholder={t('form.cityPlaceholder')} />
                     </SelectTrigger>
                     <SelectContent>
                       {TUNISIA_CITIES.map((city) => (
@@ -404,16 +426,16 @@ export default function AddCompanyPage() {
                   </Select>
                 </div>
                 {errors.city && (
-                  <p className="text-sm text-red-500">{errors.city.message}</p>
+                  <p className="text-sm text-red-500">{validationText(errors.city.message)}</p>
                 )}
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="address">Address</Label>
+                <Label htmlFor="address">{t('fields.address')}</Label>
                 <Input
                   id="address"
                   {...register('address')}
-                  placeholder="123 Business Street"
+                  placeholder={t('form.addressPlaceholder')}
                 />
               </div>
             </div>
@@ -423,12 +445,12 @@ export default function AddCompanyPage() {
           <div className="space-y-4">
             <h3 className="text-lg font-semibold flex items-center gap-2">
               <FileText className="size-5" />
-              Legal & Banking Information (Optional)
+              {t('form.legalOptional')}
             </h3>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label htmlFor="matricule_fiscale">Matricule Fiscale</Label>
+                <Label htmlFor="matricule_fiscale">{t('fields.matriculeFiscale')}</Label>
                 <Input
                   id="matricule_fiscale"
                   {...register('matricule_fiscale')}
@@ -437,7 +459,7 @@ export default function AddCompanyPage() {
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="registre_commerce">Registre Commerce</Label>
+                <Label htmlFor="registre_commerce">{t('fields.registreCommerce')}</Label>
                 <Input
                   id="registre_commerce"
                   {...register('registre_commerce')}
@@ -446,29 +468,29 @@ export default function AddCompanyPage() {
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="activity_code">Activity Code</Label>
+                <Label htmlFor="activity_code">{t('fields.activityCode')}</Label>
                 <div className="relative">
                   <Briefcase className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
                   <Input
                     id="activity_code"
                     {...register('activity_code')}
-                    placeholder="NAF/APE code"
+                    placeholder={t('form.activityCodePlaceholder')}
                     className="pl-10"
                   />
                 </div>
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="bank_name">Bank Name</Label>
+                <Label htmlFor="bank_name">{t('fields.bankName')}</Label>
                 <Input
                   id="bank_name"
                   {...register('bank_name')}
-                  placeholder="Bank of Tunisia"
+                  placeholder={t('form.bankNamePlaceholder')}
                 />
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="rib">RIB</Label>
+                <Label htmlFor="rib">{t('fields.rib')}</Label>
                 <Input
                   id="rib"
                   {...register('rib')}
@@ -486,7 +508,7 @@ export default function AddCompanyPage() {
               disabled={isSubmitting}
               className="flex-1"
             >
-              {isSubmitting ? 'Creating...' : 'Create Company'}
+              {isSubmitting ? t('add.creating') : t('add.create')}
             </Button>
             <Button
               type="button"
@@ -494,7 +516,7 @@ export default function AddCompanyPage() {
               onClick={() => navigate('/dashboard/companies')}
               className="flex-1"
             >
-              Cancel
+              {t('common:actions.cancel')}
             </Button>
           </div>
         </form>
@@ -504,9 +526,9 @@ export default function AddCompanyPage() {
       <AlertDialog open={showConfirmDialog} onOpenChange={setShowConfirmDialog}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Confirm Company Creation</AlertDialogTitle>
+            <AlertDialogTitle>{t('add.confirmTitle')}</AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to create this company?
+              {t('add.confirmMessage')}
               {pendingData && (
                 <div className="mt-4 space-y-2 p-4 bg-l-bg-2 dark:bg-d-bg-2 rounded-lg">
                   <div className="flex items-center gap-2">
@@ -527,9 +549,9 @@ export default function AddCompanyPage() {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{t('common:actions.cancel')}</AlertDialogCancel>
             <AlertDialogAction onClick={confirmAddCompany}>
-              Create Company
+              {t('add.create')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -540,15 +562,15 @@ export default function AddCompanyPage() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle className="text-green-600 dark:text-green-500">
-              ✓ Company Created Successfully!
+              ✓ {t('add.successTitle')}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              The company has been created and is now active. You can view and manage it in the companies list.
+              {t('add.successMessage')}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogAction onClick={handleSuccessClose}>
-              View Companies
+              {t('add.viewCompanies')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -559,7 +581,7 @@ export default function AddCompanyPage() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle className="text-red-600 dark:text-red-500">
-              ✗ Error Creating Company
+              ✗ {t('add.errorTitle')}
             </AlertDialogTitle>
             <AlertDialogDescription className="whitespace-pre-line">
               {errorMessage}
@@ -567,7 +589,7 @@ export default function AddCompanyPage() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogAction onClick={() => setShowErrorDialog(false)}>
-              OK
+              {t('feedback.ok')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

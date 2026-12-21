@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -16,6 +17,7 @@ import {
 } from '@/components/ui/dialog';
 import { userService } from '@/services/user.service';
 import { AxiosError } from 'axios';
+import i18n from '@/i18n';
 
 // API error response types
 interface FieldErrors {
@@ -39,9 +41,13 @@ function extractFieldErrors(data: FieldErrors): FieldErrors {
   return fieldErrors;
 }
 
-// Helper to parse API errors
+// Helper to parse API errors (texts are translated when the error happens;
+// server messages are shown as they come).
 function parseApiError(error: unknown): ParsedError {
-  const defaultError: ParsedError = { message: 'Failed to change password', fieldErrors: {} };
+  const defaultError: ParsedError = {
+    message: i18n.t('settings:password.errors.failed'),
+    fieldErrors: {},
+  };
   
   if (!(error instanceof AxiosError) || !error.response?.data) {
     return error instanceof Error 
@@ -55,7 +61,7 @@ function parseApiError(error: unknown): ParsedError {
   // Handle rate limiting (429)
   if (status === 429) {
     return {
-      message: apiData.detail || 'Too many password change attempts. Please try again in 15 minutes.',
+      message: apiData.detail || i18n.t('settings:password.errors.tooManyAttempts'),
       fieldErrors: {},
     };
   }
@@ -63,7 +69,7 @@ function parseApiError(error: unknown): ParsedError {
   // Handle permission denied (403)
   if (status === 403) {
     return {
-      message: apiData.detail || 'You do not have permission to change this user\'s password.',
+      message: apiData.detail || i18n.t('settings:password.errors.forbiddenUser'),
       fieldErrors: {},
     };
   }
@@ -72,22 +78,42 @@ function parseApiError(error: unknown): ParsedError {
   if (status === 400) {
     const fieldErrors = extractFieldErrors(apiData);
     const hasFieldErrors = Object.keys(fieldErrors).length > 0;
-    const message = apiData.detail || (hasFieldErrors ? '' : 'Password change failed. Please check your input.');
+    const message =
+      apiData.detail || (hasFieldErrors ? '' : i18n.t('settings:password.errors.invalidInput'));
     return { message, fieldErrors };
   }
 
   return defaultError;
 }
 
+// Validation messages are translation keys (namespace `settings`), translated
+// when shown so they follow the interface language.
+const VALIDATION = {
+  oldRequired: 'password.errors.currentRequired',
+  minLength: 'password.errors.minLength',
+  numeric: 'password.errors.numeric',
+  mismatch: 'password.errors.mismatch',
+} as const;
+type ValidationKey = (typeof VALIDATION)[keyof typeof VALIDATION];
+const VALIDATION_KEYS: readonly string[] = Object.values(VALIDATION);
+const isValidationKey = (message: string | undefined): message is ValidationKey =>
+  message !== undefined && VALIDATION_KEYS.includes(message);
+
+/** Translates our schema messages (keys); any other message is shown as it is. */
+function useValidationText() {
+  const { t } = useTranslation('settings');
+  return (message: string | undefined) => (isValidationKey(message) ? t(message) : message);
+}
+
 // Admin Reset Password Schema (no old password required)
 const adminResetSchema = z.object({
   new_password: z
     .string()
-    .min(8, 'Password must be at least 8 characters')
-    .regex(/^(?!\d+$)/, 'Password cannot be entirely numeric'),
+    .min(8, VALIDATION.minLength)
+    .regex(/^(?!\d+$)/, VALIDATION.numeric),
   new_password_confirm: z.string(),
 }).refine((data) => data.new_password === data.new_password_confirm, {
-  message: "Passwords don't match",
+  message: VALIDATION.mismatch,
   path: ['new_password_confirm'],
 });
 
@@ -112,6 +138,7 @@ function AdminResetForm({
   onSuccess?: () => void;
   onClose: () => void;
 }>) {
+  const { t } = useTranslation(['settings', 'common']);
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [generalError, setGeneralError] = useState<string | null>(null);
@@ -151,9 +178,12 @@ function AdminResetForm({
     }
   };
 
-  // Combine client and server validation errors
-  const newPasswordError = errors.new_password?.message || fieldErrors.new_password?.[0];
-  const confirmPasswordError = errors.new_password_confirm?.message || fieldErrors.new_password_confirm?.[0];
+  // Combine client (translated here) and server (shown as is) validation errors
+  const validationText = useValidationText();
+  const newPasswordError =
+    validationText(errors.new_password?.message) || fieldErrors.new_password?.[0];
+  const confirmPasswordError =
+    validationText(errors.new_password_confirm?.message) || fieldErrors.new_password_confirm?.[0];
 
   return (
     <form onSubmit={handleSubmit(onSubmit)}>
@@ -167,7 +197,7 @@ function AdminResetForm({
 
         {/* New Password */}
         <div className="grid gap-2">
-          <Label htmlFor="new_password">New Password</Label>
+          <Label htmlFor="new_password">{t('password.new')}</Label>
           <div className="relative">
             <Input
               id="new_password"
@@ -198,13 +228,13 @@ function AdminResetForm({
             </ul>
           )}
           <p className="text-xs text-muted-foreground">
-            Min 8 characters, not all numbers, include letters
+            {t('password.rulesHint')}
           </p>
         </div>
 
         {/* Confirm Password */}
         <div className="grid gap-2">
-          <Label htmlFor="new_password_confirm">Confirm Password</Label>
+          <Label htmlFor="new_password_confirm">{t('password.confirm')}</Label>
           <div className="relative">
             <Input
               id="new_password_confirm"
@@ -231,10 +261,10 @@ function AdminResetForm({
 
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose} disabled={isSubmitting}>
-          Cancel
+          {t('common:actions.cancel')}
         </Button>
         <Button type="submit" disabled={isSubmitting}>
-          {isSubmitting ? 'Saving...' : 'Reset Password'}
+          {isSubmitting ? t('common:states.saving') : t('password.reset')}
         </Button>
       </DialogFooter>
     </form>
@@ -243,14 +273,14 @@ function AdminResetForm({
 
 // User Change Password Schema (old password required)
 const userChangeSchema = z.object({
-  old_password: z.string().min(1, 'Current password is required'),
+  old_password: z.string().min(1, VALIDATION.oldRequired),
   new_password: z
     .string()
-    .min(8, 'Password must be at least 8 characters')
-    .regex(/^(?!\d+$)/, 'Password cannot be entirely numeric'),
+    .min(8, VALIDATION.minLength)
+    .regex(/^(?!\d+$)/, VALIDATION.numeric),
   new_password_confirm: z.string(),
 }).refine((data) => data.new_password === data.new_password_confirm, {
-  message: "Passwords don't match",
+  message: VALIDATION.mismatch,
   path: ['new_password_confirm'],
 });
 
@@ -266,6 +296,7 @@ function UserChangeForm({
   onSuccess?: () => void;
   onClose: () => void;
 }>) {
+  const { t } = useTranslation(['settings', 'common']);
   const [showOldPassword, setShowOldPassword] = useState(false);
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
@@ -301,10 +332,14 @@ function UserChangeForm({
     }
   };
 
-  // Combine client and server validation errors
-  const oldPasswordError = errors.old_password?.message || fieldErrors.old_password?.[0];
-  const newPasswordError = errors.new_password?.message || fieldErrors.new_password?.[0];
-  const confirmPasswordError = errors.new_password_confirm?.message || fieldErrors.new_password_confirm?.[0];
+  // Combine client (translated here) and server (shown as is) validation errors
+  const validationText = useValidationText();
+  const oldPasswordError =
+    validationText(errors.old_password?.message) || fieldErrors.old_password?.[0];
+  const newPasswordError =
+    validationText(errors.new_password?.message) || fieldErrors.new_password?.[0];
+  const confirmPasswordError =
+    validationText(errors.new_password_confirm?.message) || fieldErrors.new_password_confirm?.[0];
 
   return (
     <form onSubmit={handleSubmit(onSubmit)}>
@@ -318,7 +353,7 @@ function UserChangeForm({
 
         {/* Old Password */}
         <div className="grid gap-2">
-          <Label htmlFor="old_password">Current Password</Label>
+          <Label htmlFor="old_password">{t('password.current')}</Label>
           <div className="relative">
             <Input
               id="old_password"
@@ -344,7 +379,7 @@ function UserChangeForm({
 
         {/* New Password */}
         <div className="grid gap-2">
-          <Label htmlFor="new_password">New Password</Label>
+          <Label htmlFor="new_password">{t('password.new')}</Label>
           <div className="relative">
             <Input
               id="new_password"
@@ -375,13 +410,13 @@ function UserChangeForm({
             </ul>
           )}
           <p className="text-xs text-muted-foreground">
-            Min 8 characters, not all numbers, include letters
+            {t('password.rulesHint')}
           </p>
         </div>
 
         {/* Confirm Password */}
         <div className="grid gap-2">
-          <Label htmlFor="new_password_confirm">Confirm Password</Label>
+          <Label htmlFor="new_password_confirm">{t('password.confirm')}</Label>
           <div className="relative">
             <Input
               id="new_password_confirm"
@@ -408,10 +443,10 @@ function UserChangeForm({
 
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose} disabled={isSubmitting}>
-          Cancel
+          {t('common:actions.cancel')}
         </Button>
         <Button type="submit" disabled={isSubmitting}>
-          {isSubmitting ? 'Saving...' : 'Change Password'}
+          {isSubmitting ? t('common:states.saving') : t('password.change')}
         </Button>
       </DialogFooter>
     </form>
@@ -426,6 +461,7 @@ export function ChangePasswordModal({
   isAdminReset = false,
   onSuccess,
 }: Readonly<ChangePasswordModalProps>) {
+  const { t } = useTranslation(['settings', 'common']);
   const handleClose = () => {
     onOpenChange(false);
   };
@@ -436,12 +472,12 @@ export function ChangePasswordModal({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Lock className="size-5" />
-            {isAdminReset ? 'Reset Password' : 'Change Password'}
+            {isAdminReset ? t('password.resetTitle') : t('password.changeTitle')}
           </DialogTitle>
           <DialogDescription>
             {isAdminReset
-              ? `Set a new password for ${userName}`
-              : 'Enter your current password and a new password'}
+              ? t('password.resetDescription', { name: userName })
+              : t('password.modalDescription')}
           </DialogDescription>
         </DialogHeader>
 

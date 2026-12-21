@@ -15,6 +15,7 @@ Endpoints:
     GET     /api/v1/rbac/assignments/user/{id}/ — assignments for a specific user
 """
 
+from django.utils.translation import gettext as _
 from collections import defaultdict
 
 from django.contrib.auth import get_user_model
@@ -182,7 +183,7 @@ class RoleViewSet(viewsets.ModelViewSet):
         current_company_id = getattr(user, 'current_company_id', None)
         if not current_company_id:
             from rest_framework.exceptions import PermissionDenied
-            raise PermissionDenied('You must belong to a company to manage roles.')
+            raise PermissionDenied(_('You must belong to a company to manage roles.'))
 
         # Override whatever the client sent; the backend is the source of truth.
         serializer.validated_data['company_id'] = current_company_id
@@ -236,9 +237,9 @@ class RoleViewSet(viewsets.ModelViewSet):
         if not keeps:
             from rest_framework.exceptions import PermissionDenied
             raise PermissionDenied(
-                "You can't remove the 'Edit Roles' capability from a role you're "
-                "assigned to — it would lock you out of Role Management. Ask a "
-                "platform administrator if you need this changed."
+                _("You can't remove the 'Edit Roles' capability from a role you're "
+                  "assigned to — it would lock you out of Role Management. Ask a "
+                  "platform administrator if you need this changed.")
             )
 
     def _guard_self_page_lockout(self, serializer, instance):
@@ -257,8 +258,8 @@ class RoleViewSet(viewsets.ModelViewSet):
         if UserRole.objects.filter(user=user, role=instance).exists():
             from rest_framework.exceptions import PermissionDenied
             raise PermissionDenied(
-                "You can't hide the Roles page from a role you're assigned to — "
-                "you'd lose access to Role Management."
+                _("You can't hide the Roles page from a role you're assigned to — "
+                  "you'd lose access to Role Management.")
             )
 
     def _scope_platform_admin_role(self, serializer):
@@ -307,11 +308,11 @@ class RoleViewSet(viewsets.ModelViewSet):
             user_company_id = getattr(user, 'current_company_id', None)
             if instance.company_id is None:
                 raise PermissionDenied(
-                    'Global default roles can only be edited by a platform administrator.'
+                    _('Global default roles can only be edited by a platform administrator.')
                 )
             if instance.company_id != user_company_id:
                 raise PermissionDenied(
-                    'You can only edit roles owned by your company.'
+                    _('You can only edit roles owned by your company.')
                 )
 
         if instance.is_system:
@@ -346,7 +347,7 @@ class RoleViewSet(viewsets.ModelViewSet):
     def perform_destroy(self, instance):
         if instance.is_system:
             from rest_framework.exceptions import PermissionDenied
-            raise PermissionDenied('System roles cannot be deleted.')
+            raise PermissionDenied(_('System roles cannot be deleted.'))
         # Defence-in-depth: don't let a CEO delete a role from another tenant
         # even if it leaked into the queryset somehow.
         user = self.request.user
@@ -354,7 +355,7 @@ class RoleViewSet(viewsets.ModelViewSet):
             user_company_id = getattr(user, 'current_company_id', None)
             if instance.company_id and instance.company_id != user_company_id:
                 from rest_framework.exceptions import PermissionDenied
-                raise PermissionDenied('You can only delete roles owned by your company.')
+                raise PermissionDenied(_('You can only delete roles owned by your company.'))
         instance.delete()
 
 
@@ -387,7 +388,7 @@ class AssignmentViewSet(viewsets.ViewSet):
         if not has:
             from rest_framework.exceptions import PermissionDenied
             raise PermissionDenied(
-                'You do not have permission to manage role assignments.'
+                _('You do not have permission to manage role assignments.')
             )
 
     def _assert_target_in_company(self, actor, target_user):
@@ -398,7 +399,7 @@ class AssignmentViewSet(viewsets.ViewSet):
         if not actor_company or target_user.current_company_id != actor_company:
             from rest_framework.exceptions import PermissionDenied
             raise PermissionDenied(
-                'You can only manage users that belong to your own company.'
+                _('You can only manage users that belong to your own company.')
             )
 
     def _assert_role_assignable(self, actor, role):
@@ -413,17 +414,17 @@ class AssignmentViewSet(viewsets.ViewSet):
         from rest_framework.exceptions import PermissionDenied
         if role.scope_type == 'platform':
             raise PermissionDenied(
-                'Only a platform administrator can assign platform roles.'
+                _('Only a platform administrator can assign platform roles.')
             )
         actor_company = getattr(actor, 'current_company_id', None)
         if not actor_company:
-            raise PermissionDenied('You must belong to a company to assign roles.')
+            raise PermissionDenied(_('You must belong to a company to assign roles.'))
         # A company-owned role must match the actor's company; a GLOBAL role
         # (company IS NULL, non-platform) is assignable by every company,
         # subject to the permission ceiling enforced at the call site.
         if role.company_id is not None and role.company_id != actor_company:
             raise PermissionDenied(
-                'You can only assign roles that belong to your company.'
+                _('You can only assign roles that belong to your company.')
             )
 
     def _assert_scope_in_company(self, actor, *, company_id, brand_id, sales_channel_id):
@@ -433,24 +434,24 @@ class AssignmentViewSet(viewsets.ViewSet):
         from rest_framework.exceptions import PermissionDenied
         actor_company = getattr(actor, 'current_company_id', None)
         if not actor_company:
-            raise PermissionDenied('You must belong to a company to assign roles.')
+            raise PermissionDenied(_('You must belong to a company to assign roles.'))
 
         if company_id and int(company_id) != actor_company:
-            raise PermissionDenied('Scope company is outside your company.')
+            raise PermissionDenied(_('Scope company is outside your company.'))
 
         if brand_id:
             from apps.brands.models import Brand
             if not Brand.objects.filter(
                 id=brand_id, company_id=actor_company
             ).exists():
-                raise PermissionDenied('Scope brand is outside your company.')
+                raise PermissionDenied(_('Scope brand is outside your company.'))
 
         if sales_channel_id:
             from apps.sales_channels.models import SalesChannel
             if not SalesChannel.objects.filter(
                 id=sales_channel_id, brand__company_id=actor_company
             ).exists():
-                raise PermissionDenied('Scope channel is outside your company.')
+                raise PermissionDenied(_('Scope channel is outside your company.'))
 
     def list(self, request):
         """List assignments (a non-platform actor sees only their company)."""
@@ -498,7 +499,7 @@ class AssignmentViewSet(viewsets.ViewSet):
             target = User.objects.get(id=user_id)
         except User.DoesNotExist:
             return Response(
-                {'detail': 'User not found.'},
+                {'detail': _('User not found.')},
                 status=status.HTTP_404_NOT_FOUND,
             )
 
@@ -560,7 +561,7 @@ class AssignmentViewSet(viewsets.ViewSet):
 
         if not created:
             return Response(
-                {'detail': 'This role is already assigned at this scope.'},
+                {'detail': _('This role is already assigned at this scope.')},
                 status=status.HTTP_409_CONFLICT,
             )
 
@@ -595,7 +596,7 @@ class AssignmentViewSet(viewsets.ViewSet):
                 and assignment.sales_channel_id is None
             ):
                 raise PermissionDenied(
-                    'You cannot revoke a platform-level assignment.'
+                    _('You cannot revoke a platform-level assignment.')
                 )
             # The target user must belong to the actor's company.
             self._assert_target_in_company(actor, assignment.user)
@@ -624,7 +625,7 @@ class AssignmentViewSet(viewsets.ViewSet):
             target = User.objects.get(id=request.data.get('user_id'))
             role = Role.objects.get(id=request.data.get('role_id'))
         except (User.DoesNotExist, Role.DoesNotExist):
-            return Response({'detail': 'User or role not found.'}, status=status.HTTP_404_NOT_FOUND)
+            return Response({'detail': _('User or role not found.')}, status=status.HTTP_404_NOT_FOUND)
 
         self._assert_target_in_company(actor, target)
         self._assert_role_assignable(actor, role)
@@ -634,11 +635,11 @@ class AssignmentViewSet(viewsets.ViewSet):
             assert_within_ceiling(actor, role.permissions.values_list('codename', flat=True))
             # Cannot re-role a user whose privileges already exceed the actor's.
             if PermissionService.is_platform_admin(target):
-                raise PermissionDenied("You cannot change a platform administrator's role.")
+                raise PermissionDenied(_("You cannot change a platform administrator's role."))
             if not (PermissionService.get_user_permissions(target)
                     <= PermissionService.get_user_permissions(actor)):
                 raise PermissionDenied(
-                    'You cannot change the role of a user whose permissions exceed your own.'
+                    _('You cannot change the role of a user whose permissions exceed your own.')
                 )
 
         # Resolve scope ingredients from the role + the target's own data so the
@@ -649,12 +650,12 @@ class AssignmentViewSet(viewsets.ViewSet):
         sales_channel = getattr(target, 'assigned_sales_channel', None) if scope == 'channel' else None
         if scope == 'brand' and not brands:
             return Response(
-                {'detail': f'{role.name} is brand-scoped — give the user brand access first.'},
+                {'detail': _('%(role)s is brand-scoped — give the user brand access first.') % {'role': role.name}},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         if scope == 'channel' and not sales_channel:
             return Response(
-                {'detail': f'{role.name} works at a single sales point — assign the user a sales point first.'},
+                {'detail': _('%(role)s works at a single sales point — assign the user a sales point first.') % {'role': role.name}},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -696,6 +697,6 @@ class AssignmentViewSet(viewsets.ViewSet):
                 target.save(update_fields=['assigned_sales_channel'])
 
         return Response({
-            'detail': 'Role updated.',
+            'detail': _('Role updated.'),
             'roles': sorted(PermissionService.get_user_role_names(target)),
         })

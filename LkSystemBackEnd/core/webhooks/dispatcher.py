@@ -15,6 +15,7 @@ from core.services.exceptions import (
     WebhookDispatchError,
     WooCommerceBaseError,
 )
+from . import replay
 from .validators import WebhookValidator, WebhookContext
 from .registry import webhook_registry, WebhookRegistry
 
@@ -81,6 +82,13 @@ class WebhookDispatcher:
                     'status': 'ok'
                 })
             
+            if replay.already_processed(context):
+                logger.warning(
+                    "Replayed webhook ignored: channel=%s topic=%s",
+                    context.sales_channel.id, context.topic,
+                )
+                return Response(replay.DUPLICATE_RESPONSE, status=status.HTTP_200_OK)
+
             # Check if handler exists
             if not self.registry.has_handler(context.topic):
                 logger.warning(f"No handler for webhook topic: {context.topic}")
@@ -88,12 +96,15 @@ class WebhookDispatcher:
                     'detail': f"Unknown topic: {context.topic}",
                     'registered_topics': self.registry.list_topics()
                 }, status=status.HTTP_200_OK)  # Return 200 to prevent retries
-            
+
             # Dispatch to handler
             result = self.registry.dispatch(context)
-            
+
             # Build response
-            return self._build_success_response(context, result)
+            response = self._build_success_response(context, result)
+            if response.status_code < 400:
+                replay.mark_processed(context)
+            return response
             
         except WebhookValidationError as e:
             logger.warning(f"Webhook validation failed: {e.message}")
@@ -187,7 +198,10 @@ class WebhookDispatcher:
             # Handle ping immediately
             if self.validator.is_ping(context):
                 return Response({'detail': 'Webhook ping received'})
-            
+
+            if replay.already_processed(context):
+                return Response(replay.DUPLICATE_RESPONSE, status=status.HTTP_200_OK)
+
             # Queue for async processing
             # NOTE: Requires tasks.py with Celery task
             try:
@@ -202,7 +216,8 @@ class WebhookDispatcher:
                 # Fall back to synchronous processing if Celery not configured
                 logger.warning("Async tasks not configured, processing synchronously")
                 self.registry.dispatch(context)
-            
+
+            replay.mark_processed(context)
             return Response({
                 'detail': 'Webhook queued for processing',
                 'topic': context.topic,

@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   AlertTriangle,
   Building2,
@@ -12,6 +13,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { SearchSelect } from '@/components/ui/search-select';
 import { TUNISIA_GOVERNORATES } from '@/constants/tunisia';
+import i18n from '@/i18n';
 import { cn } from '@/lib/utils';
 import { clientService } from '@/services/client.service';
 import type { Client, SalesChannel } from '@/types';
@@ -68,7 +70,7 @@ function extractClientError(error: unknown): string {
   }
   return error instanceof Error
     ? error.message
-    : 'Impossible d’ajouter ce client.';
+    : i18n.t('posUi:addClient.errors.createFailed');
 }
 
 export function POSAddClientDialog({
@@ -77,6 +79,7 @@ export function POSAddClientDialog({
   channel,
   onClientCreated,
 }: POSAddClientDialogProps) {
+  const { t } = useTranslation(['posUi', 'common']);
   const [form, setForm] = useState<POSClientForm>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -114,17 +117,15 @@ export function POSAddClientDialog({
 
   const submit = useCallback(async () => {
     if (!channel) {
-      setError('Sélectionnez un point de vente avant de créer un client.');
+      setError(t('addClient.errors.noChannel'));
       return;
     }
     if (!form.first_name.trim() && !form.last_name.trim()) {
-      setError('Saisissez au moins un prénom ou un nom.');
+      setError(t('addClient.errors.nameRequired'));
       return;
     }
     if (!form.phone.trim()) {
-      setError(
-        'Le numéro de téléphone est obligatoire pour éviter les doublons.'
-      );
+      setError(t('addClient.errors.phoneRequired'));
       return;
     }
 
@@ -147,9 +148,7 @@ export function POSAddClientDialog({
 
       if (client.existing) {
         setExistingClient(client);
-        setError(
-          'Un client avec ce numéro existe déjà. Utilisez sa fiche existante.'
-        );
+        setError(t('addClient.errors.alreadyExists'));
         return;
       }
       onClientCreated(client);
@@ -160,14 +159,14 @@ export function POSAddClientDialog({
     } finally {
       setSaving(false);
     }
-  }, [channel, form, onClientCreated, onOpenChange, reset]);
+  }, [channel, form, onClientCreated, onOpenChange, reset, t]);
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <POSDialogContent size="default">
         <POSDialogHeader
-          title="Nouveau client"
-          description="Coordonnées essentielles · vérification automatique du téléphone"
+          title={t('addClient.title')}
+          description={t('addClient.description')}
           aside={
             <span className="flex size-11 items-center justify-center rounded-md border bg-muted/40">
               <UserPlus className="size-5" />
@@ -185,14 +184,16 @@ export function POSAddClientDialog({
             }}
           >
             <fieldset className="space-y-2">
-              <legend className="text-sm font-semibold">Type de client</legend>
+              <legend className="text-sm font-semibold">
+                {t('addClient.clientType')}
+              </legend>
               <div className="grid grid-cols-2 gap-2">
                 {(
                   [
-                    ['PERSON', 'Particulier', UserRound],
-                    ['COMPANY', 'Entreprise', Building2],
+                    ['PERSON', 'addClient.person', UserRound],
+                    ['COMPANY', 'addClient.company', Building2],
                   ] as const
-                ).map(([value, label, Icon]) => (
+                ).map(([value, labelKey, Icon]) => (
                   <button
                     key={value}
                     type="button"
@@ -204,7 +205,7 @@ export function POSAddClientDialog({
                     )}
                     aria-pressed={form.client_type === value}
                   >
-                    <Icon className="size-4" /> {label}
+                    <Icon className="size-4" /> {t(labelKey)}
                   </button>
                 ))}
               </div>
@@ -214,7 +215,7 @@ export function POSAddClientDialog({
                 fast access and so its dropdown opens into free space below
                 instead of being clipped by the scrollable dialog body. */}
             <div className="space-y-1.5">
-              <Label>Gouvernorat</Label>
+              <Label>{t('addClient.governorate')}</Label>
               <SearchSelect
                 value={form.state}
                 onChange={value => update('state', value)}
@@ -222,36 +223,41 @@ export function POSAddClientDialog({
                   label: governorate,
                   value: governorate,
                 }))}
-                placeholder="Rechercher un gouvernorat…"
+                placeholder={t('addClient.governoratePlaceholder')}
                 className="h-11 text-base"
               />
             </div>
 
             <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <Label htmlFor="pos-client-first-name">Prénom</Label>
+                <Label htmlFor="pos-client-first-name">
+                  {t('addClient.firstName')}
+                </Label>
                 <Input
                   id="pos-client-first-name"
                   value={form.first_name}
                   onChange={event => update('first_name', event.target.value)}
-                  placeholder="Prénom"
+                  placeholder={t('addClient.firstName')}
                   autoFocus
                   className="h-11 text-base"
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="pos-client-last-name">Nom</Label>
+                <Label htmlFor="pos-client-last-name">
+                  {t('addClient.lastName')}
+                </Label>
                 <Input
                   id="pos-client-last-name"
                   value={form.last_name}
                   onChange={event => update('last_name', event.target.value)}
-                  placeholder="Nom"
+                  placeholder={t('addClient.lastName')}
                   className="h-11 text-base"
                 />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="pos-client-phone">
-                  Téléphone <span className="text-destructive">*</span>
+                  {t('addClient.phone')}{' '}
+                  <span className="text-destructive">*</span>
                 </Label>
                 <Input
                   id="pos-client-phone"
@@ -262,14 +268,14 @@ export function POSAddClientDialog({
                   className="h-11 text-base"
                 />
                 <p className="text-xs text-muted-foreground">
-                  +21624512995 et 24512995 sont reconnus comme le même numéro.
+                  {t('addClient.phoneHint')}
                 </p>
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="pos-client-email">
-                  E-mail{' '}
+                  {t('addClient.email')}{' '}
                   <span className="font-normal text-muted-foreground">
-                    (optionnel)
+                    {t('addClient.optional')}
                   </span>
                 </Label>
                 <Input
@@ -282,7 +288,9 @@ export function POSAddClientDialog({
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="pos-client-birth-date">Date de naissance</Label>
+                <Label htmlFor="pos-client-birth-date">
+                  {t('addClient.birthDate')}
+                </Label>
                 <Input
                   id="pos-client-birth-date"
                   type="date"
@@ -295,14 +303,16 @@ export function POSAddClientDialog({
               </div>
               {form.client_type === 'COMPANY' ? (
                 <div className="space-y-1.5 sm:col-span-2">
-                  <Label htmlFor="pos-client-tax-id">Matricule fiscal</Label>
+                  <Label htmlFor="pos-client-tax-id">
+                    {t('addClient.taxId')}
+                  </Label>
                   <Input
                     id="pos-client-tax-id"
                     value={form.matricule_fiscale}
                     onChange={event =>
                       update('matricule_fiscale', event.target.value)
                     }
-                    placeholder="Identifiant fiscal de l’entreprise"
+                    placeholder={t('addClient.taxIdPlaceholder')}
                     className="h-11 text-base"
                   />
                 </div>
@@ -332,7 +342,7 @@ export function POSAddClientDialog({
                         onClick={useExisting}
                         className="font-semibold underline underline-offset-4"
                       >
-                        Utiliser ce client
+                        {t('addClient.useExisting')}
                       </button>
                     </div>
                   ) : null}
@@ -348,11 +358,11 @@ export function POSAddClientDialog({
             onClick={() => handleOpenChange(false)}
             disabled={saving}
           >
-            Annuler
+            {t('common:actions.cancel')}
           </POSSecondaryButton>
           {existingClient ? (
             <POSPrimaryButton type="button" onClick={useExisting}>
-              <CheckCircle2 className="size-4" /> Utiliser ce client
+              <CheckCircle2 className="size-4" /> {t('addClient.useExisting')}
             </POSPrimaryButton>
           ) : (
             <POSPrimaryButton
@@ -362,11 +372,12 @@ export function POSAddClientDialog({
             >
               {saving ? (
                 <>
-                  <Loader2 className="size-4 animate-spin" /> Vérification…
+                  <Loader2 className="size-4 animate-spin" />{' '}
+                  {t('addClient.checking')}
                 </>
               ) : (
                 <>
-                  <UserPlus className="size-4" /> Ajouter le client
+                  <UserPlus className="size-4" /> {t('addClient.submit')}
                 </>
               )}
             </POSPrimaryButton>

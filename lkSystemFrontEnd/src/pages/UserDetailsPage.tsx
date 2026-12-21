@@ -18,6 +18,7 @@ import {
   Loader2,
   CheckCircle2,
   XCircle,
+  Languages,
 } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
@@ -36,11 +37,22 @@ import { userService } from '@/services/user.service';
 import type { UserDetails } from '@/types';
 import { EDUCATION_LEVELS } from '@/types';
 import { toast } from 'sonner';
+import { useTranslation } from 'react-i18next';
 import { getMediaUrl } from '@/utils/helpers';
+import { formatDate } from '@/i18n/format';
+import { LANGUAGE_NAMES, isLanguage } from '@/i18n';
+
+// Gender codes sent by the server ('O' exists server-side too).
+const GENDER_LABELS: Record<string, 'genders.male' | 'genders.female' | 'genders.other'> = {
+  M: 'genders.male',
+  F: 'genders.female',
+  O: 'genders.other',
+};
 
 export default function UserDetailsPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { t } = useTranslation(['users', 'common']);
 
   const [user, setUser] = useState<UserDetails | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -56,7 +68,7 @@ export default function UserDetailsPage() {
         setUser(userData);
       } catch (error) {
         console.error('Failed to fetch user:', error);
-        toast.error('Failed to load user details');
+        toast.error(t('details.loadFailed'));
         navigate('/dashboard/users');
       } finally {
         setIsLoading(false);
@@ -71,14 +83,15 @@ export default function UserDetailsPage() {
 
     try {
       await userService.toggleUserStatus(user.id, user.is_active);
-      const action = user.is_active ? 'deactivated' : 'activated';
-      toast.success(`User ${action} successfully`);
+      toast.success(
+        user.is_active ? t('details.deactivated') : t('details.activated')
+      );
       // Refresh user data
       const updatedUser = await userService.getUserById(user.id);
       setUser(updatedUser);
     } catch (error) {
       console.error('Failed to toggle user status:', error);
-      toast.error('Failed to update user status');
+      toast.error(t('shared.statusUpdateFailed'));
     }
   };
 
@@ -90,15 +103,25 @@ export default function UserDetailsPage() {
     return fullName.substring(0, 2).toUpperCase();
   };
 
-  const getEducationLabel = (level: string | null) => {
-    if (!level) return 'Not specified';
+  // Translated label of a known level; otherwise the server's label, then the
+  // raw code (the server's *_display text is not translated).
+  const getEducationLabel = (level: string | null, serverLabel?: string | null) => {
+    if (!level) return serverLabel || t('shared.notSpecified');
     const found = EDUCATION_LEVELS.find(l => l.value === level);
-    return found?.label || level;
+    return found?.label || serverLabel || level;
   };
 
-  const formatDate = (dateString: string | null) => {
-    if (!dateString) return 'Not specified';
-    return new Date(dateString).toLocaleDateString();
+  const getGenderLabel = (gender: string | null | undefined, serverLabel?: string | null) => {
+    const key = gender && Object.prototype.hasOwnProperty.call(GENDER_LABELS, gender)
+      ? GENDER_LABELS[gender]
+      : undefined;
+    if (key) return t(key);
+    return serverLabel || t('shared.notSpecified');
+  };
+
+  const dateOrNotSpecified = (dateString: string | null) => {
+    if (!dateString) return t('shared.notSpecified');
+    return formatDate(dateString);
   };
 
   if (isLoading) {
@@ -106,7 +129,7 @@ export default function UserDetailsPage() {
       <div className="flex flex-1 items-center justify-center p-6">
         <div className="flex items-center gap-2">
           <Loader2 className="size-6 animate-spin" />
-          <span>Loading user details...</span>
+          <span>{t('details.loading')}</span>
         </div>
       </div>
     );
@@ -116,12 +139,12 @@ export default function UserDetailsPage() {
     return (
       <div className="flex flex-1 items-center justify-center p-6">
         <div className="text-center">
-          <h2 className="text-xl font-semibold">User not found</h2>
+          <h2 className="text-xl font-semibold">{t('shared.notFoundTitle')}</h2>
           <p className="text-muted-foreground mt-2">
-            The user you're looking for doesn't exist.
+            {t('shared.notFoundHint')}
           </p>
           <Button asChild className="mt-4">
-            <Link to="/dashboard/users">Back to Users</Link>
+            <Link to="/dashboard/users">{t('shared.backToUsers')}</Link>
           </Button>
         </div>
       </div>
@@ -140,33 +163,33 @@ export default function UserDetailsPage() {
           <ArrowLeft className="size-5" />
         </Button>
         <div className="flex-1">
-          <h1 className="text-3xl font-bold tracking-tight">User Details</h1>
+          <h1 className="text-3xl font-bold tracking-tight">{t('details.title')}</h1>
           <p className="text-muted-foreground mt-1">
-            View complete user information
+            {t('details.subtitle')}
           </p>
         </div>
         <div className="flex gap-2">
           <Button variant="outline" onClick={() => setPasswordDialogOpen(true)}>
             <Key className="size-4 mr-2" />
-            Reset Password
+            {t('shared.resetPassword')}
           </Button>
           <Button variant="outline" onClick={handleToggleStatus}>
             {user.is_active ? (
               <>
                 <UserX className="size-4 mr-2" />
-                Deactivate
+                {t('shared.deactivate')}
               </>
             ) : (
               <>
                 <UserCheck className="size-4 mr-2" />
-                Activate
+                {t('shared.activate')}
               </>
             )}
           </Button>
           <Button asChild>
             <Link to={`/dashboard/users/${user.id}/edit`}>
               <Pencil className="size-4 mr-2" />
-              Edit User
+              {t('shared.editUser')}
             </Link>
           </Button>
         </div>
@@ -198,10 +221,10 @@ export default function UserDetailsPage() {
                   }
                 >
                   <Shield className="size-3 mr-1" />
-                  {user.role_name || 'No role'}
+                  {user.role_name || t('shared.noRole')}
                 </Badge>
                 <Badge variant={user.is_active ? 'default' : 'destructive'}>
-                  {user.is_active ? 'Active' : 'Inactive'}
+                  {user.is_active ? t('common:states.active') : t('common:states.inactive')}
                 </Badge>
               </div>
 
@@ -209,7 +232,7 @@ export default function UserDetailsPage() {
               {user.profile && (
                 <div className="w-full mt-6">
                   <div className="flex items-center justify-between text-sm mb-2">
-                    <span>Profile Completion</span>
+                    <span>{t('details.profileCompletion')}</span>
                     <span className="font-medium">
                       {user.profile.completion_percentage}%
                     </span>
@@ -251,7 +274,7 @@ export default function UserDetailsPage() {
               <div className="flex items-center gap-3">
                 <Calendar className="size-4 text-muted-foreground" />
                 <span className="text-sm">
-                  Joined {formatDate(user.date_joined)}
+                  {t('details.joinedOn', { date: dateOrNotSpecified(user.date_joined) })}
                 </span>
               </div>
             </div>
@@ -265,35 +288,35 @@ export default function UserDetailsPage() {
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
                 <User className="size-5" />
-                Account Information
+                {t('details.account.title')}
               </CardTitle>
               <CardDescription>
-                Basic account and access details
+                {t('details.account.description')}
               </CardDescription>
             </CardHeader>
             <CardContent>
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
                   <label className="text-sm font-medium text-muted-foreground">
-                    First Name
+                    {t('fields.firstName')}
                   </label>
                   <p className="mt-1">{user.first_name}</p>
                 </div>
                 <div>
                   <label className="text-sm font-medium text-muted-foreground">
-                    Last Name
+                    {t('fields.lastName')}
                   </label>
                   <p className="mt-1">{user.last_name}</p>
                 </div>
                 <div>
                   <label className="text-sm font-medium text-muted-foreground">
-                    Email
+                    {t('common:fields.email')}
                   </label>
                   <p className="mt-1">{user.email}</p>
                 </div>
                 <div>
                   <label className="text-sm font-medium text-muted-foreground">
-                    Matricule
+                    {t('fields.matricule')}
                   </label>
                   <p className="mt-1">
                     <code className="bg-muted px-2 py-1 rounded">
@@ -303,19 +326,38 @@ export default function UserDetailsPage() {
                 </div>
                 <div>
                   <label className="text-sm font-medium text-muted-foreground">
-                    Role
+                    {t('fields.role')}
                   </label>
-                  <p className="mt-1">{user.role_name || 'No role'}</p>
+                  <p className="mt-1">{user.role_name || t('shared.noRole')}</p>
                 </div>
                 <div>
                   <label className="text-sm font-medium text-muted-foreground">
-                    Can Switch Brands
+                    {t('fields.canSwitchBrands')}
                   </label>
                   <p className="mt-1">
                     {user.can_switch_brands ? (
-                      <CheckCircle2 className="size-5 text-green-600 inline" />
+                      <CheckCircle2
+                        className="size-5 text-green-600 inline"
+                        aria-label={t('common:actions.yes')}
+                      />
                     ) : (
-                      <XCircle className="size-5 text-muted-foreground inline" />
+                      <XCircle
+                        className="size-5 text-muted-foreground inline"
+                        aria-label={t('common:actions.no')}
+                      />
+                    )}
+                  </p>
+                </div>
+                <div>
+                  <label className="text-sm font-medium text-muted-foreground">
+                    {t('common:language.label')}
+                  </label>
+                  <p className="mt-1 flex items-center gap-2">
+                    <Languages className="size-4 text-muted-foreground" />
+                    {isLanguage(user.language) ? (
+                      <span lang={user.language}>{LANGUAGE_NAMES[user.language]}</span>
+                    ) : (
+                      t('shared.notSpecified')
                     )}
                   </p>
                 </div>
@@ -325,7 +367,7 @@ export default function UserDetailsPage() {
               {(user.allowed_brand_names?.length ?? 0) > 0 && (
                 <div className="mt-4">
                   <label className="text-sm font-medium text-muted-foreground">
-                    Allowed Brands
+                    {t('fields.allowedBrands')}
                   </label>
                   <div className="flex flex-wrap gap-2 mt-2">
                     {user.allowed_brand_names?.map((brand, index) => (
@@ -344,81 +386,74 @@ export default function UserDetailsPage() {
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
                 <User className="size-5" />
-                Personal Information
+                {t('details.personal.title')}
               </CardTitle>
               <CardDescription>
-                Personal details and contact information
+                {t('details.personal.description')}
               </CardDescription>
             </CardHeader>
             <CardContent>
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
                   <label className="text-sm font-medium text-muted-foreground">
-                    Email
+                    {t('common:fields.email')}
                   </label>
                   <p className="mt-1">{user.email}</p>
                 </div>
                 <div>
                   <label className="text-sm font-medium text-muted-foreground">
-                    Phone
+                    {t('common:fields.phone')}
                   </label>
                   <p className="mt-1">
-                    {user.profile?.phone || 'Not specified'}
+                    {user.profile?.phone || t('shared.notSpecified')}
                   </p>
                 </div>
                 <div>
                   <label className="text-sm font-medium text-muted-foreground">
-                    Emergency Phone
+                    {t('fields.emergencyPhone')}
                   </label>
                   <p className="mt-1">
-                    {user.profile?.emergency_phone || 'Not specified'}
+                    {user.profile?.emergency_phone || t('shared.notSpecified')}
                   </p>
                 </div>
                 <div>
                   <label className="text-sm font-medium text-muted-foreground">
-                    Birth Date
+                    {t('fields.birthDate')}
                   </label>
                   <p className="mt-1">
-                    {user.profile?.birth_date
-                      ? formatDate(user.profile.birth_date)
-                      : 'Not specified'}
+                    {dateOrNotSpecified(user.profile?.birth_date ?? null)}
                   </p>
                 </div>
                 <div>
                   <label className="text-sm font-medium text-muted-foreground">
-                    Gender
+                    {t('fields.gender')}
                   </label>
                   <p className="mt-1">
-                    {user.profile?.gender_display ||
-                      (user.profile?.gender === 'M'
-                        ? 'Male'
-                        : user.profile?.gender === 'F'
-                          ? 'Female'
-                          : 'Not specified')}
+                    {getGenderLabel(user.profile?.gender, user.profile?.gender_display)}
                   </p>
                 </div>
                 <div>
                   <label className="text-sm font-medium text-muted-foreground">
-                    Nationality
+                    {t('fields.nationality')}
                   </label>
                   <p className="mt-1">
-                    {user.profile?.nationality || 'Not specified'}
+                    {user.profile?.nationality || t('shared.notSpecified')}
                   </p>
                 </div>
                 <div>
                   <label className="text-sm font-medium text-muted-foreground">
-                    City
+                    {t('common:fields.city')}
                   </label>
                   <p className="mt-1">
-                    {user.profile?.city || 'Not specified'}
+                    {user.profile?.city || t('shared.notSpecified')}
                   </p>
                 </div>
                 <div>
                   <label className="text-sm font-medium text-muted-foreground">
-                    Address
+                    {t('common:fields.address')}
                   </label>
                   <p className="mt-1">
-                    {user.profile?.address || 'Not specified'}
+                    {user.profile?.address || t('shared.notSpecified')}
                   </p>
                 </div>
               </div>
@@ -430,18 +465,18 @@ export default function UserDetailsPage() {
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
                 <FileText className="size-5" />
-                Documents
+                {t('details.documents.title')}
               </CardTitle>
-              <CardDescription>Identity documents and files</CardDescription>
+              <CardDescription>{t('details.documents.description')}</CardDescription>
             </CardHeader>
             <CardContent>
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
                   <label className="text-sm font-medium text-muted-foreground">
-                    CIN Number
+                    {t('fields.cinNumber')}
                   </label>
                   <p className="mt-1">
-                    {user.profile?.cin_number || 'Not provided'}
+                    {user.profile?.cin_number || t('shared.notProvided')}
                   </p>
                   {user.profile?.cin_front && (
                     <a
@@ -450,7 +485,7 @@ export default function UserDetailsPage() {
                       rel="noopener noreferrer"
                       className="text-sm text-primary hover:underline"
                     >
-                      View CIN Front
+                      {t('details.documents.viewCinFront')}
                     </a>
                   )}
                   {user.profile?.cin_back && (
@@ -460,16 +495,16 @@ export default function UserDetailsPage() {
                       rel="noopener noreferrer"
                       className="text-sm text-primary hover:underline ml-2"
                     >
-                      View CIN Back
+                      {t('details.documents.viewCinBack')}
                     </a>
                   )}
                 </div>
                 <div>
                   <label className="text-sm font-medium text-muted-foreground">
-                    Passport Number
+                    {t('fields.passportNumber')}
                   </label>
                   <p className="mt-1">
-                    {user.profile?.passport_number || 'Not provided'}
+                    {user.profile?.passport_number || t('shared.notProvided')}
                   </p>
                   {user.profile?.passport_image && (
                     <a
@@ -478,7 +513,7 @@ export default function UserDetailsPage() {
                       rel="noopener noreferrer"
                       className="text-sm text-primary hover:underline"
                     >
-                      View Passport
+                      {t('details.documents.viewPassport')}
                     </a>
                   )}
                 </div>
@@ -491,27 +526,29 @@ export default function UserDetailsPage() {
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
                 <GraduationCap className="size-5" />
-                Education
+                {t('details.education.title')}
               </CardTitle>
-              <CardDescription>Educational background</CardDescription>
+              <CardDescription>{t('details.education.description')}</CardDescription>
             </CardHeader>
             <CardContent>
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
                   <label className="text-sm font-medium text-muted-foreground">
-                    Education Level
+                    {t('fields.educationLevel')}
                   </label>
                   <p className="mt-1">
-                    {user.profile?.education_level_display ||
-                      getEducationLabel(user.profile?.education_level ?? null)}
+                    {getEducationLabel(
+                      user.profile?.education_level ?? null,
+                      user.profile?.education_level_display
+                    )}
                   </p>
                 </div>
                 <div>
                   <label className="text-sm font-medium text-muted-foreground">
-                    Diploma Title
+                    {t('fields.diplomaTitle')}
                   </label>
                   <p className="mt-1">
-                    {user.profile?.diploma_title || 'Not specified'}
+                    {user.profile?.diploma_title || t('shared.notSpecified')}
                   </p>
                   {user.profile?.diploma_file && (
                     <a
@@ -520,7 +557,7 @@ export default function UserDetailsPage() {
                       rel="noopener noreferrer"
                       className="text-sm text-primary hover:underline"
                     >
-                      View Diploma
+                      {t('details.education.viewDiploma')}
                     </a>
                   )}
                 </div>
@@ -538,9 +575,8 @@ export default function UserDetailsPage() {
         userName={user.full_name}
         isAdminReset={true}
         onSuccess={() => {
-          toast.success(`Password updated successfully for ${user.full_name}`, {
-            description:
-              'The user will need to use the new password on their next login.',
+          toast.success(t('shared.passwordUpdated', { name: user.full_name }), {
+            description: t('shared.passwordUpdatedHint'),
             duration: 5000,
           });
         }}

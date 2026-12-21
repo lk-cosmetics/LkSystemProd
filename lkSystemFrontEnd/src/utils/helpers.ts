@@ -3,6 +3,7 @@
  */
 
 import { API_CONFIG } from './constants';
+import { intlLocale } from '@/i18n/format';
 
 /**
  * Gets the full URL for a media/image file from the backend.
@@ -64,6 +65,33 @@ export function getMediaUrl(
   return `${baseUrl}${mediaPath}`;
 }
 
+/** Widths nginx makes resized copies at (``/thumb/`` in nginx.conf). */
+const THUMBNAIL_WIDTHS = [160, 320, 640] as const;
+
+/** Same-origin pictures nginx can resize: public media and the WordPress proxy. */
+const RESIZABLE_PATH = /^\/(?:media\/(?!private\/)|wp-proxy\/)/;
+
+/**
+ * URL of a resized copy of a picture shown ``cssWidth`` pixels wide (card,
+ * list row, cart line). nginx makes it once and caches it: a 1 MB product
+ * photo becomes 15–40 KB, which is what keeps pages quick on a weak
+ * connection. Pictures nginx cannot resize, displays wider than the largest
+ * copy, and the dev server (no nginx) get the normal URL from getMediaUrl.
+ */
+export function getThumbnailUrl(
+  url: string | null | undefined,
+  cssWidth: number
+): string | undefined {
+  const full = getMediaUrl(url);
+  if (!full || !import.meta.env.PROD || !RESIZABLE_PATH.test(full)) return full;
+
+  // Twice the CSS width is sharp on any screen; phones (3x) would otherwise
+  // skip the copies and download the full photo.
+  const pixelRatio = Math.min(globalThis.devicePixelRatio || 1, 2);
+  const width = THUMBNAIL_WIDTHS.find(w => w >= cssWidth * pixelRatio);
+  return width ? `/thumb/${width}${full}` : full;
+}
+
 /**
  * Combines class names
  */
@@ -72,7 +100,8 @@ export function cn(...inputs: (string | undefined | null | boolean)[]): string {
 }
 
 /**
- * Formats a date string to a readable format
+ * Formats a date string to a readable format, in the interface language
+ * ("15 December 2026" / "15 décembre 2026").
  */
 export function formatDate(
   date: string | Date,
@@ -80,7 +109,7 @@ export function formatDate(
 ): string {
   const dateObj = typeof date === 'string' ? new Date(date) : date;
 
-  return new Intl.DateTimeFormat('en-US', {
+  return new Intl.DateTimeFormat(intlLocale(), {
     year: 'numeric',
     month: 'long',
     day: 'numeric',

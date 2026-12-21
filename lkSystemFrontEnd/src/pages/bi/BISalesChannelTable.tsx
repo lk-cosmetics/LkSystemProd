@@ -1,5 +1,6 @@
 import { memo } from 'react';
 import { IconBuildingStore, IconWorld } from '@tabler/icons-react';
+import { useTranslation } from 'react-i18next';
 
 import { Badge } from '@/components/ui/badge';
 import {
@@ -40,12 +41,13 @@ interface Props {
   onPageSizeChange: (size: number) => void;
 }
 
-function channelTypeBadge(row: BISalesChannelRow) {
+function ChannelTypeBadge({ row }: { row: BISalesChannelRow }) {
+  const { t } = useTranslation('dashboard');
   if (row.channel_bucket === 'Website') {
     return (
       <Badge variant="outline" className="gap-1 border-[var(--chart-1)]/50 text-[var(--chart-1)]">
         <IconWorld className="size-3.5" />
-        Website
+        {t('channels.website')}
       </Badge>
     );
   }
@@ -53,7 +55,7 @@ function channelTypeBadge(row: BISalesChannelRow) {
     return (
       <Badge variant="outline" className="gap-1 border-[var(--chart-3)]/50 text-[var(--chart-3)]">
         <IconBuildingStore className="size-3.5" />
-        POS
+        {t('channels.pos')}
       </Badge>
     );
   }
@@ -76,6 +78,7 @@ function BISalesChannelTableImpl({
   onPageChange,
   onPageSizeChange,
 }: Props) {
+  const { t } = useTranslation(['dashboard', 'common']);
   const rows = data?.results ?? [];
   const isEmpty = !isLoading && !isError && rows.length === 0;
 
@@ -83,9 +86,9 @@ function BISalesChannelTableImpl({
     <div className="px-4 lg:px-6">
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Revenue by sales point</CardTitle>
+          <CardTitle className="text-base">{t('salesPoints.title')}</CardTitle>
           <CardDescription>
-            Per-channel breakdown — each individual point of sale and its share of total revenue.
+            {t('salesPoints.description')}
           </CardDescription>
         </CardHeader>
         <CardContent className="px-0 pb-0">
@@ -93,12 +96,12 @@ function BISalesChannelTableImpl({
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead className="pl-4">Sales point</TableHead>
-                  <TableHead>Type</TableHead>
-                  <TableHead className="hidden sm:table-cell">Brand</TableHead>
-                  <TableHead className="text-right">Orders</TableHead>
-                  <TableHead className="text-right">Revenue</TableHead>
-                  <TableHead className="pr-4 text-right">Share</TableHead>
+                  <TableHead className="pl-4">{t('salesPoints.salesPoint')}</TableHead>
+                  <TableHead>{t('salesPoints.type')}</TableHead>
+                  <TableHead className="hidden sm:table-cell">{t('salesPoints.brand')}</TableHead>
+                  <TableHead className="text-right">{t('salesPoints.orders')}</TableHead>
+                  <TableHead className="text-right">{t('salesPoints.revenue')}</TableHead>
+                  <TableHead className="pr-4 text-right">{t('salesPoints.share')}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -106,14 +109,14 @@ function BISalesChannelTableImpl({
                   <TableRow>
                     <TableCell colSpan={6} className="py-6 text-center text-sm">
                       <div className="flex flex-col items-center gap-2 text-destructive">
-                        <span>Couldn't load sales-point revenue.</span>
+                        <span>{t('salesPoints.loadFailed')}</span>
                         {onRetry ? (
                           <button
                             type="button"
                             onClick={onRetry}
                             className="text-xs underline underline-offset-2"
                           >
-                            Retry
+                            {t('common:actions.retry')}
                           </button>
                         ) : null}
                       </div>
@@ -133,7 +136,7 @@ function BISalesChannelTableImpl({
                 ) : isEmpty ? (
                   <TableRow>
                     <TableCell colSpan={6} className="py-8 text-center text-sm text-muted-foreground">
-                      No sales channel activity for the selected period.
+                      {t('salesPoints.empty')}
                     </TableCell>
                   </TableRow>
                 ) : (
@@ -145,7 +148,7 @@ function BISalesChannelTableImpl({
                           <span className="text-[11px] text-muted-foreground">{r.code}</span>
                         </div>
                       </TableCell>
-                      <TableCell>{channelTypeBadge(r)}</TableCell>
+                      <TableCell><ChannelTypeBadge row={r} /></TableCell>
                       <TableCell className="hidden sm:table-cell text-muted-foreground">
                         {r.brand_name ?? '—'}
                       </TableCell>
@@ -184,7 +187,7 @@ function BISalesChannelTableImpl({
               totalPages={data.total_pages}
               onPageChange={onPageChange}
               onPageSizeChange={onPageSizeChange}
-              itemLabel="sales points"
+              itemKind="salesPoints"
               isFetching={isFetching}
             />
           ) : null}

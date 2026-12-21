@@ -68,6 +68,15 @@ export default [
       // Turn off strict TS rules
       '@typescript-eslint/no-unsafe-return': 'off',
       '@typescript-eslint/no-misused-promises': 'off',
+
+      // i18n: <Trans> must come from '@/i18n/Trans' (escapes names safely).
+      'no-restricted-imports': ['error', {
+        paths: [{
+          name: 'react-i18next',
+          importNames: ['Trans'],
+          message: "Import Trans from '@/i18n/Trans' instead.",
+        }],
+      }],
     },
 
     settings: {

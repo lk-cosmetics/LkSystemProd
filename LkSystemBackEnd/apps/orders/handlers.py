@@ -16,7 +16,10 @@ so the system keeps working without a broker.
 
 import logging
 
+from django.utils.translation import gettext as _
+
 from apps.orders.models import Order
+from apps.orders.wc_client import UnsafeURLError, build_wc_client, wc_error_message
 
 logger = logging.getLogger(__name__)
 
@@ -174,7 +177,7 @@ def soft_delete_wc_order(sales_channel, payload: dict) -> dict:
     try:
         order = Order.all_objects.get(company=company, external_order_id=wc_id)
         if not order.is_deleted:
-            order.soft_delete(reason='Deleted in WooCommerce via webhook')
+            order.soft_delete(reason=_('Deleted in WooCommerce via webhook'))
         return {'detail': 'Order soft-deleted', 'order_id': order.id}
     except Order.DoesNotExist:
         return {'detail': f'Order WC#{wc_id} not found locally — no action needed'}
@@ -310,11 +313,7 @@ def _fetch_full_wc_order(sales_channel, wc_order_id):
         )
         return None
     try:
-        from woocommerce import API as WooCommerceAPI
-        client = WooCommerceAPI(
-            url=url, consumer_key=key, consumer_secret=secret,
-            version='wc/v3', timeout=WC_API_TIMEOUT_SECONDS,
-        )
+        client = build_wc_client(sales_channel, timeout=WC_API_TIMEOUT_SECONDS)
         resp = client.get(f'orders/{wc_order_id}')
         if resp.status_code >= 400:
             logger.warning(
@@ -326,9 +325,16 @@ def _fetch_full_wc_order(sales_channel, wc_order_id):
         if isinstance(data, dict) and data.get('id'):
             return data
         return None
+    except UnsafeURLError as exc:
+        # Same as missing credentials: never connect, use the webhook payload.
+        logger.warning(
+            "Channel %s: %s — using the webhook payload as-is for order %s.",
+            getattr(sales_channel, 'id', '?'), exc, wc_order_id,
+        )
+        return None
     except Exception as exc:  # network / auth / JSON — must never break the webhook
         logger.warning(
             "Could not fetch order %s from the WC API (%s) — using webhook payload instead.",
-            wc_order_id, exc,
+            wc_order_id, wc_error_message(exc, sales_channel),
         )
         return None

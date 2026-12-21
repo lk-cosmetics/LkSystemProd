@@ -2,6 +2,7 @@
  * Shared formatters and constants for the BI dashboard.
  */
 
+import { formatDate } from '@/i18n/format';
 import type { BIPeriod } from '@/services/bi.service';
 
 export const CURRENCY = 'TND';
@@ -18,17 +19,6 @@ const fullNumber = new Intl.NumberFormat('en-US', {
 const fullCurrency = new Intl.NumberFormat('en-US', {
   maximumFractionDigits: 2,
   minimumFractionDigits: 0,
-});
-
-const shortDate = new Intl.DateTimeFormat('en-US', {
-  month: 'short',
-  day: 'numeric',
-});
-
-const longDate = new Intl.DateTimeFormat('en-US', {
-  year: 'numeric',
-  month: 'short',
-  day: 'numeric',
 });
 
 export function fmtMoney(value: string | number | null | undefined): string {
@@ -53,25 +43,30 @@ export function fmtPercent(value: number | null | undefined, digits = 1): string
   return `${sign}${n.toFixed(digits)}%`;
 }
 
+// Dates follow the interface language (month names) and the Tunis time zone.
+// A plain ``YYYY-MM-DD`` (chart buckets) is read as that calendar day.
 export function fmtShortDate(iso: string): string {
   if (!iso) return '';
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : shortDate.format(d);
+  return Number.isNaN(d.getTime()) ? iso : formatDate(iso, { month: 'short', day: 'numeric' });
 }
 
 export function fmtLongDate(iso: string): string {
   if (!iso) return '';
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : longDate.format(d);
+  return Number.isNaN(d.getTime())
+    ? iso
+    : formatDate(iso, { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
-export const PERIOD_OPTIONS: ReadonlyArray<{ value: BIPeriod; label: string }> = [
-  { value: '7d',     label: 'Last 7 days' },
-  { value: '30d',    label: 'Last 30 days' },
-  { value: '3m',     label: 'Last 3 months' },
-  { value: 'ytd',    label: 'Current year' },
-  { value: 'custom', label: 'Custom range…' },
-];
+/** Period choices; ``labelKey`` is a key of the ``dashboard`` namespace, translated at render. */
+export const PERIOD_OPTIONS = [
+  { value: '7d',     labelKey: 'periods.last7Days' },
+  { value: '30d',    labelKey: 'periods.last30Days' },
+  { value: '3m',     labelKey: 'periods.last3Months' },
+  { value: 'ytd',    labelKey: 'periods.currentYear' },
+  { value: 'custom', labelKey: 'periods.custom' },
+] as const satisfies ReadonlyArray<{ value: BIPeriod; labelKey: string }>;
 
 /** ``YYYY-MM-DD`` for ``<input type="date">``. */
 export function todayInput(): string {

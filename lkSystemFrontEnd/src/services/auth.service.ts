@@ -1,10 +1,13 @@
 /**
  * Authentication Service
- * Uses memory for access tokens and HttpOnly cookies (backend-managed) for refresh tokens
+ * The access token lives in memory only; the refresh token in memory and in
+ * localStorage (so a session survives a page reload). Logout revokes the
+ * refresh token on the server.
  */
 
 import {
   apiClient,
+  isRefreshRejected,
   setAuthTokenGetter,
   setAuthTokenUpdater,
   setRefreshTokenGetter,
@@ -22,10 +25,27 @@ import type {
   ResetPasswordResponse,
 } from '@/types';
 import { AUTH_CONFIG } from '@/utils/constants';
+import i18n from '@/i18n';
 
 // In-memory storage for tokens (most secure - cleared on page close)
 let accessTokenMemory: string | null = null;
 let refreshTokenMemory: string | null = null;
+
+/**
+ * The message for a request the server refused because of too many attempts
+ * (429), or ``null`` for any other error. Says how long to wait when the
+ * server tells (``Retry-After``, in seconds).
+ */
+export function tooManyAttemptsMessage(error: unknown): string | null {
+  const response = (
+    error as { response?: { status?: number; headers?: Record<string, unknown> } }
+  )?.response;
+  if (response?.status !== 429) return null;
+  const seconds = Number(response.headers?.['retry-after']);
+  return Number.isFinite(seconds) && seconds > 0
+    ? i18n.t('auth:errors.tooManyAttempts', { count: Math.ceil(seconds / 60) })
+    : i18n.t('auth:errors.tooManyAttemptsLater');
+}
 
 class AuthService {
   /**
@@ -38,7 +58,7 @@ class AuthService {
         AUTH_CONFIG.LOGIN_ENDPOINT,
         credentials,
         {
-          withCredentials: true, // Important: allows backend to set HttpOnly cookies
+          withCredentials: true,
         }
       );
 
@@ -93,6 +113,7 @@ class AuthService {
           company_name: user.company_name ?? null,
           current_brand_id: user.current_brand_id ?? null,
           allowed_brand_ids: user.allowed_brand_ids,
+          language: user.language,
         };
         localStorage.setItem(
           AUTH_CONFIG.STORAGE_KEY.USER_DISPLAY,
@@ -114,10 +135,11 @@ class AuthService {
         };
 
         if (!axiosError.response) {
-          throw new Error(
-            'Cannot connect to the server. Please check your connection and try again.'
-          );
+          throw new Error(i18n.t('auth:errors.cannotConnect'));
         }
+
+        const limited = tooManyAttemptsMessage(error);
+        if (limited) throw new Error(limited);
 
         // A 401 on login always means the matricule/password pair was rejected
         // (SimpleJWT returns the same generic "No active account…" detail for a
@@ -125,18 +147,18 @@ class AuthService {
         // clear message instead of the backend's technical wording — and never
         // reveal which half was wrong.
         if (axiosError.response.status === 401) {
-          throw new Error('Incorrect matricule or password. Please try again.');
+          throw new Error(i18n.t('auth:errors.badCredentials'));
         }
 
         throw new Error(
           axiosError.response?.data?.detail ||
             axiosError.response?.data?.message ||
-            'Login failed. Please check your credentials and try again.'
+            i18n.t('auth:errors.loginFailed')
         );
       }
 
       const err = error as Error;
-      throw new Error(err.message || 'Network error. Please try again.');
+      throw new Error(err.message || i18n.t('auth:errors.network'));
     }
   }
 
@@ -208,6 +230,7 @@ class AuthService {
         company_name: user.company_name ?? null,
         current_brand_id: user.current_brand_id ?? null,
         allowed_brand_ids: user.allowed_brand_ids,
+        language: user.language,
       }),
     );
     return transformedUser;
@@ -223,10 +246,22 @@ class AuthService {
     return this.mapAndStoreUser(data.user);
   }
 
+  /** Save the interface language on the account (only the caller's own). */
+  async updateMyLanguage(language: 'fr' | 'en'): Promise<User> {
+    const { data } = await apiClient.patch<{ user: User }>('/api/v1/auth/me/', { language });
+    return this.mapAndStoreUser(data.user);
+  }
+
   /**
    * Logout user and clear stored data
    */
   logout(): void {
+    // Read before clearing: the server revokes this refresh token, so a copy
+    // left behind (or stolen) can no longer open a session.
+    const refresh =
+      refreshTokenMemory ??
+      localStorage.getItem(AUTH_CONFIG.STORAGE_KEY.REFRESH_TOKEN);
+
     // Clear in-memory tokens
     accessTokenMemory = null;
     refreshTokenMemory = null;
@@ -235,11 +270,12 @@ class AuthService {
     localStorage.removeItem(AUTH_CONFIG.STORAGE_KEY.USER_DISPLAY);
     localStorage.removeItem(AUTH_CONFIG.STORAGE_KEY.REFRESH_TOKEN);
 
-    // HttpOnly cookie (refresh_token) will be cleared by backend
-    // Call backend logout endpoint to clear the cookie
-    apiClient
-      .post('/api/v1/auth/logout/', {}, { withCredentials: true })
-      .catch((err: unknown) => console.error('Logout error:', err));
+    // Works without a valid access token; never blocks the local logout.
+    if (refresh) {
+      apiClient
+        .post(AUTH_CONFIG.LOGOUT_ENDPOINT, { refresh })
+        .catch((err: unknown) => console.error('Logout error:', err));
+    }
   }
 
   /**
@@ -268,13 +304,14 @@ class AuthService {
         };
 
         throw new Error(
-          axiosError.response?.data?.detail ||
+          tooManyAttemptsMessage(error) ||
+            axiosError.response?.data?.detail ||
             axiosError.response?.data?.message ||
-            'Failed to send reset email. Please try again.'
+            i18n.t('auth:errors.resetEmailFailed')
         );
       }
 
-      throw new Error('Network error. Please try again.');
+      throw new Error(i18n.t('auth:errors.network'));
     }
   }
 
@@ -307,15 +344,16 @@ class AuthService {
         return {
           valid: false,
           message:
+            tooManyAttemptsMessage(error) ||
             axiosError.response?.data?.detail ||
             axiosError.response?.data?.message ||
-            'Invalid or expired reset token.',
+            i18n.t('auth:errors.invalidToken'),
         };
       }
 
       return {
         valid: false,
-        message: 'Network error. Please try again.',
+        message: i18n.t('auth:errors.network'),
       };
     }
   }
@@ -346,6 +384,7 @@ class AuthService {
               error?: string;
               new_password?: string[];
               password?: string[];
+              token?: string[];
             };
             status?: number;
           };
@@ -356,9 +395,12 @@ class AuthService {
 
         // Handle different error formats from backend
         const errorData = axiosError.response?.data;
-        let errorMessage = 'Failed to reset password. Please try again.';
+        let errorMessage = i18n.t('auth:errors.resetFailed');
+        const limited = tooManyAttemptsMessage(error);
 
-        if (errorData) {
+        if (limited) {
+          errorMessage = limited;
+        } else if (errorData) {
           if (errorData.detail) {
             errorMessage = errorData.detail;
           } else if (errorData.message) {
@@ -372,6 +414,9 @@ class AuthService {
             errorMessage = errorData.new_password.join(' ');
           } else if (errorData.password && Array.isArray(errorData.password)) {
             errorMessage = errorData.password.join(' ');
+          } else if (errorData.token && Array.isArray(errorData.token)) {
+            // Invalid / expired / used link: one message for every case.
+            errorMessage = errorData.token.join(' ');
           } else if (typeof errorData === 'object') {
             // Try to extract first error from object
             const firstKey = Object.keys(errorData)[0];
@@ -387,12 +432,12 @@ class AuthService {
         throw new Error(errorMessage);
       }
 
-      throw new Error('Network error. Please try again.');
+      throw new Error(i18n.t('auth:errors.network'));
     }
   }
 
   /**
-   * Refresh access token using HttpOnly refresh token cookie
+   * Refresh the access token with the stored refresh token
    */
   async refreshToken(): Promise<string> {
     try {
@@ -404,7 +449,8 @@ class AuthService {
       }
 
       if (!refreshTokenMemory) {
-        throw new Error('No refresh token available');
+        // No session to refresh: shown as "session expired" if it surfaces.
+        throw new Error(i18n.t('auth:errors.sessionExpired'));
       }
 
 
@@ -430,8 +476,12 @@ class AuthService {
 
       return response.data.access;
     } catch (error) {
-      // Clear all auth data on refresh failure
-      this.logout();
+      // End the session only when there is none to refresh or the server
+      // refused the token. A network failure (offline cold start, timeout on a
+      // weak link) keeps it — see initializeAuth.
+      if (!refreshTokenMemory || isRefreshRejected(error)) {
+        this.logout();
+      }
       throw error;
     }
   }
@@ -502,7 +552,7 @@ class AuthService {
       );
 
       if (userData && !accessTokenMemory) {
-        // Try to refresh the access token using HttpOnly cookie
+        // Try to refresh the access token with the stored refresh token
         try {
           await this.refreshToken();
         } catch (err) {

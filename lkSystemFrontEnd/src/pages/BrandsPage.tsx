@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Trans } from '@/i18n/Trans';
 import {
   Eye,
   Pencil,
@@ -70,8 +72,16 @@ import {
 } from '@/hooks/queries';
 import type { Brand } from '@/types';
 import { getMediaUrl } from '@/utils/helpers';
+import { formatDate, formatDateTime } from '@/i18n/format';
+
+/** Fields the brand API may report validation errors on (labels in `brands:apiFields`). */
+const API_FIELDS = ['name', 'company', 'logo'] as const;
+type ApiField = (typeof API_FIELDS)[number];
+const isApiField = (field: string): field is ApiField =>
+  (API_FIELDS as readonly string[]).includes(field);
 
 export default function BrandsPage() {
+  const { t } = useTranslation(['brands', 'common']);
   const { user } = useAuthStore();
   const isSuperAdmin = isPlatformAdmin(user);
 
@@ -128,7 +138,7 @@ export default function BrandsPage() {
 
   // Helper function to extract error messages
   const extractErrorMessage = (error: unknown): string => {
-    const defaultMsg = 'An error occurred. Please try again.';
+    const defaultMsg = t('common:errors.generic');
 
     if (!error || typeof error !== 'object') {
       return defaultMsg;
@@ -140,25 +150,29 @@ export default function BrandsPage() {
     if (err.response?.data) {
       const data = err.response.data;
 
-      // Handle field validation errors
+      // Handle field validation errors (the messages come translated from the server)
       if (typeof data === 'object' && data !== null && !Array.isArray(data)) {
         const fieldErrors = Object.entries(
           data as Record<string, unknown>
         ).flatMap(([field, messages]) => {
-          const fieldName = field
-            .split('_')
-            .map(word => word.charAt(0).toUpperCase() + word.slice(1))
-            .join(' ');
+          const fieldName = isApiField(field)
+            ? t(`apiFields.${field}`)
+            : field
+                .split('_')
+                .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+                .join(' ');
           if (Array.isArray(messages)) {
-            return messages.map(msg => `${fieldName}: ${msg}`);
+            return messages.map(msg =>
+              t('errors.fieldMessage', { field: fieldName, message: String(msg) })
+            );
           }
           return typeof messages === 'string'
-            ? [`${fieldName}: ${messages}`]
+            ? [t('errors.fieldMessage', { field: fieldName, message: messages })]
             : [];
         });
 
         if (fieldErrors.length > 0) {
-          return 'Validation errors:\n\n' + fieldErrors.join('\n');
+          return `${t('errors.validation')}\n\n${fieldErrors.join('\n')}`;
         }
 
         const dataObj = data as { detail?: string; message?: string };
@@ -168,11 +182,11 @@ export default function BrandsPage() {
       if (typeof data === 'string') return data;
     }
 
-    // Handle network/timeout errors
+    // Handle network/timeout errors (axios' own, untranslated, messages)
     if (err.message?.includes('Network Error'))
-      return 'Network error. Please check your connection.';
+      return t('common:errors.network');
     if (err.message?.includes('timeout'))
-      return 'Request timeout. Please try again.';
+      return t('errors.timeout');
 
     return err.message ?? defaultMsg;
   };
@@ -229,7 +243,7 @@ export default function BrandsPage() {
         id: editFormData.id,
         data: updateData,
       });
-      setSuccessMessage('Brand updated successfully!');
+      setSuccessMessage(t('feedback.updated'));
       setSuccessDialog(true);
       setEditDialog(false);
       setEditBrandLogo(null);
@@ -252,7 +266,7 @@ export default function BrandsPage() {
 
     try {
       await deleteBrandMutation.mutateAsync(brandToDelete.id);
-      setSuccessMessage('Brand deleted successfully!');
+      setSuccessMessage(t('feedback.deleted'));
       setSuccessDialog(true);
       setDeleteDialog(false);
     } catch (err) {
@@ -265,7 +279,7 @@ export default function BrandsPage() {
 
   const handleAddBrand = async () => {
     if (!newBrandName.trim() || !newBrandCompany) {
-      setErrorMessage('Please fill in all required fields.');
+      setErrorMessage(t('form.requiredFields'));
       setErrorDialog(true);
       return;
     }
@@ -279,7 +293,7 @@ export default function BrandsPage() {
         createData.logo = newBrandLogo;
       }
       await createBrandMutation.mutateAsync(createData);
-      setSuccessMessage('Brand created successfully!');
+      setSuccessMessage(t('feedback.created'));
       setSuccessDialog(true);
       setAddDialog(false);
       setNewBrandName('');
@@ -340,7 +354,7 @@ export default function BrandsPage() {
       <div className="flex flex-1 items-center justify-center p-4">
         <div className="text-center">
           <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto mb-4"></div>
-          <p className="text-l-text-2 dark:text-d-text-2">Loading brands...</p>
+          <p className="text-l-text-2 dark:text-d-text-2">{t('page.loading')}</p>
         </div>
       </div>
     );
@@ -353,10 +367,10 @@ export default function BrandsPage() {
           <p className="text-red-500">
             {fetchError instanceof Error
               ? fetchError.message
-              : 'Failed to load brands'}
+              : t('page.loadFailed')}
           </p>
           <Button onClick={() => refetch()} className="mt-4">
-            Retry
+            {t('common:actions.retry')}
           </Button>
         </Card>
       </div>
@@ -370,15 +384,15 @@ export default function BrandsPage() {
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-3xl font-bold tracking-tight">
-              Brands Management
+              {t('page.title')}
             </h1>
             <p className="text-l-text-2 dark:text-d-text-2 mt-2">
-              Manage brands and their sales channels
+              {t('page.subtitle')}
             </p>
           </div>
           <Button onClick={() => setAddDialog(true)} className="gap-2">
             <Plus className="size-4" />
-            Add New Brand
+            {t('page.add')}
           </Button>
         </div>
 
@@ -389,7 +403,7 @@ export default function BrandsPage() {
             <div className="flex-1 relative">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
               <Input
-                placeholder="Search by brand name or company..."
+                placeholder={t('page.searchPlaceholder')}
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
                 className="pl-10"
@@ -401,10 +415,10 @@ export default function BrandsPage() {
               <Select value={companyFilter} onValueChange={setCompanyFilter}>
                 <SelectTrigger className="w-full md:w-[220px]">
                   <Filter className="size-4 mr-2" />
-                  <SelectValue placeholder="Filter by company" />
+                  <SelectValue placeholder={t('page.filterByCompany')} />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">All Companies</SelectItem>
+                  <SelectItem value="all">{t('page.allCompanies')}</SelectItem>
                   {companies.map(company => (
                     <SelectItem key={company.id} value={String(company.id)}>
                       {company.name}
@@ -417,7 +431,7 @@ export default function BrandsPage() {
 
           <div className="mt-4 flex items-center gap-2 text-sm text-l-text-2 dark:text-d-text-2">
             <span>
-              Showing {filteredBrands.length} of {brands.length} brands
+              {t('page.showing', { shown: filteredBrands.length, count: brands.length })}
             </span>
           </div>
         </Card>
@@ -428,11 +442,11 @@ export default function BrandsPage() {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Brand</TableHead>
-              <TableHead>Company</TableHead>
-              <TableHead>Sales Channels</TableHead>
-              <TableHead>Created</TableHead>
-              <TableHead className="text-right">Actions</TableHead>
+              <TableHead>{t('table.brand')}</TableHead>
+              <TableHead>{t('common:fields.company')}</TableHead>
+              <TableHead>{t('table.salesChannels')}</TableHead>
+              <TableHead>{t('table.created')}</TableHead>
+              <TableHead className="text-right">{t('common:fields.actions')}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -442,7 +456,7 @@ export default function BrandsPage() {
                   colSpan={5}
                   className="text-center py-8 text-l-text-2 dark:text-d-text-2"
                 >
-                  No brands found
+                  {t('table.empty')}
                 </TableCell>
               </TableRow>
             ) : (
@@ -522,7 +536,7 @@ export default function BrandsPage() {
                   <TableCell>
                     <div className="flex items-center gap-2 text-sm text-l-text-2 dark:text-d-text-2">
                       <Calendar className="size-3" />
-                      {new Date(brand.created_at).toLocaleDateString()}
+                      {formatDate(brand.created_at)}
                     </div>
                   </TableCell>
 
@@ -533,20 +547,20 @@ export default function BrandsPage() {
                   >
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
-                        <Button variant="ghost" size="icon">
+                        <Button variant="ghost" size="icon" aria-label={t('common:fields.actions')}>
                           <MoreVertical className="size-4" />
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
-                        <DropdownMenuLabel>Actions</DropdownMenuLabel>
+                        <DropdownMenuLabel>{t('common:fields.actions')}</DropdownMenuLabel>
                         <DropdownMenuSeparator />
                         <DropdownMenuItem onClick={() => handleView(brand)}>
                           <Eye className="size-4 mr-2" />
-                          View Details
+                          {t('menu.viewDetails')}
                         </DropdownMenuItem>
                         <DropdownMenuItem onClick={() => handleEdit(brand)}>
                           <Pencil className="size-4 mr-2" />
-                          Edit Brand
+                          {t('menu.edit')}
                         </DropdownMenuItem>
                         <DropdownMenuSeparator />
                         <DropdownMenuItem
@@ -554,7 +568,7 @@ export default function BrandsPage() {
                           className="text-red-600 dark:text-red-400"
                         >
                           <Trash2 className="size-4 mr-2" />
-                          Delete Brand
+                          {t('menu.delete')}
                         </DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
@@ -570,9 +584,9 @@ export default function BrandsPage() {
       <Dialog open={viewDialog} onOpenChange={setViewDialog}>
         <DialogContent className="max-w-2xl">
           <DialogHeader>
-            <DialogTitle>Brand Details</DialogTitle>
+            <DialogTitle>{t('details.title')}</DialogTitle>
             <DialogDescription>
-              Complete information about the brand
+              {t('details.description')}
             </DialogDescription>
           </DialogHeader>
 
@@ -615,12 +629,12 @@ export default function BrandsPage() {
               <div className="space-y-3">
                 <h4 className="text-sm font-semibold text-l-text-2 dark:text-d-text-2 flex items-center gap-2">
                   <Tag className="size-4" />
-                  Brand Information
+                  {t('details.info')}
                 </h4>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="space-y-1">
                     <span className="text-xs font-medium text-l-text-3 dark:text-d-text-3">
-                      Brand ID
+                      {t('details.id')}
                     </span>
                     <div className="flex items-center gap-2 p-3 bg-l-bg-2 dark:bg-d-bg-2 rounded-lg">
                       <span className="text-sm font-mono">
@@ -631,7 +645,7 @@ export default function BrandsPage() {
 
                   <div className="space-y-1">
                     <span className="text-xs font-medium text-l-text-3 dark:text-d-text-3">
-                      Company
+                      {t('common:fields.company')}
                     </span>
                     <div className="flex items-center gap-2 p-3 bg-l-bg-2 dark:bg-d-bg-2 rounded-lg">
                       <Building2 className="size-4 text-accent-1" />
@@ -643,36 +657,36 @@ export default function BrandsPage() {
 
                   <div className="space-y-1">
                     <span className="text-xs font-medium text-l-text-3 dark:text-d-text-3">
-                      Channels Count
+                      {t('details.channelsCount')}
                     </span>
                     <div className="flex items-center gap-2 p-3 bg-l-bg-2 dark:bg-d-bg-2 rounded-lg">
                       <Store className="size-4 text-accent-1" />
                       <span className="text-sm font-semibold">
-                        {selectedBrand.channels_count} channels
+                        {t('details.channels', { count: selectedBrand.channels_count })}
                       </span>
                     </div>
                   </div>
 
                   <div className="space-y-1">
                     <span className="text-xs font-medium text-l-text-3 dark:text-d-text-3">
-                      Created
+                      {t('details.created')}
                     </span>
                     <div className="flex items-center gap-2 p-3 bg-l-bg-2 dark:bg-d-bg-2 rounded-lg">
                       <Calendar className="size-4 text-accent-1" />
                       <span className="text-sm">
-                        {new Date(selectedBrand.created_at).toLocaleString()}
+                        {formatDateTime(selectedBrand.created_at)}
                       </span>
                     </div>
                   </div>
 
                   <div className="space-y-1">
                     <span className="text-xs font-medium text-l-text-3 dark:text-d-text-3">
-                      Last Updated
+                      {t('details.lastUpdated')}
                     </span>
                     <div className="flex items-center gap-2 p-3 bg-l-bg-2 dark:bg-d-bg-2 rounded-lg">
                       <Calendar className="size-4 text-accent-1" />
                       <span className="text-sm">
-                        {new Date(selectedBrand.updated_at).toLocaleString()}
+                        {formatDateTime(selectedBrand.updated_at)}
                       </span>
                     </div>
                   </div>
@@ -685,7 +699,7 @@ export default function BrandsPage() {
                   <div className="space-y-3">
                     <h4 className="text-sm font-semibold text-l-text-2 dark:text-d-text-2 flex items-center gap-2">
                       <Store className="size-4" />
-                      Sales Channels
+                      {t('details.salesChannels')}
                     </h4>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                       {selectedBrand.sales_channels.map(channel => (
@@ -719,14 +733,14 @@ export default function BrandsPage() {
                   className="flex-1 gap-2"
                 >
                   <Pencil className="size-4" />
-                  Edit Brand
+                  {t('menu.edit')}
                 </Button>
                 <Button
                   variant="outline"
                   onClick={() => setViewDialog(false)}
                   className="flex-1"
                 >
-                  Close
+                  {t('common:actions.close')}
                 </Button>
               </div>
             </div>
@@ -738,14 +752,14 @@ export default function BrandsPage() {
       <Dialog open={editDialog} onOpenChange={setEditDialog}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Edit Brand</DialogTitle>
-            <DialogDescription>Update brand information</DialogDescription>
+            <DialogTitle>{t('form.editTitle')}</DialogTitle>
+            <DialogDescription>{t('form.editDescription')}</DialogDescription>
           </DialogHeader>
 
           {editFormData && (
             <div className="space-y-4">
               <div className="space-y-2">
-                <Label htmlFor="edit-name">Brand Name *</Label>
+                <Label htmlFor="edit-name">{t('form.name')}</Label>
                 <div className="relative">
                   <Tag className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
                   <Input
@@ -755,14 +769,14 @@ export default function BrandsPage() {
                       setEditFormData({ ...editFormData, name: e.target.value })
                     }
                     className="pl-10"
-                    placeholder="Brand name"
+                    placeholder={t('form.namePlaceholder')}
                   />
                 </div>
               </div>
 
               {isSuperAdmin && companies.length > 0 && (
                 <div className="space-y-2">
-                  <Label htmlFor="edit-company">Company *</Label>
+                  <Label htmlFor="edit-company">{t('form.company')}</Label>
                   <div className="relative">
                     <Building2 className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3 z-10 pointer-events-none" />
                     <Select
@@ -775,7 +789,7 @@ export default function BrandsPage() {
                       }
                     >
                       <SelectTrigger id="edit-company" className="pl-10">
-                        <SelectValue placeholder="Select a company" />
+                        <SelectValue placeholder={t('form.selectCompany')} />
                       </SelectTrigger>
                       <SelectContent>
                         {companies.map(company => (
@@ -794,20 +808,21 @@ export default function BrandsPage() {
 
               {/* Logo Upload */}
               <div className="space-y-2">
-                <Label>Brand Logo</Label>
+                <Label>{t('form.logo')}</Label>
                 <div className="flex items-center gap-4">
                   {editBrandLogoPreview ? (
                     <div className="relative">
                       <div className="size-16 rounded-lg overflow-hidden bg-l-bg-2 dark:bg-d-bg-2 border border-l-border dark:border-d-border">
                         <img
                           src={editBrandLogoPreview}
-                          alt="Logo preview"
+                          alt={t('form.logoPreview')}
                           className="size-full object-cover"
                         />
                       </div>
                       <button
                         type="button"
                         onClick={clearEditLogo}
+                        aria-label={t('form.removeLogo')}
                         className="absolute -top-2 -right-2 size-5 rounded-full bg-red-500 text-white flex items-center justify-center hover:bg-red-600 transition-colors"
                       >
                         <X className="size-3" />
@@ -826,7 +841,7 @@ export default function BrandsPage() {
                       className="cursor-pointer"
                     />
                     <p className="text-xs text-l-text-3 dark:text-d-text-3 mt-1">
-                      PNG, JPG up to 2MB
+                      {t('form.logoHint')}
                     </p>
                   </div>
                 </div>
@@ -836,14 +851,14 @@ export default function BrandsPage() {
               <div className="flex gap-3 pt-4 border-t">
                 <Button onClick={handleSaveEdit} className="flex-1 gap-2">
                   <Pencil className="size-4" />
-                  Save Changes
+                  {t('common:actions.saveChanges')}
                 </Button>
                 <Button
                   variant="outline"
                   onClick={() => setEditDialog(false)}
                   className="flex-1"
                 >
-                  Cancel
+                  {t('common:actions.cancel')}
                 </Button>
               </div>
             </div>
@@ -855,15 +870,15 @@ export default function BrandsPage() {
       <Dialog open={addDialog} onOpenChange={setAddDialog}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Add New Brand</DialogTitle>
+            <DialogTitle>{t('form.addTitle')}</DialogTitle>
             <DialogDescription>
-              Create a new brand for a company
+              {t('form.addDescription')}
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4">
             <div className="space-y-2">
-              <Label htmlFor="new-name">Brand Name *</Label>
+              <Label htmlFor="new-name">{t('form.name')}</Label>
               <div className="relative">
                 <Tag className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3" />
                 <Input
@@ -871,14 +886,14 @@ export default function BrandsPage() {
                   value={newBrandName}
                   onChange={e => setNewBrandName(e.target.value)}
                   className="pl-10"
-                  placeholder="Enter brand name"
+                  placeholder={t('form.newNamePlaceholder')}
                 />
               </div>
             </div>
 
             {companies.length > 0 && (
               <div className="space-y-2">
-                <Label htmlFor="new-company">Company *</Label>
+                <Label htmlFor="new-company">{t('form.company')}</Label>
                 <div className="relative">
                   <Building2 className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-l-text-3 dark:text-d-text-3 z-10 pointer-events-none" />
                   <Select
@@ -886,7 +901,7 @@ export default function BrandsPage() {
                     onValueChange={setNewBrandCompany}
                   >
                     <SelectTrigger id="new-company" className="pl-10">
-                      <SelectValue placeholder="Select a company" />
+                      <SelectValue placeholder={t('form.selectCompany')} />
                     </SelectTrigger>
                     <SelectContent>
                       {companies.map(company => (
@@ -902,20 +917,21 @@ export default function BrandsPage() {
 
             {/* Logo Upload */}
             <div className="space-y-2">
-              <Label>Brand Logo</Label>
+              <Label>{t('form.logo')}</Label>
               <div className="flex items-center gap-4">
                 {newBrandLogoPreview ? (
                   <div className="relative">
                     <div className="size-16 rounded-lg overflow-hidden bg-l-bg-2 dark:bg-d-bg-2 border border-l-border dark:border-d-border">
                       <img
                         src={newBrandLogoPreview}
-                        alt="Logo preview"
+                        alt={t('form.logoPreview')}
                         className="size-full object-cover"
                       />
                     </div>
                     <button
                       type="button"
                       onClick={clearNewLogo}
+                      aria-label={t('form.removeLogo')}
                       className="absolute -top-2 -right-2 size-5 rounded-full bg-red-500 text-white flex items-center justify-center hover:bg-red-600 transition-colors"
                     >
                       <X className="size-3" />
@@ -934,7 +950,7 @@ export default function BrandsPage() {
                     className="cursor-pointer"
                   />
                   <p className="text-xs text-l-text-3 dark:text-d-text-3 mt-1">
-                    PNG, JPG up to 2MB
+                    {t('form.logoHint')}
                   </p>
                 </div>
               </div>
@@ -944,7 +960,7 @@ export default function BrandsPage() {
             <div className="flex gap-3 pt-4 border-t">
               <Button onClick={handleAddBrand} className="flex-1 gap-2">
                 <Plus className="size-4" />
-                Create Brand
+                {t('form.create')}
               </Button>
               <Button
                 variant="outline"
@@ -957,7 +973,7 @@ export default function BrandsPage() {
                 }}
                 className="flex-1"
               >
-                Cancel
+                {t('common:actions.cancel')}
               </Button>
             </div>
           </div>
@@ -968,21 +984,23 @@ export default function BrandsPage() {
       <AlertDialog open={deleteDialog} onOpenChange={setDeleteDialog}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete Brand</AlertDialogTitle>
+            <AlertDialogTitle>{t('delete.title')}</AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to delete{' '}
-              <strong>{brandToDelete?.name}</strong>? This action cannot be
-              undone and will permanently remove the brand and all associated
-              data.
+              <Trans
+                t={t}
+                i18nKey="delete.confirm"
+                values={{ name: brandToDelete?.name ?? '' }}
+                components={{ b: <strong /> }}
+              />
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{t('common:actions.cancel')}</AlertDialogCancel>
             <AlertDialogAction
               onClick={confirmDelete}
               className="bg-red-600 hover:bg-red-700"
             >
-              Delete Brand
+              {t('delete.action')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -993,13 +1011,13 @@ export default function BrandsPage() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle className="text-green-600 dark:text-green-500">
-              ✓ Success!
+              {t('feedback.successTitle')}
             </AlertDialogTitle>
             <AlertDialogDescription>{successMessage}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogAction onClick={() => setSuccessDialog(false)}>
-              OK
+              {t('feedback.ok')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -1010,7 +1028,7 @@ export default function BrandsPage() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle className="text-red-600 dark:text-red-500">
-              ✗ Error
+              {t('feedback.errorTitle')}
             </AlertDialogTitle>
             <AlertDialogDescription className="whitespace-pre-line">
               {errorMessage}
@@ -1018,7 +1036,7 @@ export default function BrandsPage() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogAction onClick={() => setErrorDialog(false)}>
-              OK
+              {t('feedback.ok')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

@@ -15,6 +15,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Loader2, Search, UserCheck, UserPlus, UserX, Wand2,
 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
@@ -50,6 +51,7 @@ export function AssignmentBadge({
   canAssign?: boolean;
   onClick?: () => void;
 }) {
+  const { t } = useTranslation('orders');
   const interactive = !!(canAssign && onClick);
   const common = 'inline-flex items-center gap-1.5 rounded-full text-xs transition';
 
@@ -62,7 +64,7 @@ export function AssignmentBadge({
         className={`${common} border border-dashed px-2 py-1 text-muted-foreground ${interactive ? 'cursor-pointer hover:border-primary/50 hover:text-foreground' : 'cursor-default'}`}
       >
         <UserPlus className="size-3.5" />
-        {interactive ? 'Assign' : 'Unassigned'}
+        {interactive ? t('assignment.assign') : t('assignment.unassigned')}
       </button>
     );
   }
@@ -73,7 +75,7 @@ export function AssignmentBadge({
       type="button"
       disabled={!interactive}
       onClick={interactive ? onClick : undefined}
-      title={order.assignment_type === 'auto' ? 'Auto-assigned' : 'Manually assigned'}
+      title={order.assignment_type === 'auto' ? t('assignment.autoAssigned') : t('assignment.manuallyAssigned')}
       className={`${common} border bg-card px-1.5 py-0.5 ${interactive ? 'cursor-pointer hover:border-primary/50' : 'cursor-default'}`}
     >
       <EmployeeAvatar name={name} className="size-5 text-[9px]" />
@@ -84,13 +86,14 @@ export function AssignmentBadge({
 }
 
 function EmployeeSearch({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const { t } = useTranslation('orders');
   return (
     <div className="relative">
       <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
       <Input
         value={value}
         onChange={e => onChange(e.target.value)}
-        placeholder="Search employees…"
+        placeholder={t('assignment.searchEmployees')}
         className="h-10 pl-9"
       />
     </div>
@@ -121,6 +124,7 @@ export function AssignEmployeeDialog({
   loadingEmployees?: boolean;
   onAssigned: (updated: OrderDetail) => void;
 }) {
+  const { t } = useTranslation('orders');
   const [search, setSearch] = useState('');
   const [saving, setSaving] = useState<number | 'clear' | null>(null);
 
@@ -135,11 +139,11 @@ export function AssignEmployeeDialog({
     try {
       setSaving(employeeId ?? 'clear');
       const updated = await orderService.assign(order.id, employeeId);
-      toast.success(employeeId ? 'Order assigned' : 'Assignment cleared');
+      toast.success(employeeId ? t('assignment.assigned') : t('assignment.cleared'));
       onAssigned(updated);
       onOpenChange(false);
     } catch {
-      toast.error('Could not update the assignment');
+      toast.error(t('assignment.updateFailed'));
     } finally {
       setSaving(null);
     }
@@ -149,8 +153,8 @@ export function AssignEmployeeDialog({
     <ResponsiveSheet
       open={open}
       onOpenChange={onOpenChange}
-      title={order ? `Assign order ${order.order_number}` : 'Assign order'}
-      description="Choose the employee responsible for processing this order."
+      title={order ? t('assignment.dialogTitleFor', { number: order.order_number }) : t('assignment.dialogTitle')}
+      description={t('assignment.dialogDescription')}
     >
       <div className="space-y-3">
         <EmployeeSearch value={search} onChange={setSearch} />
@@ -163,7 +167,9 @@ export function AssignEmployeeDialog({
             onClick={() => doAssign(null)}
           >
             {saving === 'clear' ? <Loader2 className="size-4 animate-spin" /> : <UserX className="size-4" />}
-            Unassign{order.assigned_agent_name ? ` (currently ${order.assigned_agent_name})` : ''}
+            {order.assigned_agent_name
+              ? t('assignment.unassignCurrent', { name: order.assigned_agent_name })
+              : t('assignment.unassign')}
           </Button>
         )}
 
@@ -171,10 +177,10 @@ export function AssignEmployeeDialog({
           <div className="space-y-1.5">
             {loadingEmployees ? (
               <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
-                <Loader2 className="size-4 animate-spin" /> Loading employees…
+                <Loader2 className="size-4 animate-spin" /> {t('assignment.loadingEmployees')}
               </div>
             ) : filtered.length === 0 ? (
-              <p className="py-8 text-center text-sm text-muted-foreground">No employees found.</p>
+              <p className="py-8 text-center text-sm text-muted-foreground">{t('assignment.noEmployees')}</p>
             ) : (
               filtered.map(emp => {
                 const current = emp.id === order?.assigned_agent;
@@ -192,7 +198,7 @@ export function AssignEmployeeDialog({
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-sm font-medium">{emp.name}</div>
                       <div className="truncate text-xs text-muted-foreground">
-                        {emp.role || emp.matricule} · {emp.open_orders} open
+                        {t('assignment.employeeMeta', { role: emp.role || emp.matricule, count: emp.open_orders })}
                       </div>
                     </div>
                     {saving === emp.id ? (
@@ -221,6 +227,7 @@ export function AutoAssignmentSettingsDialog({
   loading?: boolean;
   onSaved: (employees: AssignableEmployee[]) => void;
 }) {
+  const { t } = useTranslation(['orders', 'common']);
   const [enabled, setEnabled] = useState<Set<number>>(new Set());
   const [search, setSearch] = useState('');
   const [saving, setSaving] = useState(false);
@@ -248,11 +255,11 @@ export function AutoAssignmentSettingsDialog({
     try {
       setSaving(true);
       const res = await orderService.updateAssignmentSettings([...enabled]);
-      toast.success('Auto-assignment pool updated');
+      toast.success(t('assignment.poolUpdated'));
       onSaved(res.employees);
       onOpenChange(false);
     } catch {
-      toast.error('Could not save the settings');
+      toast.error(t('assignment.saveFailed'));
     } finally {
       setSaving(false);
     }
@@ -262,20 +269,20 @@ export function AutoAssignmentSettingsDialog({
     <ResponsiveSheet
       open={open}
       onOpenChange={onOpenChange}
-      title="Auto-assignment settings"
-      description="New WooCommerce orders are shared automatically among the employees enabled here — each new order goes to whoever has the fewest open orders."
+      title={t('assignment.settingsTitle')}
+      description={t('assignment.settingsDescription')}
       footer={
         <div className="flex w-full items-center justify-between gap-2">
           <span className="text-xs text-muted-foreground">
-            {count} employee{count !== 1 ? 's' : ''} in the pool
+            {t('assignment.poolCount', { count })}
           </span>
           <div className="flex gap-2">
             <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
-              Cancel
+              {t('common:actions.cancel')}
             </Button>
             <Button onClick={save} disabled={saving || loading}>
               {saving && <Loader2 className="mr-1.5 size-4 animate-spin" />}
-              Save
+              {t('common:actions.save')}
             </Button>
           </div>
         </div>
@@ -287,10 +294,10 @@ export function AutoAssignmentSettingsDialog({
           <div className="space-y-1.5">
             {loading ? (
               <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
-                <Loader2 className="size-4 animate-spin" /> Loading employees…
+                <Loader2 className="size-4 animate-spin" /> {t('assignment.loadingEmployees')}
               </div>
             ) : filtered.length === 0 ? (
-              <p className="py-8 text-center text-sm text-muted-foreground">No employees found.</p>
+              <p className="py-8 text-center text-sm text-muted-foreground">{t('assignment.noEmployees')}</p>
             ) : (
               filtered.map(emp => (
                 <label
@@ -301,7 +308,7 @@ export function AutoAssignmentSettingsDialog({
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-sm font-medium">{emp.name}</div>
                     <div className="truncate text-xs text-muted-foreground">
-                      {emp.role || emp.matricule} · {emp.open_orders} open
+                      {t('assignment.employeeMeta', { role: emp.role || emp.matricule, count: emp.open_orders })}
                     </div>
                   </div>
                   <Switch

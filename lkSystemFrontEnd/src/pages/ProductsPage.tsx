@@ -55,9 +55,15 @@ import { Separator } from '@/components/ui/separator';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { useDebounce } from '@/hooks/useDebounce';
 import { useSearchParams } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import { Trans } from '@/i18n/Trans';
+import i18n from '@/i18n';
+import { formatDate, formatDateTime } from '@/i18n/format';
 import { useAuthStore } from '@/store/authStore';
 import { isPlatformAdmin, hasPermission } from '@/hooks/useAuth';
 import { getMediaUrl } from '@/utils/helpers';
+import { useThumbnail } from '@/hooks/useThumbnail';
+import { Thumbnail } from '@/components/ui/thumbnail';
 import { productService } from '@/services/product.service';
 import {
   useProducts,
@@ -96,36 +102,57 @@ const fmtPrice = (p: string | number | null | undefined): string => {
   return Number.isNaN(n) ? '—' : `${n.toFixed(2)} TND`;
 };
 
-const fmtDate = (d: string | null | undefined): string => {
-  if (!d) return '—';
-  const dt = new Date(d);
-  return Number.isNaN(dt.getTime())
-    ? '—'
-    : dt.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+// Dates follow the interface language (Tunis time); '—' when empty/invalid.
+const fmtDate = (d: string | null | undefined): string =>
+  formatDate(d, { day: '2-digit', month: '2-digit', year: 'numeric' });
+
+const fmtDateTime = (d: string | null | undefined): string =>
+  formatDateTime(d, {
+    day: '2-digit', month: '2-digit', year: 'numeric',
+    hour: '2-digit', minute: '2-digit',
+  });
+
+/** Every product status / type, in display order (labels in `products:statuses` / `products:types`). */
+const PRODUCT_STATUSES = ['publish', 'draft', 'pending', 'private'] as const satisfies readonly ProductStatus[];
+const PRODUCT_TYPES = ['resell_product', 'pack', 'component', 'packaging_item'] as const satisfies readonly ProductType[];
+const isProductType = (value: string): value is ProductType =>
+  (PRODUCT_TYPES as readonly string[]).includes(value);
+
+const STATUS_VARIANT: Record<ProductStatus, 'default' | 'secondary' | 'outline'> = {
+  publish: 'default',
+  draft: 'secondary',
+  pending: 'outline',
+  private: 'outline',
 };
 
-const fmtDateTime = (d: string | null | undefined): string => {
-  if (!d) return '—';
-  const dt = new Date(d);
-  return Number.isNaN(dt.getTime())
-    ? '—'
-    : dt.toLocaleString('fr-FR', {
-        day: '2-digit', month: '2-digit', year: 'numeric',
-        hour: '2-digit', minute: '2-digit',
-      });
-};
+function StatusBadge({ status }: { status: ProductStatus }) {
+  const { t } = useTranslation('products');
+  const variant = STATUS_VARIANT[status];
+  // A status this screen does not know: show the raw value.
+  if (!variant) return <Badge variant="outline">{status}</Badge>;
+  return <Badge variant={variant}>{t(`statuses.${status}`)}</Badge>;
+}
 
-const STATUS_CONFIG: Record<ProductStatus, { variant: 'default' | 'secondary' | 'outline'; label: string }> = {
-  publish: { variant: 'default', label: 'Published' },
-  draft: { variant: 'secondary', label: 'Draft' },
-  pending: { variant: 'outline', label: 'Pending' },
-  private: { variant: 'outline', label: 'Private' },
-};
+/** Fields the product API may report validation errors on (labels in `products:apiFields`). */
+const API_FIELDS = [
+  'name', 'barcode', 'brand', 'categories', 'product_type', 'status', 'purchase_price',
+  'sales_price', 'image', 'image_url', 'product_link', 'is_pack', 'pack_items',
+] as const;
+type ApiField = (typeof API_FIELDS)[number];
+const isApiField = (field: string): field is ApiField =>
+  (API_FIELDS as readonly string[]).includes(field);
+/** Keys whose message is shown on its own, without a field label. */
+const GENERIC_ERROR_KEYS = new Set(['detail', 'message', 'error', 'non_field_errors']);
 
-const statusBadge = (s: ProductStatus) => {
-  const cfg = STATUS_CONFIG[s] ?? { variant: 'outline' as const, label: s };
-  return <Badge variant={cfg.variant}>{cfg.label}</Badge>;
+/** Markup of the help / import texts: <b> UI element, <i> emphasis, <strong>, <code>. */
+const HELP_TAGS = {
+  b: <span className="font-medium text-foreground" />,
+  i: <em />,
+  strong: <strong />,
+  code: <span className="font-mono" />,
 };
+/** Columns the CSV import recognises (column names: never translated). */
+const CSV_COLUMNS = 'name, product_type, status, purchase_price, sales_price, brand_id, product_link, image_url';
 
 const HTML_TAG_RE = /<[^>]+>/;
 
@@ -150,14 +177,14 @@ const normalizeErrorText = (value: string): string => {
   if (!plain) return '';
 
   if (looksLikeHtml || plain.length > 320) {
-    return 'Server error while processing barcode. Please retry. If it continues, contact support.';
+    return i18n.t('products:errors.serverPersist');
   }
 
   return plain;
 };
 
 const extractErr = (error: unknown): string => {
-  const fallback = 'An error occurred.';
+  const fallback = i18n.t('products:errors.generic');
   if (!error || typeof error !== 'object') return fallback;
   const e = error as {
     response?: { data?: Record<string, unknown> | string; status?: number };
@@ -165,29 +192,39 @@ const extractErr = (error: unknown): string => {
   };
 
   if (e.response?.status && e.response.status >= 500) {
-    return 'Server error while processing barcode. Please retry in a moment.';
+    return i18n.t('products:errors.server');
   }
 
   if (e.response?.data) {
     const d = e.response.data;
     if (typeof d === 'string') return normalizeErrorText(d) || fallback;
     const msgs = Object.entries(d).flatMap(([k, v]) => {
-      const name = k.split('_').map(w => w[0].toUpperCase() + w.slice(1)).join(' ');
+      // Server messages arrive already translated; only the field label is ours.
+      const name = GENERIC_ERROR_KEYS.has(k)
+        ? null
+        : isApiField(k)
+          ? i18n.t(`products:apiFields.${k}`)
+          : k.split('_').map(w => w[0].toUpperCase() + w.slice(1)).join(' ');
+      const label = (m: string) =>
+        name ? i18n.t('products:errors.fieldMessage', { field: name, message: m }) : m;
       if (Array.isArray(v)) {
         return v
           .map(m => normalizeErrorText(String(m)))
           .filter(Boolean)
-          .map(m => `${name}: ${m}`);
+          .map(label);
       }
       if (typeof v === 'string') {
         const safeMsg = normalizeErrorText(v);
-        return safeMsg ? [`${name}: ${safeMsg}`] : [];
+        return safeMsg ? [label(safeMsg)] : [];
       }
       return [];
     });
     if (msgs.length) return msgs.join('\n');
     return normalizeErrorText((d.detail as string) ?? (d.message as string) ?? '') || fallback;
   }
+  // No server answer: axios' own (English) messages.
+  if (e.message?.includes('Network Error')) return i18n.t('common:errors.network');
+  if (e.message?.includes('timeout')) return i18n.t('products:errors.timeout');
   return normalizeErrorText(e.message ?? '') || fallback;
 };
 
@@ -213,9 +250,8 @@ const ProductRow = memo(function ProductRow({
   onSelect, onView, onEdit, onDelete, onHardDelete, onRestore, onScanBarcode,
   canEdit, canDelete,
 }: RowProps) {
-  const [imgErr, setImgErr] = useState(false);
-  const img = getMediaUrl(p.image_url);
-  const showImg = !!img && !imgErr;
+  const { t } = useTranslation(['products', 'common']);
+  const image = useThumbnail(p.image_url, 40);
 
   const onRowClick = useCallback((e: React.MouseEvent<HTMLTableRowElement>) => {
     const t = e.target as HTMLElement;
@@ -239,14 +275,14 @@ const ProductRow = memo(function ProductRow({
       <TableCell>
         <div className="flex items-center gap-3">
           <div className="size-10 rounded-lg overflow-hidden bg-muted flex items-center justify-center border flex-shrink-0">
-            {showImg
-              ? <img src={img} alt={p.name} className="size-full object-cover" loading="lazy" onError={() => setImgErr(true)} />
+            {image.src
+              ? <img src={image.src} alt={p.name} className="size-full object-cover" loading="lazy" decoding="async" onError={image.onError} />
               : <Package className="size-4 text-muted-foreground" />}
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
               <p className="font-medium truncate max-w-[140px] sm:max-w-[200px] md:max-w-[260px]">{p.name}</p>
-              {p.is_pack && <Badge variant="secondary" className="text-[10px] px-1.5 py-0 h-4 shrink-0">Pack</Badge>}
+              {p.is_pack && <Badge variant="secondary" className="text-[10px] px-1.5 py-0 h-4 shrink-0">{t('row.pack')}</Badge>}
             </div>
             {p.brand_name && <p className="text-xs text-muted-foreground truncate">{p.brand_name}</p>}
           </div>
@@ -260,7 +296,9 @@ const ProductRow = memo(function ProductRow({
 
       {/* Type */}
       <TableCell className="min-w-[110px]">
-        <Badge variant="outline" className="capitalize text-xs">{p.product_type}</Badge>
+        <Badge variant="outline" className="text-xs">
+          {isProductType(p.product_type) ? t(`types.${p.product_type}`) : p.product_type}
+        </Badge>
       </TableCell>
 
       {/* Categories */}
@@ -293,11 +331,11 @@ const ProductRow = memo(function ProductRow({
       </TableCell>
 
       {/* Status */}
-      <TableCell className="min-w-[110px]">{statusBadge(p.status)}</TableCell>
+      <TableCell className="min-w-[110px]"><StatusBadge status={p.status} /></TableCell>
 
       {/* Deleted badge */}
       <TableCell className="min-w-[100px]">
-        {p.is_deleted && <Badge variant="destructive" className="text-xs">Deleted</Badge>}
+        {p.is_deleted && <Badge variant="destructive" className="text-xs">{t('row.deleted')}</Badge>}
       </TableCell>
 
       {/* Created at */}
@@ -315,32 +353,32 @@ const ProductRow = memo(function ProductRow({
               className="size-8 bg-background border border-border/70 shadow-sm hover:bg-accent opacity-100"
             >
               <MoreVertical className="size-4" />
-              <span className="sr-only">Actions</span>
+              <span className="sr-only">{t('common:fields.actions')}</span>
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-48">
-            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Actions</DropdownMenuLabel>
+            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{t('common:fields.actions')}</DropdownMenuLabel>
             <DropdownMenuSeparator />
             <DropdownMenuItem onClick={() => onView(p)} className="gap-2">
-              <Eye className="size-4" /> View Details
+              <Eye className="size-4" /> {t('row.viewDetails')}
             </DropdownMenuItem>
             {!p.is_deleted && (
               <>
                 {canEdit && (
                   <DropdownMenuItem onClick={() => onEdit(p)} className="gap-2">
-                    <Pencil className="size-4" /> Edit
+                    <Pencil className="size-4" /> {t('common:actions.edit')}
                   </DropdownMenuItem>
                 )}
                 {canEdit && (
                   <DropdownMenuItem onClick={() => onScanBarcode(p)} className="gap-2">
-                    <ScanBarcode className="size-4" /> Scan Barcode
+                    <ScanBarcode className="size-4" /> {t('row.scanBarcode')}
                   </DropdownMenuItem>
                 )}
                 {canDelete && (
                   <>
                     <DropdownMenuSeparator />
                     <DropdownMenuItem onClick={() => onDelete(p)} className="gap-2 text-destructive focus:text-destructive">
-                      <Trash2 className="size-4" /> Soft Delete
+                      <Trash2 className="size-4" /> {t('row.softDelete')}
                     </DropdownMenuItem>
                   </>
                 )}
@@ -350,12 +388,12 @@ const ProductRow = memo(function ProductRow({
               <>
                 {canEdit && (
                   <DropdownMenuItem onClick={() => onRestore(p)} className="gap-2 text-green-600 focus:text-green-600">
-                    <RotateCcw className="size-4" /> Restore
+                    <RotateCcw className="size-4" /> {t('row.restore')}
                   </DropdownMenuItem>
                 )}
                 {canDelete && (
                   <DropdownMenuItem onClick={() => onHardDelete(p)} className="gap-2 text-destructive focus:text-destructive">
-                    <Trash2 className="size-4" /> Delete Permanently
+                    <Trash2 className="size-4" /> {t('row.deletePermanently')}
                   </DropdownMenuItem>
                 )}
               </>
@@ -453,6 +491,7 @@ function PackBuilder({
   initialDetails?: PackItemDetail[] | null;
   onScanRequest: () => void;
 }) {
+  const { t } = useTranslation(['products', 'common']);
   const [packSearch, setPackSearch] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
 
@@ -494,13 +533,13 @@ function PackBuilder({
   const debouncedSearch = useDebounce(packSearch, 250);
   const [results, setResults] = useState<ProductListItem[]>([]);
   const [isSearching, setIsSearching] = useState(false);
-  const [searchError, setSearchError] = useState<string | null>(null);
+  const [searchError, setSearchError] = useState(false);
 
   useEffect(() => {
     if (!pickerOpen) return;
     let cancelled = false;
     setIsSearching(true);
-    setSearchError(null);
+    setSearchError(false);
     productService
       .getProductsPaginated({
         search: debouncedSearch.trim() || undefined,
@@ -511,7 +550,7 @@ function PackBuilder({
       })
       .catch(() => {
         if (!cancelled) {
-          setSearchError('Could not load products.');
+          setSearchError(true);
           setResults([]);
         }
       })
@@ -573,17 +612,17 @@ function PackBuilder({
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           <Package className="size-4 text-muted-foreground" />
-          <span className="text-sm font-medium">Pack Items</span>
+          <span className="text-sm font-medium">{t('pack.title')}</span>
           {form.pack_items.length > 0 && (
             <Badge variant="secondary" className="text-xs">{form.pack_items.length}</Badge>
           )}
         </div>
         <div className="flex gap-1.5">
           <Button type="button" variant="outline" size="sm" className="h-7 gap-1 text-xs" onClick={onScanRequest}>
-            <ScanBarcode className="size-3" /> Scan
+            <ScanBarcode className="size-3" /> {t('pack.scan')}
           </Button>
           <Button type="button" variant="outline" size="sm" className="h-7 gap-1 text-xs" onClick={() => { setPickerOpen(true); setPackSearch(''); }}>
-            <Plus className="size-3" /> Add
+            <Plus className="size-3" /> {t('common:actions.add')}
           </Button>
         </div>
       </div>
@@ -592,40 +631,39 @@ function PackBuilder({
       {form.pack_items.length === 0 ? (
         <div className="text-center py-6 space-y-2">
           <Package className="size-8 text-muted-foreground/40 mx-auto" />
-          <p className="text-xs text-muted-foreground">No items yet. Add products or scan barcodes.</p>
+          <p className="text-xs text-muted-foreground">{t('pack.empty')}</p>
         </div>
       ) : (
         <div className="space-y-1.5">
           {form.pack_items.map(item => {
             const meta = productMeta[item.product_id];
-            const img = meta?.image_url ? getMediaUrl(meta.image_url) : null;
             return (
               <div key={item.product_id} className="flex items-center gap-2.5 rounded-md border bg-background p-2 transition-colors hover:bg-muted/30">
                 <div className="size-9 rounded-md overflow-hidden bg-muted flex items-center justify-center border flex-shrink-0">
-                  {img ? <img src={img} alt="" className="size-full object-cover" loading="lazy" /> : <Package className="size-3.5 text-muted-foreground" />}
+                  <Thumbnail src={meta?.image_url} width={36} className="size-full object-cover" fallback={<Package className="size-3.5 text-muted-foreground" />} />
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium truncate">{meta?.name ?? `#${item.product_id}`}</p>
                   {meta?.barcode && <p className="text-[11px] text-muted-foreground font-mono truncate">{meta.barcode}</p>}
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
-                  <Button aria-label="Decrease quantity" type="button" variant="ghost" size="icon" className="size-6"
+                  <Button aria-label={t('pack.decrease')} type="button" variant="ghost" size="icon" className="size-6"
                     onClick={() => updateQty(item.product_id, item.quantity - 1)}
                     disabled={item.quantity <= 1}>
                     <span className="text-sm font-bold">−</span>
                   </Button>
                   <Input
                     type="number" min={1} value={item.quantity}
-                    aria-label="Quantity"
+                    aria-label={t('common:fields.quantity')}
                     onChange={e => updateQty(item.product_id, parseInt(e.target.value) || 1)}
                     className="w-12 h-7 text-center text-sm p-0 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                   />
-                  <Button aria-label="Increase quantity" type="button" variant="ghost" size="icon" className="size-6"
+                  <Button aria-label={t('pack.increase')} type="button" variant="ghost" size="icon" className="size-6"
                     onClick={() => updateQty(item.product_id, item.quantity + 1)}>
                     <span className="text-sm font-bold">+</span>
                   </Button>
                 </div>
-                <Button aria-label="Remove item" type="button" variant="ghost" size="icon" className="size-7 text-destructive hover:text-destructive shrink-0"
+                <Button aria-label={t('pack.removeItem')} type="button" variant="ghost" size="icon" className="size-7 text-destructive hover:text-destructive shrink-0"
                   onClick={() => removeItem(item.product_id)}>
                   <X className="size-3.5" />
                 </Button>
@@ -643,7 +681,7 @@ function PackBuilder({
               <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground" />
               <Input
                 autoFocus
-                placeholder="Search by name, barcode, or brand..."
+                placeholder={t('pack.searchPlaceholder')}
                 className="pl-8 h-8 text-sm"
                 value={packSearch}
                 onChange={e => setPackSearch(e.target.value)}
@@ -654,19 +692,18 @@ function PackBuilder({
           <div className="max-h-[260px] overflow-y-auto">
             {isSearching && results.length === 0 ? (
               <p className="text-xs text-muted-foreground text-center py-4">
-                Searching…
+                {t('pack.searching')}
               </p>
             ) : searchError ? (
               <p className="text-xs text-destructive text-center py-4">
-                {searchError}
+                {t('pack.loadFailed')}
               </p>
             ) : filteredProducts.length === 0 ? (
               <p className="text-xs text-muted-foreground text-center py-4">
-                {packSearch ? 'No matching products found' : 'No available products'}
+                {packSearch ? t('pack.noMatch') : t('pack.noneAvailable')}
               </p>
             ) : (
               filteredProducts.slice(0, 50).map(p => {
-                const img = getMediaUrl(p.image_url);
                 return (
                   <button
                     key={p.id} type="button"
@@ -674,7 +711,7 @@ function PackBuilder({
                     onClick={() => addProduct(p)}
                   >
                     <div className="size-8 rounded overflow-hidden bg-muted flex items-center justify-center border flex-shrink-0">
-                      {img ? <img src={img} alt="" className="size-full object-cover" loading="lazy" /> : <Package className="size-3 text-muted-foreground" />}
+                      <Thumbnail src={p.image_url} width={32} className="size-full object-cover" fallback={<Package className="size-3 text-muted-foreground" />} />
                     </div>
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-medium truncate">{p.name}</p>
@@ -692,7 +729,7 @@ function PackBuilder({
             )}
           </div>
           <div className="p-1.5 border-t">
-            <Button type="button" variant="ghost" size="sm" className="w-full h-7 text-xs" onClick={() => setPickerOpen(false)}>Close</Button>
+            <Button type="button" variant="ghost" size="sm" className="w-full h-7 text-xs" onClick={() => setPickerOpen(false)}>{t('common:actions.close')}</Button>
           </div>
         </div>
       )}
@@ -703,6 +740,7 @@ function PackBuilder({
 // ─── Toast notification ───────────────────────────────────────────────────────
 
 function Toast({ toast, onClose }: { toast: { type: 'success' | 'error'; msg: string }; onClose: () => void }) {
+  const { t } = useTranslation();
   return (
     <div className={`fixed top-4 right-4 z-50 flex items-center gap-3 px-4 py-3 rounded-lg shadow-lg border text-sm font-medium animate-in slide-in-from-top-2 duration-300
       ${toast.type === 'success'
@@ -711,7 +749,7 @@ function Toast({ toast, onClose }: { toast: { type: 'success' | 'error'; msg: st
     >
       {toast.type === 'success' ? <Check className="size-4 shrink-0" /> : <X className="size-4 shrink-0" />}
       <span className="max-w-xs truncate">{toast.msg}</span>
-      <Button variant="ghost" size="icon" className="size-6 -mr-1 shrink-0" onClick={onClose}><X className="size-3" /></Button>
+      <Button variant="ghost" size="icon" className="size-6 -mr-1 shrink-0" onClick={onClose} aria-label={t('actions.close')}><X className="size-3" /></Button>
     </div>
   );
 }
@@ -721,6 +759,7 @@ function Toast({ toast, onClose }: { toast: { type: 'success' | 'error'; msg: st
 // ═════════════════════════════════════════════════════════════════════════════
 
 export default function ProductsPage() {
+  const { t } = useTranslation(['products', 'common']);
   const { user } = useAuthStore();
   // Active brand workspace — when set, brand-scoped forms lock to it.
   const activeBrandId = user?.current_brand_id ?? null;
@@ -994,7 +1033,7 @@ export default function ProductsPage() {
       setSelected(local);
       setViewOpen(true);
       setScanOpen(false);
-      setScanFeedback(`Found: ${local.name}`);
+      setScanFeedback(t('scan.found', { name: local.name }));
       setScanFeedbackType('success');
       setSelectedLoading(true);
       productService.getProductById(local.id)
@@ -1009,11 +1048,11 @@ export default function ProductsPage() {
         setSelected(api);
         setViewOpen(true);
         setScanOpen(false);
-        setScanFeedback(`Found: ${api.name}`);
+        setScanFeedback(t('scan.found', { name: api.name }));
         setScanFeedbackType('success');
         return true;
       }
-      setScanFeedback(`Barcode "${code}" not found`);
+      setScanFeedback(t('scan.notFound', { code }));
       setScanFeedbackType('error');
       return false;
     } catch (err) {
@@ -1021,7 +1060,7 @@ export default function ProductsPage() {
       setScanFeedbackType('error');
       return false;
     }
-  }, [products]);
+  }, [products, t]);
 
   // ── Barcode: assign to product ──
 
@@ -1029,14 +1068,14 @@ export default function ProductsPage() {
     if (!bcUpdateProduct) return;
     try {
       await updateMut.mutateAsync({ id: bcUpdateProduct.id, data: { barcode: code } });
-      setBcUpdateFeedback(`Barcode "${code}" assigned to ${bcUpdateProduct.name}`);
+      setBcUpdateFeedback(t('scan.assigned', { code, name: bcUpdateProduct.name }));
       setBcUpdateFeedbackType('success');
       setTimeout(() => setBcUpdateOpen(false), 1200);
     } catch (err) {
       setBcUpdateFeedback(extractErr(err));
       setBcUpdateFeedbackType('error');
     }
-  }, [bcUpdateProduct, updateMut]);
+  }, [bcUpdateProduct, updateMut, t]);
 
   // ── Barcode: add pack item by barcode ──
 
@@ -1058,17 +1097,17 @@ export default function ProductsPage() {
         p => !p.is_deleted && (p.barcode || '').toLowerCase() === trimmed.toLowerCase(),
       );
     } catch {
-      setPackScanFeedback('Network error while looking up barcode');
+      setPackScanFeedback(t('scan.lookupFailed'));
       setPackScanFeedbackType('error');
       return;
     }
     if (!found) {
-      setPackScanFeedback(`Barcode "${trimmed}" not found`);
+      setPackScanFeedback(t('scan.notFound', { code: trimmed }));
       setPackScanFeedbackType('error');
       return;
     }
     if (found.id === form.id) {
-      setPackScanFeedback('A pack cannot contain itself');
+      setPackScanFeedback(t('scan.packSelf'));
       setPackScanFeedbackType('error');
       return;
     }
@@ -1080,17 +1119,17 @@ export default function ProductsPage() {
           pi.product_id === found!.id ? { ...pi, quantity: pi.quantity + 1 } : pi
         ),
       }));
-      setPackScanFeedback(`+1 ${found.name} (qty: ${existing.quantity + 1})`);
+      setPackScanFeedback(t('scan.packIncremented', { name: found.name, qty: existing.quantity + 1 }));
       setPackScanFeedbackType('success');
     } else {
       setForm(f => ({
         ...f,
         pack_items: [...f.pack_items, { product_id: found!.id, quantity: 1 }],
       }));
-      setPackScanFeedback(`Added: ${found.name}`);
+      setPackScanFeedback(t('scan.packAdded', { name: found.name }));
       setPackScanFeedbackType('success');
     }
-  }, [form.id, form.pack_items]);
+  }, [form.id, form.pack_items, t]);
 
   // ── Hardware barcode scanner (keyboard interception) ──
 
@@ -1157,11 +1196,11 @@ export default function ProductsPage() {
   const doRestore = useCallback(async (p: ProductListItem) => {
     try {
       await restoreMut.mutateAsync(p.id);
-      setToast({ type: 'success', msg: `"${p.name}" restored` });
+      setToast({ type: 'success', msg: t('toast.restored', { name: p.name }) });
     } catch (e) {
       setToast({ type: 'error', msg: extractErr(e) });
     }
-  }, [restoreMut]);
+  }, [restoreMut, t]);
 
   const openBcScan = useCallback((p: ProductListItem) => {
     setBcUpdateProduct(p);
@@ -1179,8 +1218,8 @@ export default function ProductsPage() {
   const setF = (k: keyof FormData, v: string) => setForm(f => ({ ...f, [k]: v }));
 
   const submitCreate = async () => {
-    if (!form.name.trim()) { setToast({ type: 'error', msg: 'Name is required.' }); return; }
-    if (form.is_pack && form.pack_items.length === 0) { setToast({ type: 'error', msg: 'A pack must have at least one item.' }); return; }
+    if (!form.name.trim()) { setToast({ type: 'error', msg: t('toast.nameRequired') }); return; }
+    if (form.is_pack && form.pack_items.length === 0) { setToast({ type: 'error', msg: t('toast.packNeedsItem') }); return; }
     try {
       await createMut.mutateAsync({
         name: form.name.trim(), barcode: form.barcode,
@@ -1193,7 +1232,7 @@ export default function ProductsPage() {
         pack_items: form.is_pack ? form.pack_items : null,
         imageFile,
       });
-      setToast({ type: 'success', msg: 'Product created!' });
+      setToast({ type: 'success', msg: t('toast.created') });
       setImageFile(null);
       setAddOpen(false);
     } catch (e) {
@@ -1202,8 +1241,8 @@ export default function ProductsPage() {
   };
 
   const submitEdit = async () => {
-    if (!form.id || !form.name.trim()) { setToast({ type: 'error', msg: 'Name is required.' }); return; }
-    if (form.is_pack && form.pack_items.length === 0) { setToast({ type: 'error', msg: 'A pack must have at least one item.' }); return; }
+    if (!form.id || !form.name.trim()) { setToast({ type: 'error', msg: t('toast.nameRequired') }); return; }
+    if (form.is_pack && form.pack_items.length === 0) { setToast({ type: 'error', msg: t('toast.packNeedsItem') }); return; }
     try {
       await updateMut.mutateAsync({
         id: form.id,
@@ -1219,7 +1258,7 @@ export default function ProductsPage() {
         },
         imageFile,
       });
-      setToast({ type: 'success', msg: 'Product updated!' });
+      setToast({ type: 'success', msg: t('toast.updated') });
       setImageFile(null);
       setEditOpen(false);
     } catch (e) {
@@ -1231,7 +1270,7 @@ export default function ProductsPage() {
     if (!toDelete) return;
     try {
       await deleteMut.mutateAsync(toDelete.id);
-      setToast({ type: 'success', msg: `"${toDelete.name}" deleted` });
+      setToast({ type: 'success', msg: t('toast.deleted', { name: toDelete.name }) });
     } catch (e) {
       setToast({ type: 'error', msg: extractErr(e) });
     }
@@ -1242,7 +1281,7 @@ export default function ProductsPage() {
     if (!toHardDelete) return;
     try {
       await hardDeleteMut.mutateAsync(toHardDelete.id);
-      setToast({ type: 'success', msg: `"${toHardDelete.name}" permanently deleted` });
+      setToast({ type: 'success', msg: t('toast.hardDeleted', { name: toHardDelete.name }) });
       if (selected?.id === toHardDelete.id) {
         setSelected(null);
         setViewOpen(false);
@@ -1281,14 +1320,14 @@ export default function ProductsPage() {
         const r = await bulkStatusMut.mutateAsync({ ids: targets, status: next });
         setToast({
           type: 'success',
-          msg: `Updated ${r.updated} product${r.updated === 1 ? '' : 's'} to "${next}"`,
+          msg: t('toast.statusChanged', { count: r.updated, status: t(`statuses.${next}`) }),
         });
         setSelIds([]);
       } catch {
-        setToast({ type: 'error', msg: 'Failed to change status' });
+        setToast({ type: 'error', msg: t('toast.statusFailed') });
       }
     },
-    [selectedActiveIds, bulkStatusMut],
+    [selectedActiveIds, bulkStatusMut, t],
   );
 
   /**
@@ -1326,13 +1365,13 @@ export default function ProductsPage() {
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
-      setToast({ type: 'success', msg: 'CSV downloaded' });
+      setToast({ type: 'success', msg: t('toast.csvDownloaded') });
     } catch {
-      setToast({ type: 'error', msg: 'Export failed' });
+      setToast({ type: 'error', msg: t('toast.exportFailed') });
     } finally {
       setExportingCSV(false);
     }
-  }, [exportingCSV, debSearch, brandF, statusF, typeF, showDeleted, onlyDeleted]);
+  }, [exportingCSV, debSearch, brandF, statusF, typeF, showDeleted, onlyDeleted, t]);
 
   /**
    * Upload the selected CSV and surface the per-row outcome. ``importMut``
@@ -1347,19 +1386,19 @@ export default function ProductsPage() {
       if (r.errors.length === 0) {
         setToast({
           type: 'success',
-          msg: `Imported: ${r.created} new, ${r.updated} updated`,
+          msg: t('toast.imported', { created: r.created, updated: r.updated }),
         });
       } else {
         setToast({
           type: 'success',
-          msg: `Imported with ${r.errors.length} issue${r.errors.length === 1 ? '' : 's'}`,
+          msg: t('toast.importedWithIssues', { count: r.errors.length }),
         });
       }
     } catch {
-      setImportResult({ created: 0, updated: 0, skipped: 0, errors: [{ row: 0, message: 'Network error' }] });
-      setToast({ type: 'error', msg: 'Import failed' });
+      setImportResult({ created: 0, updated: 0, skipped: 0, errors: [{ row: 0, message: t('import.networkError') }] });
+      setToast({ type: 'error', msg: t('toast.importFailed') });
     }
-  }, [importFile, importMut]);
+  }, [importFile, importMut, t]);
 
   /** Tiny visual for status items in the bulk dropdown. */
   const statusIcon = useCallback((s: 'publish' | 'draft' | 'pending' | 'private') => {
@@ -1390,17 +1429,26 @@ export default function ProductsPage() {
         const r = await bulkHardDeleteMut.mutateAsync(targetIds);
         setToast({
           type: r.errorCount > 0 ? 'error' : 'success',
-          msg: `Permanently deleted ${r.successCount}${r.errorCount ? `, ${r.errorCount} failed` : ''}`,
+          msg: r.errorCount
+            ? t('toast.bulkHardDeletedPartial', { count: r.successCount, failed: r.errorCount })
+            : t('toast.bulkHardDeleted', { count: r.successCount }),
         });
       } else if (bulkActionType === 'restore') {
         const r = await bulkRestoreMut.mutateAsync(targetIds);
         setToast({
           type: r.errorCount > 0 ? 'error' : 'success',
-          msg: `Restored ${r.successCount}${r.errorCount ? `, ${r.errorCount} failed` : ''}`,
+          msg: r.errorCount
+            ? t('toast.bulkRestoredPartial', { count: r.successCount, failed: r.errorCount })
+            : t('toast.bulkRestored', { count: r.successCount }),
         });
       } else {
         const r = await bulkDeleteMut.mutateAsync(targetIds);
-        setToast({ type: 'success', msg: `Deleted ${r.successCount}${r.errorCount ? `, ${r.errorCount} failed` : ''}` });
+        setToast({
+          type: 'success',
+          msg: r.errorCount
+            ? t('toast.bulkDeletedPartial', { count: r.successCount, failed: r.errorCount })
+            : t('toast.bulkDeleted', { count: r.successCount }),
+        });
       }
       setSelIds([]);
       setBulkActionOpen(false);
@@ -1416,7 +1464,7 @@ export default function ProductsPage() {
     if (!syncCh) return;
     try {
       await syncMut.mutateAsync(Number(syncCh));
-      setToast({ type: 'success', msg: 'Synced!' });
+      setToast({ type: 'success', msg: t('toast.synced') });
       setSyncOpen(false);
       setSyncCh('');
     } catch (e) {
@@ -1442,7 +1490,7 @@ export default function ProductsPage() {
     if (!prevData || !selWc.length) return;
     try {
       const r = await syncSelMut.mutateAsync({ salesChannelId: prevData.sales_channel, wcProductIds: selWc });
-      setToast({ type: 'success', msg: `Created: ${r.created ?? 0}, Updated: ${r.updated ?? 0}` });
+      setToast({ type: 'success', msg: t('toast.syncResult', { created: r.created ?? 0, updated: r.updated ?? 0 }) });
       setPrevOpen(false);
     } catch (e) {
       setToast({ type: 'error', msg: extractErr(e) });
@@ -1453,7 +1501,7 @@ export default function ProductsPage() {
     if (!prevData) return;
     try {
       await syncMut.mutateAsync(prevData.sales_channel);
-      setToast({ type: 'success', msg: 'All synced!' });
+      setToast({ type: 'success', msg: t('toast.syncedAll') });
       setPrevOpen(false);
     } catch (e) {
       setToast({ type: 'error', msg: extractErr(e) });
@@ -1476,19 +1524,19 @@ export default function ProductsPage() {
   const productForm = (
     <div className="space-y-5 py-2">
       <div className="space-y-1.5">
-        <Label htmlFor="pf-name">Product Name <span className="text-destructive">*</span></Label>
-        <Input id="pf-name" value={form.name} onChange={e => setF('name', e.target.value)} placeholder="Product name" />
+        <Label htmlFor="pf-name">{t('form.name')} <span className="text-destructive">*</span></Label>
+        <Input id="pf-name" value={form.name} onChange={e => setF('name', e.target.value)} placeholder={t('form.namePlaceholder')} />
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div className="space-y-1.5">
-          <Label>Barcode / SKU</Label>
+          <Label>{t('form.barcode')}</Label>
           <div className="flex gap-2">
-            <Input value={form.barcode} onChange={e => setF('barcode', e.target.value)} placeholder="Barcode" className="flex-1" />
+            <Input value={form.barcode} onChange={e => setF('barcode', e.target.value)} placeholder={t('form.barcodePlaceholder')} className="flex-1" />
             {form.id && (
               <Button
                 type="button" variant="outline" size="icon" className="shrink-0"
-                title="Scan barcode for this product"
+                title={t('form.scanBarcodeTitle')}
                 onClick={() => {
                   const p = products.find(pr => pr.id === form.id);
                   if (p) { setEditOpen(false); openBcScan(p); }
@@ -1500,7 +1548,7 @@ export default function ProductsPage() {
           </div>
         </div>
         <div className="space-y-1.5">
-          <Label>Brand</Label>
+          <Label>{t('common:fields.brand')}</Label>
           {/* Inside a brand workspace the brand is locked to the active brand:
               shown disabled + prefilled so a product can't be created under
               another brand (the backend enforces this too). */}
@@ -1509,16 +1557,16 @@ export default function ProductsPage() {
             onValueChange={handleFormBrandChange}
             disabled={!!activeBrandId}
           >
-            <SelectTrigger><SelectValue placeholder="Select brand" /></SelectTrigger>
+            <SelectTrigger><SelectValue placeholder={t('form.selectBrand')} /></SelectTrigger>
             <SelectContent>
-              <SelectItem value="none">No Brand</SelectItem>
+              <SelectItem value="none">{t('form.noBrand')}</SelectItem>
               {brands.map(b => <SelectItem key={b.id} value={String(b.id)}>{b.name}</SelectItem>)}
             </SelectContent>
           </Select>
         </div>
         <div className="space-y-2 sm:col-span-2">
           <div className="flex items-center justify-between gap-3">
-            <Label>Categories</Label>
+            <Label>{t('form.categories')}</Label>
             {form.categories.length > 0 && (
               <Button
                 type="button"
@@ -1527,7 +1575,7 @@ export default function ProductsPage() {
                 className="h-7 px-2 text-xs"
                 onClick={() => setForm(f => ({ ...f, categories: [] }))}
               >
-                Clear
+                {t('form.clear')}
               </Button>
             )}
           </div>
@@ -1540,7 +1588,7 @@ export default function ProductsPage() {
                   <button
                     type="button"
                     className="rounded-full hover:bg-background/70"
-                    aria-label={`Remove ${category.name}`}
+                    aria-label={t('form.removeCategory', { name: category.name })}
                     onClick={() => toggleFormCategory(category.id)}
                   >
                     <X className="size-3" />
@@ -1556,14 +1604,14 @@ export default function ProductsPage() {
               <Input
                 value={categorySearch}
                 onChange={e => setCategorySearch(e.target.value)}
-                placeholder="Search categories by name, slug, or sales channel..."
+                placeholder={t('form.categorySearch')}
                 className="h-8 pl-8 text-sm"
               />
             </div>
             <div className="mt-2 max-h-44 space-y-1 overflow-y-auto pr-1">
               {categoryOptions.length === 0 ? (
                 <div className="rounded-md border border-dashed bg-background/60 p-3 text-center text-xs text-muted-foreground">
-                  No categories found for this brand. Create or sync categories from the Categories page first.
+                  {t('form.noCategories')}
                 </div>
               ) : (
                 categoryOptions.map(category => {
@@ -1592,11 +1640,11 @@ export default function ProductsPage() {
             </div>
           </div>
           <p className="text-[11px] text-muted-foreground">
-            Categories are limited to the selected brand to avoid linking products to another workspace.
+            {t('form.categoriesHint')}
           </p>
         </div>
         <div className="space-y-1.5">
-          <Label>Type</Label>
+          <Label>{t('common:fields.type')}</Label>
           {/* The type drives pack-ness: choosing "Pack" flips ``is_pack`` on and
               reveals the pack builder; any other type clears it. This mirrors the
               backend, where ``product_type='pack'`` and ``is_pack`` are kept in sync. */}
@@ -1611,31 +1659,29 @@ export default function ProductsPage() {
           >
             <SelectTrigger><SelectValue /></SelectTrigger>
             <SelectContent>
-              <SelectItem value="resell_product">Resell Product</SelectItem>
-              <SelectItem value="pack">Pack</SelectItem>
-              <SelectItem value="component">Component</SelectItem>
-              <SelectItem value="packaging_item">Packaging Item</SelectItem>
+              {PRODUCT_TYPES.map(type => (
+                <SelectItem key={type} value={type}>{t(`types.${type}`)}</SelectItem>
+              ))}
             </SelectContent>
           </Select>
         </div>
         <div className="space-y-1.5">
-          <Label>Status</Label>
+          <Label>{t('common:fields.status')}</Label>
           <Select value={form.status} onValueChange={v => setF('status', v)}>
             <SelectTrigger><SelectValue /></SelectTrigger>
             <SelectContent>
-              <SelectItem value="publish">Published</SelectItem>
-              <SelectItem value="draft">Draft</SelectItem>
-              <SelectItem value="pending">Pending</SelectItem>
-              <SelectItem value="private">Private</SelectItem>
+              {PRODUCT_STATUSES.map(status => (
+                <SelectItem key={status} value={status}>{t(`statuses.${status}`)}</SelectItem>
+              ))}
             </SelectContent>
           </Select>
         </div>
         <div className="space-y-1.5">
-          <Label>Purchase Price</Label>
+          <Label>{t('form.purchasePrice')}</Label>
           <Input type="number" step="0.01" min="0" value={form.purchase_price} onChange={e => setF('purchase_price', e.target.value)} />
         </div>
         <div className="space-y-1.5">
-          <Label>Sales Price</Label>
+          <Label>{t('form.salesPrice')}</Label>
           <Input type="number" step="0.01" min="0" value={form.sales_price} onChange={e => setF('sales_price', e.target.value)} />
         </div>
       </div>
@@ -1643,7 +1689,7 @@ export default function ProductsPage() {
       <Separator />
 
       <div className="space-y-1.5">
-        <Label>Product image</Label>
+        <Label>{t('form.image')}</Label>
         {/* Upload a picture from the device. It is stored on our server and its
             served URL is mirrored into image_url, so the image shows everywhere
             (catalogue cards, POS, order lines, BI) with no extra wiring. */}
@@ -1654,27 +1700,27 @@ export default function ProductsPage() {
         />
         {imageFile && imagePreviewUrl ? (
           <div className="mt-2 flex items-center justify-between gap-3">
-            <img src={imagePreviewUrl} alt="Selected" className="max-h-24 rounded-lg object-contain border" />
+            <img src={imagePreviewUrl} alt={t('form.imageSelectedAlt')} className="max-h-24 rounded-lg object-contain border" />
             <div className="min-w-0 flex-1">
               <p className="truncate text-xs font-medium">{imageFile.name}</p>
-              <p className="text-[11px] text-muted-foreground">{(imageFile.size / 1024).toFixed(1)} KB</p>
+              <p className="text-[11px] text-muted-foreground">{t('form.fileSize', { size: (imageFile.size / 1024).toFixed(1) })}</p>
             </div>
             <Button type="button" variant="ghost" size="sm" onClick={() => setImageFile(null)}>
-              Remove
+              {t('common:actions.remove')}
             </Button>
           </div>
         ) : form.image_url ? (
           <div className="mt-2 flex justify-center">
-            <img src={getMediaUrl(form.image_url)} alt="Preview" className="max-h-24 rounded-lg object-contain border" loading="lazy" />
+            <img src={getMediaUrl(form.image_url)} alt={t('form.imagePreviewAlt')} className="max-h-24 rounded-lg object-contain border" loading="lazy" />
           </div>
         ) : null}
         <p className="text-[11px] text-muted-foreground pt-1">
-          Or paste an image URL (used only when no file is uploaded):
+          {t('form.imageUrlHint')}
         </p>
         <Input value={form.image_url} onChange={e => setF('image_url', e.target.value)} placeholder="https://..." />
       </div>
       <div className="space-y-1.5">
-        <Label>Product Link</Label>
+        <Label>{t('form.productLink')}</Label>
         <Input value={form.product_link} onChange={e => setF('product_link', e.target.value)} placeholder="https://..." />
       </div>
 
@@ -1683,9 +1729,9 @@ export default function ProductsPage() {
         <>
           <Separator />
           <div>
-            <Label className="text-sm font-medium">Pack items</Label>
+            <Label className="text-sm font-medium">{t('form.packItems')}</Label>
             <p className="text-xs text-muted-foreground mt-0.5">
-              This product is a pack — add the products bundled inside it.
+              {t('form.packHint')}
             </p>
           </div>
           <PackBuilder
@@ -1715,11 +1761,11 @@ export default function ProductsPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold flex items-center gap-2">
-            <Package className="size-5 sm:size-6" /> Products
+            <Package className="size-5 sm:size-6" /> {t('header.title')}
           </h1>
           <p className="text-sm text-muted-foreground">
-            {total} product{total !== 1 ? 's' : ''}
-            {debSearch && <span className="ml-1">matching "{debSearch}"</span>}
+            {t('header.count', { count: total })}
+            {debSearch && <span className="ml-1">{t('header.matching', { search: debSearch })}</span>}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -1728,18 +1774,18 @@ export default function ProductsPage() {
             size="icon"
             className="h-9 w-9 shrink-0"
             onClick={() => setHelpOpen(true)}
-            aria-label="Page help"
-            title="How to use this page"
+            aria-label={t('header.help')}
+            title={t('header.helpTitle')}
           >
             <HelpCircle className="size-4" />
           </Button>
           {canCreateProducts && (
             <Button size="sm" onClick={handleAdd} className="gap-1.5">
-              <Plus className="size-4" /> Add
+              <Plus className="size-4" /> {t('header.add')}
             </Button>
           )}
           <Button variant="outline" size="sm" onClick={() => { setScanFeedback(null); setScanOpen(true); }} className="gap-1.5">
-            <ScanBarcode className="size-4" />{!isMobile && ' Scan'}
+            <ScanBarcode className="size-4" />{!isMobile && ` ${t('header.scan')}`}
           </Button>
           <Button
             variant={onlyDeleted ? 'default' : 'outline'}
@@ -1750,11 +1796,11 @@ export default function ProductsPage() {
             }}
             className="gap-1.5"
           >
-            <Trash2 className="size-4" />{!isMobile && ' Deleted'}
+            <Trash2 className="size-4" />{!isMobile && ` ${t('header.deleted')}`}
           </Button>
           {canSyncProducts && wcCh.length > 0 && (
             <Button variant="outline" size="sm" onClick={() => setSyncOpen(true)} className="gap-1.5">
-              <Globe className="size-4" />{!isMobile && ' Sync'}
+              <Globe className="size-4" />{!isMobile && ` ${t('header.sync')}`}
             </Button>
           )}
           <Button
@@ -1763,20 +1809,20 @@ export default function ProductsPage() {
             onClick={handleExportCSV}
             disabled={exportingCSV}
             className="gap-1.5"
-            title="Download the current filtered list as CSV"
+            title={t('header.exportTitle')}
           >
-            <Download className="size-4" />{!isMobile && (exportingCSV ? ' Exporting…' : ' Export')}
+            <Download className="size-4" />{!isMobile && ` ${exportingCSV ? t('header.exporting') : t('header.export')}`}
           </Button>
           <Button
             variant="outline"
             size="sm"
             onClick={() => { setImportFile(null); setImportResult(null); setImportOpen(true); }}
             className="gap-1.5"
-            title="Upsert products from a CSV (matched by barcode)"
+            title={t('header.importTitle')}
           >
-            <Upload className="size-4" />{!isMobile && ' Import'}
+            <Upload className="size-4" />{!isMobile && ` ${t('header.import')}`}
           </Button>
-          <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isLoading} className="gap-1.5">
+          <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isLoading} className="gap-1.5" aria-label={t('common:actions.refresh')}>
             <RefreshCw className={`size-4 ${isLoading ? 'animate-spin' : ''}`} />
           </Button>
         </div>
@@ -1787,7 +1833,7 @@ export default function ProductsPage() {
         <div className="relative flex-1">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground pointer-events-none" />
           <Input
-            placeholder="Search products by name or barcode..."
+            placeholder={t('search.placeholder')}
             className="pl-9 h-9"
             value={search}
             onChange={e => setSearch(e.target.value)}
@@ -1797,6 +1843,7 @@ export default function ProductsPage() {
               variant="ghost" size="icon"
               className="absolute right-1 top-1/2 -translate-y-1/2 size-7"
               onClick={() => setSearch('')}
+              aria-label={t('search.clear')}
             >
               <X className="size-3.5" />
             </Button>
@@ -1809,7 +1856,7 @@ export default function ProductsPage() {
           onClick={() => setFiltersOpen(!filtersOpen)}
         >
           <Filter className="size-4" />
-          Filters
+          {t('common:actions.filters')}
           {activeFilterCount > 0 && (
             <Badge variant="secondary" className="size-5 p-0 flex items-center justify-center text-[10px] rounded-full">
               {activeFilterCount}
@@ -1823,59 +1870,57 @@ export default function ProductsPage() {
         <Card className="p-3 sm:p-4 animate-in slide-in-from-top-1 duration-200">
           <div className="flex flex-wrap items-end gap-3">
             <div className="space-y-1 min-w-[130px]">
-              <Label className="text-xs text-muted-foreground">Brand</Label>
+              <Label className="text-xs text-muted-foreground">{t('filters.brand')}</Label>
               <Select value={brandF} onValueChange={setBrandF}>
                 <SelectTrigger className="h-8 text-sm"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">All Brands</SelectItem>
+                  <SelectItem value="all">{t('filters.allBrands')}</SelectItem>
                   {brands.map(b => <SelectItem key={b.id} value={String(b.id)}>{b.name}</SelectItem>)}
                 </SelectContent>
               </Select>
             </div>
             <div className="space-y-1 min-w-[150px]">
-              <Label className="text-xs text-muted-foreground">Category</Label>
+              <Label className="text-xs text-muted-foreground">{t('filters.category')}</Label>
               <Select value={categoryF} onValueChange={setCategoryF}>
                 <SelectTrigger className="h-8 text-sm"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">All Categories</SelectItem>
+                  <SelectItem value="all">{t('filters.allCategories')}</SelectItem>
                   {categories.map(c => <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>)}
                 </SelectContent>
               </Select>
             </div>
             <div className="space-y-1 min-w-[120px]">
-              <Label className="text-xs text-muted-foreground">Status</Label>
+              <Label className="text-xs text-muted-foreground">{t('filters.status')}</Label>
               <Select value={statusF} onValueChange={setStatusF}>
                 <SelectTrigger className="h-8 text-sm"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">All Status</SelectItem>
-                  <SelectItem value="publish">Published</SelectItem>
-                  <SelectItem value="draft">Draft</SelectItem>
-                  <SelectItem value="pending">Pending</SelectItem>
-                  <SelectItem value="private">Private</SelectItem>
+                  <SelectItem value="all">{t('filters.allStatuses')}</SelectItem>
+                  {PRODUCT_STATUSES.map(status => (
+                    <SelectItem key={status} value={status}>{t(`statuses.${status}`)}</SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>
             <div className="space-y-1 min-w-[110px]">
-              <Label className="text-xs text-muted-foreground">Type</Label>
+              <Label className="text-xs text-muted-foreground">{t('filters.type')}</Label>
               <Select value={typeF} onValueChange={setTypeF}>
                 <SelectTrigger className="h-8 text-sm"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">All Types</SelectItem>
-                  <SelectItem value="resell_product">Resell Product</SelectItem>
-                  <SelectItem value="pack">Pack</SelectItem>
-                  <SelectItem value="component">Component</SelectItem>
-                  <SelectItem value="packaging_item">Packaging Item</SelectItem>
+                  <SelectItem value="all">{t('filters.allTypes')}</SelectItem>
+                  {PRODUCT_TYPES.map(type => (
+                    <SelectItem key={type} value={type}>{t(`types.${type}`)}</SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>
             <div className="space-y-1 min-w-[110px]">
-              <Label className="text-xs text-muted-foreground">Pack</Label>
+              <Label className="text-xs text-muted-foreground">{t('filters.pack')}</Label>
               <Select value={packF} onValueChange={setPackF}>
                 <SelectTrigger className="h-8 text-sm"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">All</SelectItem>
-                  <SelectItem value="pack">Packs Only</SelectItem>
-                  <SelectItem value="single">Singles Only</SelectItem>
+                  <SelectItem value="all">{t('common:states.all')}</SelectItem>
+                  <SelectItem value="pack">{t('filters.packsOnly')}</SelectItem>
+                  <SelectItem value="single">{t('filters.singlesOnly')}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -1889,11 +1934,11 @@ export default function ProductsPage() {
                 id="show-del"
                 className="scale-90"
               />
-              <Label htmlFor="show-del" className="text-xs cursor-pointer whitespace-nowrap">Show Deleted</Label>
+              <Label htmlFor="show-del" className="text-xs cursor-pointer whitespace-nowrap">{t('filters.showDeleted')}</Label>
             </div>
             {activeFilterCount > 0 && (
               <Button variant="ghost" size="sm" className="h-8 text-xs gap-1 text-muted-foreground" onClick={clearFilters}>
-                <X className="size-3" /> Clear all
+                <X className="size-3" /> {t('filters.clearAll')}
               </Button>
             )}
           </div>
@@ -1903,22 +1948,22 @@ export default function ProductsPage() {
       {/* Bulk selection bar */}
       {selMode && (
         <div className="flex items-center gap-2 sm:gap-3 p-2.5 bg-muted/50 rounded-lg border text-sm">
-          <span className="font-medium">{selIds.length} selected</span>
-          <Button size="sm" variant="outline" className="h-7 text-xs" onClick={selectAll}>All</Button>
-          <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setSelIds([])}>Clear</Button>
+          <span className="font-medium">{t('selection.count', { count: selIds.length })}</span>
+          <Button size="sm" variant="outline" className="h-7 text-xs" onClick={selectAll}>{t('selection.all')}</Button>
+          <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setSelIds([])}>{t('selection.clear')}</Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button size="sm" variant="destructive" className="h-7 text-xs gap-1 ml-auto">
-                <Trash2 className="size-3" /> Group Actions
+                <Trash2 className="size-3" /> {t('selection.groupActions')}
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56">
               {hasSelectedActive && (
                 <>
                   <DropdownMenuLabel className="text-[11px] font-medium uppercase text-muted-foreground">
-                    Change status
+                    {t('selection.changeStatus')}
                   </DropdownMenuLabel>
-                  {(['publish', 'draft', 'pending', 'private'] as const).map(s => (
+                  {PRODUCT_STATUSES.map(s => (
                     <DropdownMenuItem
                       key={s}
                       className="gap-2"
@@ -1926,7 +1971,7 @@ export default function ProductsPage() {
                       disabled={bulkStatusMut.isPending}
                     >
                       {statusIcon(s)}
-                      <span className="capitalize">{s}</span>
+                      <span>{t(`statuses.${s}`)}</span>
                     </DropdownMenuItem>
                   ))}
                   <DropdownMenuSeparator />
@@ -1937,7 +1982,7 @@ export default function ProductsPage() {
                   className="gap-2 text-destructive focus:text-destructive"
                   onClick={() => openBulkActionConfirm('soft-delete')}
                 >
-                  <Trash2 className="size-4" /> Delete
+                  <Trash2 className="size-4" /> {t('common:actions.delete')}
                 </DropdownMenuItem>
               )}
               {hasSelectedDeleted && (
@@ -1945,7 +1990,7 @@ export default function ProductsPage() {
                   className="gap-2 text-green-600 focus:text-green-600"
                   onClick={() => openBulkActionConfirm('restore')}
                 >
-                  <RotateCcw className="size-4" /> Restore
+                  <RotateCcw className="size-4" /> {t('row.restore')}
                 </DropdownMenuItem>
               )}
               {hasSelectedDeleted && (
@@ -1953,7 +1998,7 @@ export default function ProductsPage() {
                   className="gap-2 text-destructive focus:text-destructive"
                   onClick={() => openBulkActionConfirm('hard-delete')}
                 >
-                  <Trash2 className="size-4" /> Delete Permanently
+                  <Trash2 className="size-4" /> {t('row.deletePermanently')}
                 </DropdownMenuItem>
               )}
             </DropdownMenuContent>
@@ -1973,18 +2018,18 @@ export default function ProductsPage() {
                     onCheckedChange={c => c ? selectAll() : setSelIds([])}
                   />
                 </TableHead>
-                <TableHead className="min-w-[180px]">Product</TableHead>
-                <TableHead className="min-w-[150px]">Barcode</TableHead>
-                <TableHead className="min-w-[110px]">Type</TableHead>
-                <TableHead className="min-w-[150px]">Categories</TableHead>
-                <TableHead className="text-right min-w-[120px]">Purchase</TableHead>
-                <TableHead className="text-right min-w-[120px]">Sales</TableHead>
-                <TableHead className="text-right min-w-[100px]">Stock</TableHead>
-                <TableHead className="min-w-[110px]">Status</TableHead>
+                <TableHead className="min-w-[180px]">{t('table.product')}</TableHead>
+                <TableHead className="min-w-[150px]">{t('table.barcode')}</TableHead>
+                <TableHead className="min-w-[110px]">{t('common:fields.type')}</TableHead>
+                <TableHead className="min-w-[150px]">{t('table.categories')}</TableHead>
+                <TableHead className="text-right min-w-[120px]">{t('table.purchase')}</TableHead>
+                <TableHead className="text-right min-w-[120px]">{t('table.sales')}</TableHead>
+                <TableHead className="text-right min-w-[100px]">{t('table.stock')}</TableHead>
+                <TableHead className="min-w-[110px]">{t('common:fields.status')}</TableHead>
                 <TableHead className="min-w-[100px] w-20" />
-                <TableHead className="min-w-[110px]">Created</TableHead>
+                <TableHead className="min-w-[110px]">{t('table.created')}</TableHead>
                 <TableHead className="text-right w-14 sticky right-0 bg-card border-l z-10">
-                  <span className="sr-only">Actions</span>
+                  <span className="sr-only">{t('common:fields.actions')}</span>
                 </TableHead>
               </TableRow>
             </TableHeader>
@@ -1992,7 +2037,7 @@ export default function ProductsPage() {
               {isLoading && (
                 <TableRow>
                   <TableCell colSpan={11} className="text-center py-16 text-muted-foreground">
-                    <Loader2 className="size-6 animate-spin inline-block mr-2" /> Loading products...
+                    <Loader2 className="size-6 animate-spin inline-block mr-2" /> {t('table.loading')}
                   </TableCell>
                 </TableRow>
               )}
@@ -2000,11 +2045,11 @@ export default function ProductsPage() {
                 <TableRow>
                   <TableCell colSpan={11} className="text-center py-16">
                     <Package className="size-10 text-muted-foreground/30 mx-auto mb-3" />
-                    <p className="text-muted-foreground font-medium">No products found</p>
+                    <p className="text-muted-foreground font-medium">{t('table.empty')}</p>
                     <p className="text-xs text-muted-foreground mt-1">
                       {debSearch || activeFilterCount > 0
-                        ? 'Try adjusting your search or filters'
-                        : 'Create your first product to get started'}
+                        ? t('table.emptyFiltered')
+                        : t('table.emptyFirst')}
                     </p>
                   </TableCell>
                 </TableRow>
@@ -2027,20 +2072,20 @@ export default function ProductsPage() {
       {totalPages > 1 && (
         <div className="flex items-center justify-between text-sm">
           <p className="text-muted-foreground text-xs sm:text-sm">
-            Page {page} of {totalPages} · {total} total
+            {t('pagination.summary', { page, pages: totalPages, total })}
           </p>
           <div className="flex gap-1">
-            <Button aria-label="First page" variant="outline" size="icon" className="size-8" onClick={() => setPage(1)} disabled={page === 1}>
+            <Button aria-label={t('pagination.first')} variant="outline" size="icon" className="size-8" onClick={() => setPage(1)} disabled={page === 1}>
               <ChevronsLeft className="size-4" />
             </Button>
-            <Button aria-label="Previous page" variant="outline" size="icon" className="size-8" onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page === 1}>
+            <Button aria-label={t('common:pagination.previousPage')} variant="outline" size="icon" className="size-8" onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page === 1}>
               <ChevronLeft className="size-4" />
             </Button>
             <span className="flex items-center px-3 text-sm font-medium tabular-nums">{page}</span>
-            <Button aria-label="Next page" variant="outline" size="icon" className="size-8" onClick={() => setPage(p => Math.min(totalPages, p + 1))} disabled={page === totalPages}>
+            <Button aria-label={t('common:pagination.nextPage')} variant="outline" size="icon" className="size-8" onClick={() => setPage(p => Math.min(totalPages, p + 1))} disabled={page === totalPages}>
               <ChevronRight className="size-4" />
             </Button>
-            <Button aria-label="Last page" variant="outline" size="icon" className="size-8" onClick={() => setPage(totalPages)} disabled={page === totalPages}>
+            <Button aria-label={t('pagination.last')} variant="outline" size="icon" className="size-8" onClick={() => setPage(totalPages)} disabled={page === totalPages}>
               <ChevronsRight className="size-4" />
             </Button>
           </div>
@@ -2052,20 +2097,20 @@ export default function ProductsPage() {
       {/* View Detail */}
       <ResponsiveSheet
         open={viewOpen} onOpenChange={setViewOpen}
-        title="Product Details"
+        title={t('details.title')}
         className="sm:max-w-3xl"
         footer={selected && !selected.is_deleted ? (
           <>
             <Button variant="outline" size="sm" className="gap-1.5 flex-1 sm:flex-none" onClick={() => { if (selected) { setViewOpen(false); openBcScan(selected); } }}>
-              <ScanBarcode className="size-4" /> Scan Barcode
+              <ScanBarcode className="size-4" /> {t('row.scanBarcode')}
             </Button>
             <Button size="sm" className="gap-1.5 flex-1 sm:flex-none" onClick={() => { if (selected) { setViewOpen(false); openEdit(selected); } }}>
-              <Pencil className="size-4" /> Update
+              <Pencil className="size-4" /> {t('common:actions.update')}
             </Button>
           </>
         ) : selected?.is_deleted ? (
           <Button variant="outline" size="sm" className="gap-1.5 flex-1 sm:flex-none text-green-600" onClick={() => { if (selected) { setViewOpen(false); doRestore(selected); } }}>
-            <RotateCcw className="size-4" /> Restore
+            <RotateCcw className="size-4" /> {t('row.restore')}
           </Button>
         ) : undefined}
       >
@@ -2074,74 +2119,76 @@ export default function ProductsPage() {
             {selectedLoading && (
               <div className="flex items-center gap-2 rounded-lg border bg-muted/30 px-3 py-2 text-sm text-muted-foreground">
                 <Loader2 className="size-4 animate-spin" />
-                Loading live stock...
+                {t('details.loadingStock')}
               </div>
             )}
             {/* Hero image */}
             {selected.image_url && (
               <div className="relative flex justify-center rounded-xl overflow-hidden bg-muted/30 border">
-                <img src={getMediaUrl(selected.image_url)} alt={selected.name} className="max-h-48 object-contain p-2" loading="lazy" />
+                <Thumbnail src={selected.image_url} width={192} alt={selected.name} className="max-h-48 object-contain p-2" fallback={<Package className="size-10 my-8 text-muted-foreground/40" />} />
                 {selected.is_pack && (
-                  <Badge variant="secondary" className="absolute top-2 left-2 text-xs">Pack</Badge>
+                  <Badge variant="secondary" className="absolute top-2 left-2 text-xs">{t('row.pack')}</Badge>
                 )}
                 {selected.is_deleted && (
-                  <Badge variant="destructive" className="absolute top-2 right-2 text-xs">Deleted</Badge>
+                  <Badge variant="destructive" className="absolute top-2 right-2 text-xs">{t('row.deleted')}</Badge>
                 )}
               </div>
             )}
             {!selected.image_url && (selected.is_pack || selected.is_deleted) && (
               <div className="flex gap-2">
-                {selected.is_pack && <Badge variant="secondary">Pack</Badge>}
-                {selected.is_deleted && <Badge variant="destructive">Deleted — {fmtDateTime(selected.deleted_at)}</Badge>}
+                {selected.is_pack && <Badge variant="secondary">{t('row.pack')}</Badge>}
+                {selected.is_deleted && <Badge variant="destructive">{t('details.deletedOn', { date: fmtDateTime(selected.deleted_at) })}</Badge>}
               </div>
             )}
 
             {/* Info grid */}
             <div className="grid grid-cols-2 gap-x-6 gap-y-3.5 text-sm">
               <div className="col-span-2">
-                <p className="text-xs text-muted-foreground mb-0.5">Name</p>
+                <p className="text-xs text-muted-foreground mb-0.5">{t('details.name')}</p>
                 <p className="font-semibold text-base">{selected.name}</p>
               </div>
 
               <div>
-                <p className="text-xs text-muted-foreground mb-0.5">Barcode</p>
+                <p className="text-xs text-muted-foreground mb-0.5">{t('details.barcode')}</p>
                 <p className="font-mono text-sm">{selected.barcode || '—'}</p>
               </div>
               <div>
-                <p className="text-xs text-muted-foreground mb-0.5">Brand</p>
+                <p className="text-xs text-muted-foreground mb-0.5">{t('common:fields.brand')}</p>
                 <p>{selected.brand_name ?? '—'}</p>
               </div>
 
               <div>
-                <p className="text-xs text-muted-foreground mb-0.5">Type</p>
-                <Badge variant="outline" className="capitalize">{selected.product_type}</Badge>
+                <p className="text-xs text-muted-foreground mb-0.5">{t('common:fields.type')}</p>
+                <Badge variant="outline">
+                  {isProductType(selected.product_type) ? t(`types.${selected.product_type}`) : selected.product_type}
+                </Badge>
               </div>
               <div>
-                <p className="text-xs text-muted-foreground mb-0.5">Status</p>
-                {statusBadge(selected.status)}
+                <p className="text-xs text-muted-foreground mb-0.5">{t('common:fields.status')}</p>
+                <StatusBadge status={selected.status} />
               </div>
 
               <div>
-                <p className="text-xs text-muted-foreground mb-0.5">Purchase Price</p>
+                <p className="text-xs text-muted-foreground mb-0.5">{t('details.purchasePrice')}</p>
                 <p className="tabular-nums">{fmtPrice(selected.purchase_price)}</p>
               </div>
               <div>
-                <p className="text-xs text-muted-foreground mb-0.5">Sales Price</p>
+                <p className="text-xs text-muted-foreground mb-0.5">{t('details.salesPrice')}</p>
                 <p className="font-semibold tabular-nums">{fmtPrice(selected.sales_price)}</p>
               </div>
 
               <div>
-                <p className="text-xs text-muted-foreground mb-0.5">Created</p>
+                <p className="text-xs text-muted-foreground mb-0.5">{t('details.created')}</p>
                 <p className="text-xs">{fmtDateTime(selected.created_at)}</p>
               </div>
               <div>
-                <p className="text-xs text-muted-foreground mb-0.5">Updated</p>
+                <p className="text-xs text-muted-foreground mb-0.5">{t('details.updated')}</p>
                 <p className="text-xs">{fmtDateTime(selected.updated_at)}</p>
               </div>
 
               {selected.product_link && (
                 <div className="col-span-2">
-                  <p className="text-xs text-muted-foreground mb-0.5">Product Link</p>
+                  <p className="text-xs text-muted-foreground mb-0.5">{t('details.productLink')}</p>
                   <a href={selected.product_link} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline inline-flex items-center gap-1 text-sm break-all">
                     {selected.product_link} <ExternalLink className="size-3 shrink-0" />
                   </a>
@@ -2150,7 +2197,7 @@ export default function ProductsPage() {
 
               {Boolean((selected as Product).category_names?.length) && (
                 <div className="col-span-2">
-                  <p className="text-xs text-muted-foreground mb-1">Categories</p>
+                  <p className="text-xs text-muted-foreground mb-1">{t('details.categories')}</p>
                   <div className="flex flex-wrap gap-1.5">
                     {(selected as Product).category_names?.map(name => (
                       <Badge key={name} variant="secondary" className="rounded-full">
@@ -2168,11 +2215,11 @@ export default function ProductsPage() {
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex items-center gap-2">
                   <Warehouse className="size-4 text-muted-foreground" />
-                  <span className="text-sm font-medium">Stock by sales point</span>
+                  <span className="text-sm font-medium">{t('details.stockBySalesPoint')}</span>
                 </div>
                 <Badge variant="outline" className="w-fit gap-1.5 rounded-full px-3 tabular-nums">
                   <Boxes className="size-3.5" />
-                  Total: {Number((selected as Product).stock_total ?? selected.stock_total ?? 0)}
+                  {t('details.stockTotal', { value: Number((selected as Product).stock_total ?? selected.stock_total ?? 0) })}
                 </Badge>
               </div>
 
@@ -2187,30 +2234,35 @@ export default function ProductsPage() {
                           <div className="min-w-0">
                             <p className="truncate text-sm font-semibold">{row.sales_channel_name}</p>
                             <p className="mt-0.5 text-[11px] uppercase tracking-wide text-muted-foreground">
-                              {row.sales_channel_type || 'Sales point'}
+                              {row.sales_channel_type || t('details.salesPoint')}
                             </p>
                           </div>
                           <Badge variant={isOut ? 'destructive' : isLow ? 'secondary' : 'outline'} className="shrink-0">
-                            {isOut ? 'Out' : isLow ? 'Low' : 'OK'}
+                            {isOut ? t('details.stockOut') : isLow ? t('details.stockLow') : t('details.stockOk')}
                           </Badge>
                         </div>
                         <div className="mt-3 grid grid-cols-3 gap-2 text-center">
                           <div className="rounded-md bg-muted/40 p-2">
-                            <p className="text-[11px] text-muted-foreground">Qty</p>
+                            <p className="text-[11px] text-muted-foreground">{t('details.qty')}</p>
                             <p className="font-semibold tabular-nums">{row.quantity}</p>
                           </div>
                           <div className="rounded-md bg-muted/40 p-2">
-                            <p className="text-[11px] text-muted-foreground">Reserved</p>
+                            <p className="text-[11px] text-muted-foreground">{t('details.reserved')}</p>
                             <p className="font-semibold tabular-nums">{row.reserved_quantity}</p>
                           </div>
                           <div className="rounded-md bg-muted/40 p-2">
-                            <p className="text-[11px] text-muted-foreground">Available</p>
+                            <p className="text-[11px] text-muted-foreground">{t('details.available')}</p>
                             <p className="font-semibold tabular-nums">{row.available_quantity}</p>
                           </div>
                         </div>
                         {row.bin_location && (
                           <p className="mt-2 text-xs text-muted-foreground">
-                            Location: <span className="font-medium text-foreground">{row.bin_location}</span>
+                            <Trans
+                              t={t}
+                              i18nKey="details.location"
+                              values={{ location: row.bin_location }}
+                              components={{ b: <span className="font-medium text-foreground" /> }}
+                            />
                           </p>
                         )}
                       </div>
@@ -2219,7 +2271,7 @@ export default function ProductsPage() {
                 </div>
               ) : (
                 <div className="rounded-lg border border-dashed bg-muted/20 p-4 text-center text-sm text-muted-foreground">
-                  No stock rows found for this product yet.
+                  {t('details.noStock')}
                 </div>
               )}
             </div>
@@ -2235,24 +2287,23 @@ export default function ProductsPage() {
                 <div className="space-y-2.5">
                   <div className="flex items-center gap-2">
                     <Package className="size-4 text-muted-foreground" />
-                    <span className="text-sm font-medium">Pack Contents</span>
+                    <span className="text-sm font-medium">{t('details.packContents')}</span>
                     <Badge variant="secondary" className="text-xs">
                       {(selected as Product).pack_items_detail?.length ?? selected.pack_items?.length ?? 0}
                     </Badge>
                   </div>
                   <div className="rounded-lg border divide-y">
                     {((selected as Product).pack_items_detail ?? []).map((item: PackItemDetail, idx: number) => {
-                      const img = item.product_image ? getMediaUrl(item.product_image) : null;
                       // Look up the sales_price from the cached list (best-effort
                       // — it's optional in the row display, no fallback noise).
                       const cached = allProducts.find(ap => ap.id === item.product_id);
                       return (
                         <div key={`${item.product_id}-${idx}`} className="flex items-center gap-3 p-2.5">
                           <div className="size-9 rounded-md bg-muted flex items-center justify-center border flex-shrink-0 overflow-hidden">
-                            {img ? <img src={img} alt="" className="size-full object-cover" loading="lazy" /> : <Package className="size-3.5 text-muted-foreground" />}
+                            <Thumbnail src={item.product_image} width={36} className="size-full object-cover" fallback={<Package className="size-3.5 text-muted-foreground" />} />
                           </div>
                           <div className="min-w-0 flex-1">
-                            <p className="text-sm font-medium truncate">{item.product_name || `Product #${item.product_id}`}</p>
+                            <p className="text-sm font-medium truncate">{item.product_name || t('details.productNumber', { id: item.product_id })}</p>
                             <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
                               {item.product_barcode && <span className="font-mono">{item.product_barcode}</span>}
                               {cached?.sales_price && <span className="tabular-nums">{fmtPrice(cached.sales_price)}</span>}
@@ -2271,22 +2322,22 @@ export default function ProductsPage() {
       </ResponsiveSheet>
 
       {/* Add Product */}
-      <ResponsiveSheet open={addOpen} onOpenChange={setAddOpen} title="New Product" description="Fill in the details to create a product." className="sm:max-w-lg"
+      <ResponsiveSheet open={addOpen} onOpenChange={setAddOpen} title={t('form.newTitle')} description={t('form.newDescription')} className="sm:max-w-lg"
         footer={<>
-          <Button variant="outline" onClick={() => setAddOpen(false)} className="flex-1 sm:flex-none">Cancel</Button>
+          <Button variant="outline" onClick={() => setAddOpen(false)} className="flex-1 sm:flex-none">{t('common:actions.cancel')}</Button>
           <Button onClick={submitCreate} disabled={createMut.isPending} className="flex-1 sm:flex-none gap-1.5">
-            {createMut.isPending && <Loader2 className="size-4 animate-spin" />} Create
+            {createMut.isPending && <Loader2 className="size-4 animate-spin" />} {t('common:actions.create')}
           </Button>
         </>}>
         {productForm}
       </ResponsiveSheet>
 
       {/* Edit Product */}
-      <ResponsiveSheet open={editOpen} onOpenChange={setEditOpen} title="Edit Product" description={form.name || 'Update product details'} className="sm:max-w-lg"
+      <ResponsiveSheet open={editOpen} onOpenChange={setEditOpen} title={t('form.editTitle')} description={form.name || t('form.editDescription')} className="sm:max-w-lg"
         footer={<>
-          <Button variant="outline" onClick={() => setEditOpen(false)} className="flex-1 sm:flex-none">Cancel</Button>
+          <Button variant="outline" onClick={() => setEditOpen(false)} className="flex-1 sm:flex-none">{t('common:actions.cancel')}</Button>
           <Button onClick={submitEdit} disabled={updateMut.isPending} className="flex-1 sm:flex-none gap-1.5">
-            {updateMut.isPending && <Loader2 className="size-4 animate-spin" />} Save Changes
+            {updateMut.isPending && <Loader2 className="size-4 animate-spin" />} {t('common:actions.saveChanges')}
           </Button>
         </>}>
         {productForm}
@@ -2297,16 +2348,21 @@ export default function ProductsPage() {
         <AlertDialogContent className="max-w-[400px]">
           <AlertDialogHeader>
             <AlertDialogTitle className="flex items-center gap-2">
-              <Trash2 className="size-5 text-destructive" /> Soft Delete
+              <Trash2 className="size-5 text-destructive" /> {t('confirm.softTitle')}
             </AlertDialogTitle>
             <AlertDialogDescription className="text-sm">
-              <span className="font-medium text-foreground">"{toDelete?.name}"</span> will be marked as deleted. You can restore it later.
+              <Trans
+                t={t}
+                i18nKey="confirm.softBody"
+                values={{ name: toDelete?.name ?? '' }}
+                components={{ b: <span className="font-medium text-foreground" /> }}
+              />
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{t('common:actions.cancel')}</AlertDialogCancel>
             <AlertDialogAction onClick={confirmDel} className="bg-destructive text-destructive-foreground hover:bg-destructive/90 gap-1.5">
-              <Trash2 className="size-4" /> Delete
+              <Trash2 className="size-4" /> {t('common:actions.delete')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -2317,19 +2373,24 @@ export default function ProductsPage() {
         <AlertDialogContent className="max-w-[420px]">
           <AlertDialogHeader>
             <AlertDialogTitle className="flex items-center gap-2">
-              <Trash2 className="size-5 text-destructive" /> Permanent Delete
+              <Trash2 className="size-5 text-destructive" /> {t('confirm.hardTitle')}
             </AlertDialogTitle>
             <AlertDialogDescription className="text-sm">
-              This will permanently remove <span className="font-medium text-foreground">"{toHardDelete?.name}"</span> from database. This action cannot be undone.
+              <Trans
+                t={t}
+                i18nKey="confirm.hardBody"
+                values={{ name: toHardDelete?.name ?? '' }}
+                components={{ b: <span className="font-medium text-foreground" /> }}
+              />
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{t('common:actions.cancel')}</AlertDialogCancel>
             <AlertDialogAction
               onClick={confirmHardDel}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90 gap-1.5"
             >
-              <Trash2 className="size-4" /> Delete Permanently
+              <Trash2 className="size-4" /> {t('confirm.deletePermanently')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -2346,21 +2407,21 @@ export default function ProductsPage() {
                 <Trash2 className="size-5 text-destructive" />
               )}
               {bulkActionType === 'hard-delete'
-                ? `Permanently Delete ${selectedDeletedIds.length} Products`
+                ? t('confirm.bulkHardTitle', { count: selectedDeletedIds.length })
                 : bulkActionType === 'restore'
-                  ? `Restore ${selectedDeletedIds.length} Products`
-                  : `Delete ${selectedActiveIds.length} Products`}
+                  ? t('confirm.bulkRestoreTitle', { count: selectedDeletedIds.length })
+                  : t('confirm.bulkDeleteTitle', { count: selectedActiveIds.length })}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {bulkActionType === 'hard-delete'
-                ? 'All selected deleted products will be permanently removed from database. This cannot be undone.'
+                ? t('confirm.bulkHardBody')
                 : bulkActionType === 'restore'
-                  ? 'All selected deleted products will be restored and available again.'
-                  : 'All selected active products will be soft-deleted. You can restore them later.'}
+                  ? t('confirm.bulkRestoreBody')
+                  : t('confirm.bulkDeleteBody')}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{t('common:actions.cancel')}</AlertDialogCancel>
             <AlertDialogAction
               onClick={confirmBulkAction}
               disabled={bulkDeleteMut.isPending || bulkHardDeleteMut.isPending || bulkRestoreMut.isPending}
@@ -2370,10 +2431,10 @@ export default function ProductsPage() {
             >
               {bulkActionType === 'restore' ? <RotateCcw className="size-4" /> : <Trash2 className="size-4" />}
               {bulkActionType === 'hard-delete'
-                ? 'Delete Permanently'
+                ? t('confirm.deletePermanently')
                 : bulkActionType === 'restore'
-                  ? 'Restore'
-                  : 'Delete'}
+                  ? t('confirm.restore')
+                  : t('common:actions.delete')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -2417,12 +2478,12 @@ export default function ProductsPage() {
       <ResponsiveSheet
         open={helpOpen}
         onOpenChange={setHelpOpen}
-        title="Products page — quick guide"
-        description="Add, edit, scan, import, export and bulk-manage your catalogue."
+        title={t('help.title')}
+        description={t('help.description')}
         className="sm:max-w-2xl"
         footer={
           <Button onClick={() => setHelpOpen(false)} className="flex-1 sm:flex-none">
-            Got it
+            {t('help.gotIt')}
           </Button>
         }
       >
@@ -2431,43 +2492,14 @@ export default function ProductsPage() {
           <section>
             <h3 className="mb-2 flex items-center gap-2 font-medium">
               <Package className="size-4 text-muted-foreground" />
-              Header toolbar
+              {t('help.toolbar.title')}
             </h3>
             <ul className="space-y-2 pl-1 text-muted-foreground">
-              <li>
-                <span className="font-medium text-foreground">+ Add</span> — open the
-                "New Product" dialog. Fill in name, prices, brand and (optionally)
-                a barcode. Toggle <em>Product Pack / Bundle</em> on to build a
-                pack from other products.
-              </li>
-              <li>
-                <span className="font-medium text-foreground">Scan</span> — open
-                the barcode scanner. If the code already exists, the matching
-                product opens. If it's new, you can create it on the spot.
-              </li>
-              <li>
-                <span className="font-medium text-foreground">Deleted</span> —
-                toggles a view of soft-deleted products. Combine with a row's
-                Restore action to bring it back.
-              </li>
-              <li>
-                <span className="font-medium text-foreground">Sync</span>{' '}
-                (Super Admin only) — pull or push products against a
-                WooCommerce sales channel.
-              </li>
-              <li>
-                <span className="font-medium text-foreground">Export</span> —
-                downloads the current filtered list as a CSV. The filename
-                includes a timestamp.
-              </li>
-              <li>
-                <span className="font-medium text-foreground">Import</span> —
-                upload a CSV; the backend upserts by barcode.
-              </li>
-              <li>
-                <span className="font-medium text-foreground">Refresh</span> —
-                re-fetches the list without changing your filters.
-              </li>
+              {(['add', 'scan', 'deleted', 'sync', 'export', 'import', 'refresh'] as const).map(item => (
+                <li key={item}>
+                  <Trans t={t} i18nKey={`help.toolbar.${item}`} components={HELP_TAGS} />
+                </li>
+              ))}
             </ul>
           </section>
 
@@ -2475,22 +2507,14 @@ export default function ProductsPage() {
           <section>
             <h3 className="mb-2 flex items-center gap-2 font-medium">
               <Search className="size-4 text-muted-foreground" />
-              Search & filter
+              {t('help.search.title')}
             </h3>
             <ul className="space-y-2 pl-1 text-muted-foreground">
-              <li>
-                The search box matches on <span className="font-medium text-foreground">name</span> and{' '}
-                <span className="font-medium text-foreground">barcode</span>, case-insensitive.
-              </li>
-              <li>
-                The <span className="font-medium text-foreground">Filters</span> panel scopes by
-                brand, status (publish / draft / pending / private), product type, and
-                "packs only".
-              </li>
-              <li>
-                Active filters show a count badge. Click <em>Clear</em> in the panel to
-                reset every filter at once.
-              </li>
+              {(['box', 'panel', 'clear'] as const).map(item => (
+                <li key={item}>
+                  <Trans t={t} i18nKey={`help.search.${item}`} components={HELP_TAGS} />
+                </li>
+              ))}
             </ul>
           </section>
 
@@ -2498,23 +2522,14 @@ export default function ProductsPage() {
           <section>
             <h3 className="mb-2 flex items-center gap-2 font-medium">
               <MoreVertical className="size-4 text-muted-foreground" />
-              Row actions (per product)
+              {t('help.rows.title')}
             </h3>
             <ul className="space-y-2 pl-1 text-muted-foreground">
-              <li>
-                <span className="font-medium text-foreground">View</span> — read-only
-                detail with stock-by-channel, sales price, audit history, and pack
-                contents if it's a pack.
-              </li>
-              <li>
-                <span className="font-medium text-foreground">Edit</span> — change
-                name, prices, status, barcode, link, image, brand, categories. The
-                pack picker (server-side search and barcode scan) is here too.
-              </li>
-              <li>
-                <span className="font-medium text-foreground">Delete</span> — soft
-                delete (recoverable from the <em>Deleted</em> view).
-              </li>
+              {(['view', 'edit', 'delete'] as const).map(item => (
+                <li key={item}>
+                  <Trans t={t} i18nKey={`help.rows.${item}`} components={HELP_TAGS} />
+                </li>
+              ))}
             </ul>
           </section>
 
@@ -2522,27 +2537,18 @@ export default function ProductsPage() {
           <section>
             <h3 className="mb-2 flex items-center gap-2 font-medium">
               <Check className="size-4 text-muted-foreground" />
-              Bulk actions (select with the row checkboxes)
+              {t('help.bulk.title')}
             </h3>
             <ul className="space-y-2 pl-1 text-muted-foreground">
+              <li>{t('help.bulk.select')}</li>
               <li>
-                Tick the checkbox on each product you want to act on (or the
-                header checkbox to select the whole page).
-              </li>
-              <li>
-                A toolbar appears with <span className="font-medium text-foreground">Group Actions</span>:
+                <Trans t={t} i18nKey="help.bulk.toolbar" components={HELP_TAGS} />
                 <ul className="mt-1.5 list-disc space-y-1 pl-5">
-                  <li>
-                    <span className="font-medium text-foreground">Change status</span> →
-                    Publish / Draft / Pending / Private. Audited per product.
-                  </li>
-                  <li>
-                    <span className="font-medium text-foreground">Delete</span> — soft delete.
-                  </li>
-                  <li>
-                    On deleted rows: <span className="font-medium text-foreground">Restore</span>{' '}
-                    or <span className="font-medium text-foreground">Delete Permanently</span>.
-                  </li>
+                  {(['status', 'delete', 'deleted'] as const).map(item => (
+                    <li key={item}>
+                      <Trans t={t} i18nKey={`help.bulk.${item}`} components={HELP_TAGS} />
+                    </li>
+                  ))}
                 </ul>
               </li>
             </ul>
@@ -2552,21 +2558,22 @@ export default function ProductsPage() {
           <section>
             <h3 className="mb-2 flex items-center gap-2 font-medium">
               <FileText className="size-4 text-muted-foreground" />
-              CSV import / export
+              {t('help.csv.title')}
             </h3>
             <ol className="list-decimal space-y-2 pl-5 text-muted-foreground">
-              <li>Click <span className="font-medium text-foreground">Export</span> to get the current list.</li>
-              <li>Open the CSV in Excel or Google Sheets. <strong>Save as CSV UTF-8</strong>.</li>
-              <li>Edit the columns you want to change — leave others blank to preserve the saved value.</li>
-              <li>Click <span className="font-medium text-foreground">Import</span>, pick the file, hit Upload.</li>
-              <li>The result panel shows Created / Updated / Skipped + per-row issues.</li>
+              {(['step1', 'step2', 'step3', 'step4', 'step5'] as const).map(step => (
+                <li key={step}>
+                  <Trans t={t} i18nKey={`help.csv.${step}`} components={HELP_TAGS} />
+                </li>
+              ))}
             </ol>
             <p className="mt-2 text-xs text-muted-foreground">
-              Match key is <span className="font-mono">barcode</span>. Recognised columns:{' '}
-              <span className="font-mono">
-                name, product_type, status, purchase_price, sales_price, brand_id, product_link, image_url
-              </span>
-              . Empty cells on update are ignored (no overwriting with blanks).
+              <Trans
+                t={t}
+                i18nKey="help.csv.columns"
+                values={{ columns: CSV_COLUMNS }}
+                components={HELP_TAGS}
+              />
             </p>
           </section>
 
@@ -2574,8 +2581,7 @@ export default function ProductsPage() {
             <p className="flex items-start gap-2 text-xs">
               <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
               <span className="text-amber-900 dark:text-amber-200">
-                CSV import does <strong>not</strong> delete products and does <strong>not</strong>{' '}
-                recreate pack contents. Use the in-app dialogs for those.
+                <Trans t={t} i18nKey="help.csv.warning" components={HELP_TAGS} />
               </span>
             </p>
           </section>
@@ -2589,12 +2595,12 @@ export default function ProductsPage() {
           setImportOpen(open);
           if (!open) { setImportFile(null); setImportResult(null); }
         }}
-        title="Import products from CSV"
-        description="Upsert products by barcode. Existing rows are updated, new rows are created."
+        title={t('import.title')}
+        description={t('import.description')}
         className="sm:max-w-lg"
         footer={<>
           <Button variant="outline" onClick={() => setImportOpen(false)} className="flex-1 sm:flex-none">
-            {importResult ? 'Close' : 'Cancel'}
+            {importResult ? t('common:actions.close') : t('common:actions.cancel')}
           </Button>
           {!importResult && (
             <Button
@@ -2603,7 +2609,7 @@ export default function ProductsPage() {
               className="flex-1 sm:flex-none gap-1.5"
             >
               {importMut.isPending && <Loader2 className="size-4 animate-spin" />}
-              Upload
+              {t('common:actions.upload')}
             </Button>
           )}
         </>}
@@ -2611,23 +2617,22 @@ export default function ProductsPage() {
         <div className="space-y-4 py-2 text-sm">
           {/* Schema hint — the columns the backend recognises. */}
           <div className="rounded-md border bg-muted/30 p-3 text-xs">
-            <p className="font-medium text-foreground">CSV format</p>
+            <p className="font-medium text-foreground">{t('import.format')}</p>
             <p className="mt-1 text-muted-foreground">
-              UTF-8, header row required. <span className="font-medium text-foreground">barcode</span> is the
-              match key. Other recognised columns:
+              <Trans t={t} i18nKey="import.formatBody" components={HELP_TAGS} />
             </p>
             <p className="mt-1.5 font-mono text-[11px] text-muted-foreground break-all">
-              name, product_type, status, purchase_price, sales_price, brand_id, product_link, image_url
+              {CSV_COLUMNS}
             </p>
             <p className="mt-1.5 text-muted-foreground">
-              Tip: use <span className="font-medium text-foreground">Export</span> first to see the exact format the backend writes.
+              <Trans t={t} i18nKey="import.tip" components={HELP_TAGS} />
             </p>
           </div>
 
           {/* File picker — keep simple, native input gives drag/drop on macOS+Win. */}
           {!importResult && (
             <div className="space-y-2">
-              <Label className="text-sm">CSV file</Label>
+              <Label className="text-sm">{t('import.file')}</Label>
               <Input
                 type="file"
                 accept=".csv,text/csv"
@@ -2636,7 +2641,7 @@ export default function ProductsPage() {
               />
               {importFile && (
                 <p className="text-xs text-muted-foreground">
-                  {importFile.name} · {(importFile.size / 1024).toFixed(1)} KB
+                  {importFile.name} · {t('form.fileSize', { size: (importFile.size / 1024).toFixed(1) })}
                 </p>
               )}
             </div>
@@ -2648,17 +2653,17 @@ export default function ProductsPage() {
               <div className="grid grid-cols-3 gap-2">
                 <div className="rounded-md border bg-emerald-500/10 p-3 text-center">
                   <FileCheck2 className="mx-auto size-4 text-emerald-600" />
-                  <p className="mt-1 text-xs font-medium text-emerald-700">Created</p>
+                  <p className="mt-1 text-xs font-medium text-emerald-700">{t('import.created')}</p>
                   <p className="text-lg font-semibold text-emerald-700 tabular-nums">{importResult.created}</p>
                 </div>
                 <div className="rounded-md border bg-sky-500/10 p-3 text-center">
                   <RefreshCw className="mx-auto size-4 text-sky-600" />
-                  <p className="mt-1 text-xs font-medium text-sky-700">Updated</p>
+                  <p className="mt-1 text-xs font-medium text-sky-700">{t('import.updated')}</p>
                   <p className="text-lg font-semibold text-sky-700 tabular-nums">{importResult.updated}</p>
                 </div>
                 <div className="rounded-md border bg-amber-500/10 p-3 text-center">
                   <FileWarning className="mx-auto size-4 text-amber-600" />
-                  <p className="mt-1 text-xs font-medium text-amber-700">Skipped</p>
+                  <p className="mt-1 text-xs font-medium text-amber-700">{t('import.skipped')}</p>
                   <p className="text-lg font-semibold text-amber-700 tabular-nums">{importResult.skipped}</p>
                 </div>
               </div>
@@ -2666,13 +2671,13 @@ export default function ProductsPage() {
               {importResult.errors.length > 0 && (
                 <div className="space-y-1.5">
                   <p className="text-xs font-medium text-muted-foreground">
-                    Per-row issues ({importResult.errors.length})
+                    {t('import.issues', { value: importResult.errors.length })}
                   </p>
                   <div className="max-h-48 overflow-y-auto rounded-md border divide-y text-xs">
                     {importResult.errors.map((e, idx) => (
                       <div key={idx} className="flex items-start gap-2 p-2">
                         <Badge variant="secondary" className="shrink-0 tabular-nums">
-                          row {e.row}
+                          {t('import.row', { row: e.row })}
                         </Badge>
                         <span className="text-muted-foreground">{e.message}</span>
                       </div>
@@ -2685,49 +2690,53 @@ export default function ProductsPage() {
         </div>
       </ResponsiveSheet>
 
-      <ResponsiveSheet open={syncOpen} onOpenChange={setSyncOpen} title="WooCommerce Sync" description="Select a sales channel to sync products from." className="sm:max-w-md"
+      <ResponsiveSheet open={syncOpen} onOpenChange={setSyncOpen} title={t('sync.title')} description={t('sync.description')} className="sm:max-w-md"
         footer={<>
           <Button variant="outline" onClick={doPreview} disabled={!syncCh || previewMut.isPending} className="flex-1 sm:flex-none gap-1.5">
-            {previewMut.isPending && <Loader2 className="size-4 animate-spin" />} Preview
+            {previewMut.isPending && <Loader2 className="size-4 animate-spin" />} {t('sync.preview')}
           </Button>
           <Button onClick={doSync} disabled={!syncCh || syncMut.isPending} className="flex-1 sm:flex-none gap-1.5">
-            {syncMut.isPending && <Loader2 className="size-4 animate-spin" />} Sync All
+            {syncMut.isPending && <Loader2 className="size-4 animate-spin" />} {t('sync.syncAll')}
           </Button>
         </>}>
         <div className="py-4">
-          <Label className="text-sm mb-2 block">Sales Channel</Label>
+          <Label className="text-sm mb-2 block">{t('sync.salesChannel')}</Label>
           <Select value={syncCh} onValueChange={setSyncCh}>
-            <SelectTrigger><SelectValue placeholder="Select channel" /></SelectTrigger>
+            <SelectTrigger><SelectValue placeholder={t('sync.selectChannel')} /></SelectTrigger>
             <SelectContent>{wcCh.map(c => <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>)}</SelectContent>
           </Select>
         </div>
       </ResponsiveSheet>
 
       {/* WC Preview */}
-      <ResponsiveSheet open={prevOpen} onOpenChange={setPrevOpen} title="WooCommerce Preview"
-        description={`${prevData?.sales_channel_name} — ${prevData?.total_count} products (${prevData?.new_count} new)`} className="sm:max-w-2xl"
+      <ResponsiveSheet open={prevOpen} onOpenChange={setPrevOpen} title={t('preview.title')}
+        description={t('preview.description', {
+          channel: prevData?.sales_channel_name ?? '',
+          count: prevData?.total_count ?? 0,
+          newCount: prevData?.new_count ?? 0,
+        })} className="sm:max-w-2xl"
         footer={<>
-          <Button variant="outline" onClick={doSyncAllPrev} disabled={syncMut.isPending} className="flex-1 sm:flex-none">Sync All</Button>
-          <Button onClick={doSyncSel} disabled={!selWc.length || syncSelMut.isPending} className="flex-1 sm:flex-none">Sync ({selWc.length})</Button>
+          <Button variant="outline" onClick={doSyncAllPrev} disabled={syncMut.isPending} className="flex-1 sm:flex-none">{t('sync.syncAll')}</Button>
+          <Button onClick={doSyncSel} disabled={!selWc.length || syncSelMut.isPending} className="flex-1 sm:flex-none">{t('preview.syncSelected', { count: selWc.length })}</Button>
         </>}>
         <div className="space-y-3 py-2">
           <div className="flex gap-2 text-xs">
-            <Button size="sm" variant="outline" className="h-7" onClick={() => prevData && setSelWc(prevData.products.map(p => p.wc_id))}>Select All</Button>
-            <Button size="sm" variant="outline" className="h-7" onClick={() => setSelWc([])}>Clear</Button>
-            <span className="text-muted-foreground self-center ml-auto">{selWc.length} selected</span>
+            <Button size="sm" variant="outline" className="h-7" onClick={() => prevData && setSelWc(prevData.products.map(p => p.wc_id))}>{t('common:actions.selectAll')}</Button>
+            <Button size="sm" variant="outline" className="h-7" onClick={() => setSelWc([])}>{t('preview.clear')}</Button>
+            <span className="text-muted-foreground self-center ml-auto">{t('selection.count', { count: selWc.length })}</span>
           </div>
           <div className="border rounded-lg max-h-[45vh] overflow-y-auto divide-y">
             {prevData?.products.map(p => (
               <div key={p.wc_id} className="flex items-center gap-3 p-2.5 hover:bg-muted/50 transition-colors">
                 <Checkbox checked={selWc.includes(p.wc_id)} onCheckedChange={() => setSelWc(s => s.includes(p.wc_id) ? s.filter(x => x !== p.wc_id) : [...s, p.wc_id])} />
-                {p.image && <img src={p.image} alt="" className="size-9 rounded object-cover shrink-0" loading="lazy" />}
+                <Thumbnail src={p.image} width={36} className="size-9 rounded object-cover shrink-0" fallback={null} />
                 <div className="min-w-0 flex-1">
                   <p className="font-medium text-sm truncate">{p.name}</p>
-                  <p className="text-xs text-muted-foreground">{p.sku || 'No SKU'} · {p.price} TND</p>
+                  <p className="text-xs text-muted-foreground">{p.sku || t('preview.noSku')} · {p.price} TND</p>
                 </div>
                 {p.exists_locally
-                  ? <Badge variant="secondary" className="text-xs shrink-0"><Check className="size-3 mr-1" />Exists</Badge>
-                  : <Badge className="text-xs bg-green-600 shrink-0">New</Badge>}
+                  ? <Badge variant="secondary" className="text-xs shrink-0"><Check className="size-3 mr-1" />{t('preview.exists')}</Badge>
+                  : <Badge className="text-xs bg-green-600 shrink-0">{t('preview.new')}</Badge>}
               </div>
             ))}
           </div>

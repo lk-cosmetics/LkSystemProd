@@ -5,6 +5,7 @@ import type {
   ReactNode,
 } from 'react';
 import { Check } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import {
   DialogContent,
@@ -132,8 +133,9 @@ export function POSStepIndicator({
   current: number;
   steps: string[];
 }) {
+  const { t } = useTranslation('posUi');
   return (
-    <ol className="flex items-center" aria-label="Étapes de l'encaissement">
+    <ol className="flex items-center" aria-label={t('dialog.checkoutSteps')}>
       {steps.map((label, index) => {
         const number = index + 1;
         const active = number === current;

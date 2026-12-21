@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from django.db import transaction
 from django.utils import timezone
+from django.utils.translation import gettext as _
 
 from . import selectors
 from .logging_service import OrderLoggingService
@@ -136,7 +137,7 @@ class InvoiceService:
                 'company': None,
                 'year': timezone.localdate().year,
                 'next_invoice_number': None,
-                'detail': 'Select a company workspace to preview its next invoice number.',
+                'detail': _('Select a company workspace to preview its next invoice number.'),
             }
 
         return {
@@ -175,7 +176,7 @@ class InvoiceService:
         ).exclude(pk=order.pk).exists()
         if duplicate:
             raise InvoiceError(
-                {'invoice_number': ['This invoice number is already used by another order.']}
+                {'invoice_number': [_('This invoice number is already used by another order.')]}
             )
 
         defaults = InvoiceService._billed_party_defaults(order) if creating else {}
@@ -217,7 +218,7 @@ class InvoiceService:
         removed number; raises :class:`InvoiceError` when there's nothing to
         delete."""
         if not order.invoice_number:
-            raise InvoiceError({'detail': 'This order has no invoice to delete.'})
+            raise InvoiceError({'detail': _('This order has no invoice to delete.')})
 
         removed_number = order.invoice_number
         for field, value in _BLANK_INVOICE_FIELDS.items():

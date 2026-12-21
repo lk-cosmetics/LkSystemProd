@@ -11,6 +11,7 @@ from django.db import models, transaction
 from woocommerce import API as WooCommerceAPI
 
 from apps.sales_channels.models import SalesChannel
+from core.url_safety import UnsafeURLError, assert_safe_outbound_url
 from .exceptions import (
     WooCommerceAPIError,
     WooCommerceAuthError,
@@ -140,6 +141,15 @@ class BaseWooCommerceService(
             Configured WooCommerceAPI instance
         """
         if self._api is None:
+            # The store URL is user-configured: never let it make the server
+            # call an internal address (checked again here, DNS may change).
+            try:
+                assert_safe_outbound_url(self.sales_channel.wc_store_url)
+            except UnsafeURLError as exc:
+                raise WooCommerceConfigError(
+                    str(exc),
+                    details={'channel_id': self.sales_channel.id},
+                ) from exc
             self._api = WooCommerceAPI(
                 url=self.sales_channel.wc_store_url,
                 consumer_key=self.sales_channel.wc_consumer_key,

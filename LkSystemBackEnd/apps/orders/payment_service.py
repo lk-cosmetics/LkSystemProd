@@ -7,6 +7,8 @@ It is shared by direct POS sales and orders routed to a POS checkout.
 
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
+from django.utils.translation import gettext as _
+
 from apps.orders.models import Order
 
 
@@ -30,9 +32,9 @@ class POSPaymentService:
         try:
             amount = Decimal(str(value)).quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP)
         except (InvalidOperation, TypeError, ValueError) as exc:
-            raise POSPaymentError('Payment amounts must be valid numbers.') from exc
+            raise POSPaymentError(_('Payment amounts must be valid numbers.')) from exc
         if amount < 0:
-            raise POSPaymentError('Payment amounts cannot be negative.')
+            raise POSPaymentError(_('Payment amounts cannot be negative.'))
         return amount
 
     @classmethod
@@ -57,7 +59,7 @@ class POSPaymentService:
         }
         method = aliases.get(method, method)
         if method not in {cls.CASH, cls.CARD, cls.SPLIT, cls.BANK_TRANSFER}:
-            raise POSPaymentError('Unsupported payment method.')
+            raise POSPaymentError(_('Unsupported payment method.'))
 
         total = cls._money(order.total, default=Decimal('0.000'))
         cash = cls._money(cash_amount)
@@ -66,17 +68,17 @@ class POSPaymentService:
 
         if method == cls.CASH:
             if card not in (None, Decimal('0.000')):
-                raise POSPaymentError('Card amount must be zero for a cash payment.')
+                raise POSPaymentError(_('Card amount must be zero for a cash payment.'))
             cash = total
             received = total if received is None else received
             if received < total:
-                raise POSPaymentError('Amount received is lower than the order total.')
+                raise POSPaymentError(_('Amount received is lower than the order total.'))
             card = Decimal('0.000')
             change = received - total
 
         elif method == cls.CARD:
             if cash not in (None, Decimal('0.000')) or received not in (None, Decimal('0.000')):
-                raise POSPaymentError('Cash amounts must be zero for a card payment.')
+                raise POSPaymentError(_('Cash amounts must be zero for a card payment.'))
             cash = Decimal('0.000')
             card = total
             received = Decimal('0.000')
@@ -84,18 +86,18 @@ class POSPaymentService:
 
         elif method == cls.SPLIT:
             if cash is None and card is None:
-                raise POSPaymentError('Enter a cash or card amount for split payment.')
+                raise POSPaymentError(_('Enter a cash or card amount for split payment.'))
             if cash is None:
                 cash = total - card
             if card is None:
                 card = total - cash
             if cash <= 0 or card <= 0:
-                raise POSPaymentError('Split payment requires both cash and card amounts.')
+                raise POSPaymentError(_('Split payment requires both cash and card amounts.'))
             if (cash + card).quantize(MONEY_QUANTUM) != total:
-                raise POSPaymentError('Cash and card amounts must equal the order total.')
+                raise POSPaymentError(_('Cash and card amounts must equal the order total.'))
             received = cash if received is None else received
             if received < cash:
-                raise POSPaymentError('Cash received is lower than the cash portion.')
+                raise POSPaymentError(_('Cash received is lower than the cash portion.'))
             change = received - cash
 
         else:  # Legacy bank-transfer compatibility.

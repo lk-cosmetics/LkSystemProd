@@ -6,6 +6,8 @@
  * JPEG and keeps PDFs as they are.
  */
 import { useEffect, useRef, useState, type DragEvent } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Trans } from '@/i18n/Trans';
 import { Camera, Download, FileImage, FileText, Loader2, Paperclip, Trash2, Upload, X } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -20,6 +22,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import i18n from '@/i18n';
 import { cn } from '@/lib/utils';
 import {
   partnerApiError,
@@ -39,12 +42,13 @@ const isPdf = (file: File) => file.type === 'application/pdf' || /\.pdf$/i.test(
 
 /** A reason the file cannot be sent, or null when it can. */
 export function rejectReason(file: File): string | null {
-  if (/\.hei[cf]$/i.test(file.name) || /heic|heif/i.test(file.type)) {
-    return `${file.name}: HEIC photos are not supported. Save it as JPEG, or take the photo from the browser.`;
+  const name = file.name;
+  if (/\.hei[cf]$/i.test(name) || /heic|heif/i.test(file.type)) {
+    return i18n.t('partners:attachments.heic', { name });
   }
-  if (isPdf(file)) return file.size > MAX_PDF_BYTES ? `${file.name} is larger than 10 MB.` : null;
-  if (!IMAGE_TYPES.includes(file.type)) return `${file.name}: only photos (JPEG, PNG, WebP) and PDF files are accepted.`;
-  return file.size > MAX_IMAGE_BYTES ? `${file.name} is larger than 15 MB.` : null;
+  if (isPdf(file)) return file.size > MAX_PDF_BYTES ? i18n.t('partners:attachments.tooLarge', { name, size: 10 }) : null;
+  if (!IMAGE_TYPES.includes(file.type)) return i18n.t('partners:attachments.wrongType', { name });
+  return file.size > MAX_IMAGE_BYTES ? i18n.t('partners:attachments.tooLarge', { name, size: 15 }) : null;
 }
 
 /** Shrink a large photo to at most 2400 px on its long side, as JPEG. */
@@ -83,7 +87,7 @@ export async function uploadFiles(
       const ready = await shrinkPhoto(file);
       saved.push(await partnerService.uploadAttachment(target, ready, percent => onProgress?.(index, percent)));
     } catch (error) {
-      failed.push(partnerApiError(error, `${file.name} could not be uploaded.`));
+      failed.push(partnerApiError(error, i18n.t('partners:attachments.uploadFailed', { name: file.name })));
     }
   }
   return { saved, failed };
@@ -96,6 +100,7 @@ function FileGlyph({ type, className }: { type: string; className?: string }) {
 
 /** Opens a justificatif inside the app: the image, or the PDF in a frame. */
 function AttachmentViewer({ attachment, onClose }: { attachment: PartnerAttachment | null; onClose: () => void }) {
+  const { t } = useTranslation(['partners', 'common']);
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -126,12 +131,13 @@ function AttachmentViewer({ attachment, onClose }: { attachment: PartnerAttachme
         <DialogHeader className="pr-8">
           <DialogTitle className="truncate text-base">{attachment?.original_name}</DialogTitle>
           <DialogDescription>
-            {attachment && `${formatBytes(attachment.size)} · added ${dateLabel(attachment.created_at)}`}
-            {attachment?.uploaded_by_name ? ` by ${attachment.uploaded_by_name}` : ''}
+            {attachment && (attachment.uploaded_by_name
+              ? t('attachments.metaBy', { size: formatBytes(attachment.size), date: dateLabel(attachment.created_at), name: attachment.uploaded_by_name })
+              : t('attachments.meta', { size: formatBytes(attachment.size), date: dateLabel(attachment.created_at) }))}
           </DialogDescription>
         </DialogHeader>
         <div className="flex min-h-[50vh] flex-1 items-center justify-center overflow-hidden rounded-lg bg-muted/60">
-          {failed && <p className="text-sm text-muted-foreground">This file could not be opened.</p>}
+          {failed && <p className="text-sm text-muted-foreground">{t('attachments.openFailed')}</p>}
           {!failed && !url && <Loader2 className="size-6 animate-spin text-muted-foreground" />}
           {url && (isPdfFile
             ? <iframe src={url} title={attachment?.original_name} className="h-[70vh] w-full rounded-lg bg-white" />
@@ -142,7 +148,7 @@ function AttachmentViewer({ attachment, onClose }: { attachment: PartnerAttachme
             <Button asChild variant="outline" className="gap-2">
               <a href={url} download={attachment?.original_name}>
                 <Download className="size-4" />
-                Download
+                {t('common:actions.download')}
               </a>
             </Button>
           </div>
@@ -162,6 +168,7 @@ interface AttachmentsProps {
 }
 
 export function Attachments({ target, attachments, canEdit, onChange, compact = false }: AttachmentsProps) {
+  const { t } = useTranslation(['partners', 'common']);
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [uploads, setUploads] = useState<{ name: string; percent: number }[]>([]);
@@ -182,7 +189,9 @@ export function Attachments({ target, attachments, canEdit, onChange, compact = 
       else accepted.push(file);
     }
     if (accepted.length > room) {
-      toast.error(`At most ${MAX_ATTACHMENTS} files here. ${room > 0 ? `You can add ${room} more.` : 'Delete one first.'}`);
+      toast.error(room > 0
+        ? t('attachments.tooManyRoom', { max: MAX_ATTACHMENTS, room })
+        : t('attachments.tooManyFull', { max: MAX_ATTACHMENTS }));
       accepted.splice(Math.max(0, room));
     }
     if (accepted.length === 0) return;
@@ -193,7 +202,7 @@ export function Attachments({ target, attachments, canEdit, onChange, compact = 
     failed.forEach(message => toast.error(message));
     if (saved.length) {
       onChange([...attachments, ...saved]);
-      toast.success(saved.length === 1 ? 'Justificatif added.' : `${saved.length} justificatifs added.`);
+      toast.success(t('attachments.uploaded', { count: saved.length }));
     }
   };
 
@@ -209,10 +218,10 @@ export function Attachments({ target, attachments, canEdit, onChange, compact = 
     try {
       await partnerService.deleteAttachment(deleting.id);
       onChange(attachments.filter(item => item.id !== deleting.id));
-      toast.success('Justificatif deleted.');
+      toast.success(t('attachments.deleted'));
       setDeleting(null);
     } catch (error) {
-      toast.error(partnerApiError(error, 'Could not delete this file.'));
+      toast.error(partnerApiError(error, t('attachments.deleteFailed')));
     } finally {
       setBusyDelete(false);
     }
@@ -239,13 +248,13 @@ export function Attachments({ target, attachments, canEdit, onChange, compact = 
       <AlertDialog open={deleting !== null} onOpenChange={open => !open && !busyDelete && setDeleting(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete this justificatif?</AlertDialogTitle>
+            <AlertDialogTitle>{t('attachments.deleteTitle')}</AlertDialogTitle>
             <AlertDialogDescription>
-              {deleting?.original_name} is removed from LkSystem for good. The document itself does not change.
+              {t('attachments.deleteBody', { name: deleting?.original_name ?? '' })}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={busyDelete}>Keep it</AlertDialogCancel>
+            <AlertDialogCancel disabled={busyDelete}>{t('ui.keepIt')}</AlertDialogCancel>
             <AlertDialogAction
               className="bg-destructive text-white hover:bg-destructive/90"
               disabled={busyDelete}
@@ -254,7 +263,7 @@ export function Attachments({ target, attachments, canEdit, onChange, compact = 
                 void confirmDelete();
               }}
             >
-              Delete
+              {t('common:actions.delete')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -280,7 +289,7 @@ export function Attachments({ target, attachments, canEdit, onChange, compact = 
         {uploading && (
           <span className="inline-flex h-7 items-center gap-1.5 px-1 text-xs text-muted-foreground">
             <Loader2 className="size-3.5 animate-spin" />
-            Uploading…
+            {t('attachments.uploading')}
           </span>
         )}
         {canEdit && !uploading && room > 0 && (
@@ -292,7 +301,7 @@ export function Attachments({ target, attachments, canEdit, onChange, compact = 
             onClick={() => inputRef.current?.click()}
           >
             <Paperclip className="size-3.5" />
-            {attachments.length ? 'Add' : 'Attach justificatif'}
+            {attachments.length ? t('common:actions.add') : t('attachments.attach')}
           </Button>
         )}
         {picker}
@@ -314,7 +323,7 @@ export function Attachments({ target, attachments, canEdit, onChange, compact = 
                 <p className="truncate text-sm font-medium hover:underline hover:underline-offset-4">{item.original_name}</p>
                 <p className="truncate text-xs text-muted-foreground">
                   {formatBytes(item.size)}
-                  {item.original_size > item.size ? ` (compressed from ${formatBytes(item.original_size)})` : ''}
+                  {item.original_size > item.size ? ` ${t('attachments.compressedFrom', { size: formatBytes(item.original_size) })}` : ''}
                   {' · '}
                   {dateLabel(item.created_at)}
                   {item.uploaded_by_name ? ` · ${item.uploaded_by_name}` : ''}
@@ -326,7 +335,7 @@ export function Attachments({ target, attachments, canEdit, onChange, compact = 
                   size="icon"
                   variant="ghost"
                   className="size-8 shrink-0 text-muted-foreground hover:text-destructive"
-                  aria-label={`Delete ${item.original_name}`}
+                  aria-label={t('attachments.deleteFile', { name: item.original_name })}
                   onClick={() => setDeleting(item)}
                 >
                   <Trash2 className="size-4" />
@@ -361,24 +370,29 @@ export function Attachments({ target, attachments, canEdit, onChange, compact = 
         >
           <Button type="button" variant="outline" className="gap-2 sm:hidden" onClick={() => inputRef.current?.click()}>
             <Camera className="size-4" />
-            Take a photo or choose a file
+            {t('attachments.takePhoto')}
           </Button>
           <Upload className="mb-1 hidden size-5 text-muted-foreground sm:block" />
           <p className="hidden text-sm sm:block">
-            Drop a photo or a PDF here, or{' '}
-            <button
-              type="button"
-              className="font-medium underline underline-offset-4 hover:text-foreground"
-              onClick={() => inputRef.current?.click()}
-            >
-              choose a file
-            </button>
+            <Trans
+              t={t}
+              i18nKey="attachments.drop"
+              components={{
+                pick: (
+                  <button
+                    type="button"
+                    className="font-medium underline underline-offset-4 hover:text-foreground"
+                    onClick={() => inputRef.current?.click()}
+                  />
+                ),
+              }}
+            />
           </p>
-          <p className="text-xs text-muted-foreground">Photos are compressed automatically. PDF up to 10 MB.</p>
+          <p className="text-xs text-muted-foreground">{t('attachments.dropHint')}</p>
         </div>
       )}
       {!canEdit && attachments.length === 0 && (
-        <p className="text-sm text-muted-foreground">No justificatif.</p>
+        <p className="text-sm text-muted-foreground">{t('attachments.none')}</p>
       )}
       {picker}
       {dialogs}
@@ -388,6 +402,7 @@ export function Attachments({ target, attachments, canEdit, onChange, compact = 
 
 /** Files chosen before the document exists; they are uploaded right after the first save. */
 export function QueuedFiles({ files, onChange, label }: { files: File[]; onChange: (files: File[]) => void; label: string }) {
+  const { t } = useTranslation(['partners', 'common']);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const add = (list: FileList | null) => {
@@ -412,7 +427,7 @@ export function QueuedFiles({ files, onChange, label }: { files: File[]; onChang
             size="icon"
             variant="ghost"
             className="size-8 shrink-0"
-            aria-label={`Remove ${file.name}`}
+            aria-label={t('attachments.removeFile', { name: file.name })}
             onClick={() => onChange(files.filter((_, i) => i !== index))}
           >
             <X className="size-4" />

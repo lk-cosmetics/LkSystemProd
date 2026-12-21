@@ -1,3 +1,5 @@
+import i18n from '@/i18n';
+
 export type POSPaymentMethod = 'cash' | 'card' | 'split';
 
 const MILLIMES = 1000;
@@ -56,18 +58,18 @@ export function calculatePOSPayment(params: {
 
   let error: string | null = null;
   if (total <= 0) {
-    error = 'Le total doit être supérieur à zéro.';
+    error = i18n.t('posUi:payment.errors.totalNotPositive');
   } else if (params.method === 'cash' && received < total) {
-    error = 'Le montant reçu est inférieur au total.';
+    error = i18n.t('posUi:payment.errors.cashShort');
   } else if (params.method === 'split' && (cash <= 0 || card <= 0)) {
-    error = 'Saisissez une part en espèces et une part par carte.';
+    error = i18n.t('posUi:payment.errors.splitNeedsBoth');
   } else if (params.method === 'split' && paid !== total) {
     error =
       paid < total
-        ? 'Le paiement ne couvre pas encore le total.'
-        : 'La répartition dépasse le total.';
+        ? i18n.t('posUi:payment.errors.splitShort')
+        : i18n.t('posUi:payment.errors.splitOver');
   } else if (params.method === 'split' && received < cash) {
-    error = 'Le montant espèces reçu est inférieur à la part espèces.';
+    error = i18n.t('posUi:payment.errors.splitCashShort');
   }
 
   return {

@@ -16,9 +16,13 @@ import {
 import { Input } from '@/components/ui/input';
 import { useState, useEffect, FormEvent } from 'react';
 import { Link, useSearchParams, useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import { Trans } from '@/i18n/Trans';
 import { authService } from '@/services/auth.service';
+import i18n from '@/i18n';
 
 export default function ResetPasswordPage() {
+  const { t } = useTranslation('auth');
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const token = searchParams.get('token') || '';
@@ -37,9 +41,7 @@ export default function ResetPasswordPage() {
   useEffect(() => {
     const validateToken = async () => {
       if (!token || !emailFromUrl) {
-        setError(
-          'Invalid reset link. Please request a new password reset link.'
-        );
+        setError(i18n.t('auth:reset.missingLink'));
         setIsValidating(false);
         return;
       }
@@ -52,14 +54,11 @@ export default function ResetPasswordPage() {
         setTokenValid(result.valid);
         if (result.email) setUserEmail(result.email);
         if (!result.valid) {
-          setError(
-            result.message ||
-              'Invalid or expired reset token. Please request a new password reset link.'
-          );
+          setError(result.message || i18n.t('auth:reset.expiredLink'));
         }
       } catch (err) {
         const error = err as Error;
-        setError(error.message || 'Failed to validate token.');
+        setError(error.message || i18n.t('auth:reset.validateFailed'));
         setTokenValid(false);
       } finally {
         setIsValidating(false);
@@ -75,19 +74,19 @@ export default function ResetPasswordPage() {
 
     // Validate passwords match
     if (password !== confirmPassword) {
-      setError('Passwords do not match.');
+      setError(t('password.mismatch'));
       return;
     }
 
     // Validate password strength
     if (password.length < 8) {
-      setError('Password must be at least 8 characters long.');
+      setError(t('password.tooShort'));
       return;
     }
 
     // Check if password is not entirely numeric
     if (/^\d+$/.test(password)) {
-      setError('Password cannot be entirely numeric.');
+      setError(t('password.numeric'));
       return;
     }
 
@@ -100,9 +99,7 @@ export default function ResetPasswordPage() {
       'admin123',
     ];
     if (commonPasswords.includes(password.toLowerCase())) {
-      setError(
-        'This password is too common. Please choose a stronger password.'
-      );
+      setError(t('password.tooCommon'));
       return;
     }
 
@@ -118,7 +115,7 @@ export default function ResetPasswordPage() {
       setSuccess(true);
     } catch (err) {
       const error = err as Error;
-      setError(error.message || 'Failed to reset password. Please try again.');
+      setError(error.message || t('errors.resetFailed'));
     } finally {
       setIsLoading(false);
     }
@@ -131,10 +128,8 @@ export default function ResetPasswordPage() {
         <div className="w-full max-w-sm">
           <Card>
             <CardHeader>
-              <CardTitle>Validating reset link...</CardTitle>
-              <CardDescription>
-                Please wait while we verify your password reset link
-              </CardDescription>
+              <CardTitle>{t('reset.validatingTitle')}</CardTitle>
+              <CardDescription>{t('reset.validatingDescription')}</CardDescription>
             </CardHeader>
             <CardContent>
               <div className="flex justify-center py-8">
@@ -154,23 +149,23 @@ export default function ResetPasswordPage() {
         <div className="w-full max-w-sm">
           <Card>
             <CardHeader>
-              <CardTitle>Invalid reset link</CardTitle>
+              <CardTitle>{t('reset.invalidTitle')}</CardTitle>
               <CardDescription>
-                {error || 'This password reset link is invalid or has expired.'}
+                {error || t('reset.invalidFallback')}
               </CardDescription>
             </CardHeader>
             <CardContent>
               <div className="flex flex-col gap-4">
                 <p className="text-sm text-muted-foreground">
-                  Password reset links expire after 1 hour for security reasons.
+                  {t('reset.expiryNote')}
                 </p>
                 <div className="flex flex-col gap-2">
                   <Link to="/forgot-password">
-                    <Button className="w-full">Request new reset link</Button>
+                    <Button className="w-full">{t('reset.requestNew')}</Button>
                   </Link>
                   <Link to="/login">
                     <Button variant="ghost" className="w-full">
-                      Back to login
+                      {t('links.backToLogin')}
                     </Button>
                   </Link>
                 </div>
@@ -189,18 +184,16 @@ export default function ResetPasswordPage() {
         <div className="w-full max-w-sm">
           <Card>
             <CardHeader>
-              <CardTitle>Password reset successful!</CardTitle>
-              <CardDescription>
-                Your password has been changed successfully
-              </CardDescription>
+              <CardTitle>{t('reset.successTitle')}</CardTitle>
+              <CardDescription>{t('reset.successDescription')}</CardDescription>
             </CardHeader>
             <CardContent>
               <div className="flex flex-col gap-4">
                 <p className="text-sm text-muted-foreground">
-                  You can now log in with your new password.
+                  {t('reset.successBody')}
                 </p>
                 <Button onClick={() => navigate('/login')} className="w-full">
-                  Go to login
+                  {t('links.goToLogin')}
                 </Button>
               </div>
             </CardContent>
@@ -217,14 +210,17 @@ export default function ResetPasswordPage() {
         <div className={cn('flex flex-col gap-6')}>
           <Card>
             <CardHeader>
-              <CardTitle>Reset your password</CardTitle>
+              <CardTitle>{t('reset.title')}</CardTitle>
               <CardDescription>
                 {userEmail ? (
-                  <>
-                    Enter a new password for <strong>{userEmail}</strong>
-                  </>
+                  <Trans
+                    t={t}
+                    i18nKey="reset.descriptionFor"
+                    values={{ email: userEmail }}
+                    components={{ b: <strong /> }}
+                  />
                 ) : (
-                  'Enter your new password below'
+                  t('reset.description')
                 )}
               </CardDescription>
             </CardHeader>
@@ -240,11 +236,11 @@ export default function ResetPasswordPage() {
                   )}
 
                   <Field>
-                    <FieldLabel htmlFor="password">New password</FieldLabel>
+                    <FieldLabel htmlFor="password">{t('reset.newPassword')}</FieldLabel>
                     <Input
                       id="password"
                       type="password"
-                      placeholder="Enter your new password"
+                      placeholder={t('reset.newPasswordPlaceholder')}
                       required
                       value={password}
                       onChange={e => setPassword(e.target.value)}
@@ -252,18 +248,18 @@ export default function ResetPasswordPage() {
                       minLength={8}
                     />
                     <FieldDescription>
-                      Min 8 characters, not all numbers, include letters
+                      {t('reset.rules')}
                     </FieldDescription>
                   </Field>
 
                   <Field>
                     <FieldLabel htmlFor="confirmPassword">
-                      Confirm password
+                      {t('reset.confirmPassword')}
                     </FieldLabel>
                     <Input
                       id="confirmPassword"
                       type="password"
-                      placeholder="Confirm your new password"
+                      placeholder={t('reset.confirmPlaceholder')}
                       required
                       value={confirmPassword}
                       onChange={e => setConfirmPassword(e.target.value)}
@@ -278,14 +274,14 @@ export default function ResetPasswordPage() {
                       disabled={isLoading}
                       className="w-full"
                     >
-                      {isLoading ? 'Resetting password...' : 'Reset password'}
+                      {isLoading ? t('reset.submitting') : t('reset.submit')}
                     </Button>
                     <div className="text-center mt-4">
                       <Link
                         to="/login"
                         className="text-sm underline-offset-4 hover:underline"
                       >
-                        Back to login
+                        {t('links.backToLogin')}
                       </Link>
                     </div>
                   </Field>

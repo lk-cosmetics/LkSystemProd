@@ -6,6 +6,42 @@
 import { apiClient } from './axios';
 import type { Company, CompanyListItem, CreateCompanyRequest, PaginatedResponse } from '@/types';
 import { AUTH_CONFIG } from '@/utils/constants';
+import i18n from '@/i18n';
+
+/** Company API field → key of its label in the `companies` namespace. */
+const COMPANY_FIELD_LABEL_KEYS = {
+  name: 'fields.name',
+  legal_name: 'fields.legalName',
+  abbreviation: 'fields.abbreviation',
+  email: 'fields.email',
+  phone: 'fields.phone',
+  city: 'fields.city',
+  address: 'fields.address',
+  matricule_fiscale: 'fields.matriculeFiscale',
+  registre_commerce: 'fields.registreCommerce',
+  activity_code: 'fields.activityCode',
+  bank_name: 'fields.bankName',
+  rib: 'fields.rib',
+  logo: 'fields.logo',
+  invoice_footer: 'fields.invoiceFooter',
+  is_active: 'fields.status',
+} as const;
+
+/**
+ * Label of a company field named in an API validation error, in the interface
+ * language (`matricule_fiscale` → "Matricule fiscal"). A field without a label
+ * falls back to its humanized name (`some_field` → "Some Field").
+ */
+export function companyFieldLabel(field: string): string {
+  if (Object.prototype.hasOwnProperty.call(COMPANY_FIELD_LABEL_KEYS, field)) {
+    const key = COMPANY_FIELD_LABEL_KEYS[field as keyof typeof COMPANY_FIELD_LABEL_KEYS];
+    return i18n.t(`companies:${key}`);
+  }
+  return field
+    .split('_')
+    .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ');
+}
 
 /**
  * Normalize a list-level company object (only fields from CompanyListSerializer).

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Check, Loader2, Pencil, Printer, X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import {
   Dialog,
   DialogContent,
@@ -56,7 +57,8 @@ const formFromInvoice = (data: InvoiceData | null): InvoiceFormState => ({
 /**
  * On-screen invoice preview + a Print button (browser Print / Save-as-PDF).
  * Used by the order pages; the POS reuses the same {@link InvoiceDocument} via
- * its own print flow.
+ * its own print flow. The dialog follows the interface language; the invoice
+ * document itself is always French (it is the printed document).
  */
 export function InvoicePreviewDialog({
   open,
@@ -65,6 +67,7 @@ export function InvoicePreviewDialog({
   canEditInvoice = false,
   onSaveInvoice,
 }: Props) {
+  const { t } = useTranslation(['invoices', 'common']);
   const [editingInvoice, setEditingInvoice] = useState(false);
   const [form, setForm] = useState<InvoiceFormState>(() => formFromInvoice(data));
   const [savingInvoice, setSavingInvoice] = useState(false);
@@ -90,11 +93,11 @@ export function InvoicePreviewDialog({
   const saveInvoice = async () => {
     const normalized = form.invoice_number.trim();
     if (!/^\d{4}\/\d+$/.test(normalized)) {
-      setFormError('Use the invoice number format 2026/001.');
+      setFormError(t('preview.errors.numberFormat'));
       return;
     }
     if (!form.invoice_date) {
-      setFormError('Invoice date is required.');
+      setFormError(t('preview.errors.dateRequired'));
       return;
     }
     if (!onSaveInvoice) return;
@@ -121,7 +124,7 @@ export function InvoicePreviewDialog({
         : undefined;
       setFormError(
         (Array.isArray(firstFieldError) ? firstFieldError[0] : firstFieldError)
-        || 'Could not update the invoice.',
+        || t('preview.errors.saveFailed'),
       );
     } finally {
       setSavingInvoice(false);
@@ -142,7 +145,9 @@ export function InvoicePreviewDialog({
         <DialogHeader className="sticky top-0 z-10 flex-row items-center justify-between gap-3 space-y-0 border-b bg-background px-5 py-3">
           <div className="flex min-w-0 items-center gap-2">
             <DialogTitle className="truncate text-base">
-              Facture {data?.invoiceNumber ? `#${data.invoiceNumber}` : ''}
+              {data?.invoiceNumber
+                ? t('preview.titleWithNumber', { number: data.invoiceNumber })
+                : t('preview.title')}
             </DialogTitle>
             {canEditInvoice && data && onSaveInvoice && !editingInvoice && (
               <Button
@@ -152,16 +157,16 @@ export function InvoicePreviewDialog({
                 onClick={() => setEditingInvoice(true)}
               >
                 <Pencil className="size-3.5" />
-                Edit
+                {t('common:actions.edit')}
               </Button>
             )}
           </div>
           <div className="flex items-center gap-2">
             <Button size="sm" onClick={() => printInvoice()} disabled={!data} className="gap-1.5">
-              <Printer className="size-4" /> Imprimer
+              <Printer className="size-4" /> {t('common:actions.print')}
             </Button>
             <Button size="sm" variant="outline" onClick={() => onOpenChange(false)} className="gap-1.5">
-              <X className="size-4" /> Fermer
+              <X className="size-4" /> {t('common:actions.close')}
             </Button>
           </div>
         </DialogHeader>
@@ -170,7 +175,7 @@ export function InvoicePreviewDialog({
           <div className="border-b bg-background p-4 sm:p-5">
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <div className="space-y-1.5">
-                <Label htmlFor="invoice-number">Invoice number</Label>
+                <Label htmlFor="invoice-number">{t('preview.number')}</Label>
                 <Input
                   id="invoice-number"
                   value={form.invoice_number}
@@ -179,7 +184,7 @@ export function InvoicePreviewDialog({
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="invoice-date">Invoice date</Label>
+                <Label htmlFor="invoice-date">{t('preview.date')}</Label>
                 <Input
                   id="invoice-date"
                   type="date"
@@ -188,7 +193,7 @@ export function InvoicePreviewDialog({
                 />
               </div>
               <div className="space-y-1.5">
-                <Label>Client type</Label>
+                <Label>{t('preview.clientType')}</Label>
                 <Select
                   value={form.invoice_client_type}
                   onValueChange={value => updateField(
@@ -198,13 +203,13 @@ export function InvoicePreviewDialog({
                 >
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="PERSON">Person</SelectItem>
-                    <SelectItem value="COMPANY">Company</SelectItem>
+                    <SelectItem value="PERSON">{t('preview.person')}</SelectItem>
+                    <SelectItem value="COMPANY">{t('preview.company')}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
               <div className="space-y-1.5 sm:col-span-2">
-                <Label htmlFor="invoice-client-name">Client name</Label>
+                <Label htmlFor="invoice-client-name">{t('preview.clientName')}</Label>
                 <Input
                   id="invoice-client-name"
                   value={form.invoice_client_name}
@@ -212,7 +217,7 @@ export function InvoicePreviewDialog({
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="invoice-client-phone">Phone</Label>
+                <Label htmlFor="invoice-client-phone">{t('common:fields.phone')}</Label>
                 <Input
                   id="invoice-client-phone"
                   value={form.invoice_client_phone}
@@ -220,7 +225,7 @@ export function InvoicePreviewDialog({
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="invoice-client-email">Email</Label>
+                <Label htmlFor="invoice-client-email">{t('common:fields.email')}</Label>
                 <Input
                   id="invoice-client-email"
                   type="email"
@@ -229,7 +234,7 @@ export function InvoicePreviewDialog({
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="invoice-client-city">City</Label>
+                <Label htmlFor="invoice-client-city">{t('common:fields.city')}</Label>
                 <Input
                   id="invoice-client-city"
                   value={form.invoice_client_city}
@@ -237,7 +242,7 @@ export function InvoicePreviewDialog({
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="invoice-client-mf">Matricule fiscale</Label>
+                <Label htmlFor="invoice-client-mf">{t('preview.matriculeFiscale')}</Label>
                 <Input
                   id="invoice-client-mf"
                   value={form.invoice_client_matricule_fiscale}
@@ -249,7 +254,7 @@ export function InvoicePreviewDialog({
                 />
               </div>
               <div className="space-y-1.5 sm:col-span-2 lg:col-span-3">
-                <Label htmlFor="invoice-client-address">Address</Label>
+                <Label htmlFor="invoice-client-address">{t('common:fields.address')}</Label>
                 <Input
                   id="invoice-client-address"
                   value={form.invoice_client_address}
@@ -268,13 +273,13 @@ export function InvoicePreviewDialog({
                 }}
                 disabled={savingInvoice}
               >
-                Cancel
+                {t('common:actions.cancel')}
               </Button>
               <Button onClick={saveInvoice} disabled={savingInvoice} className="gap-1.5">
                 {savingInvoice
                   ? <Loader2 className="size-4 animate-spin" />
                   : <Check className="size-4" />}
-                Save invoice
+                {t('preview.save')}
               </Button>
             </div>
           </div>

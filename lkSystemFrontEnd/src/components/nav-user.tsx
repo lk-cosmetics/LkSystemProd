@@ -10,6 +10,7 @@ import {
   IconSwitchHorizontal,
 } from '@tabler/icons-react';
 import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
@@ -33,6 +34,7 @@ import {
   useSidebar,
 } from '@/components/ui/sidebar';
 import { getMediaUrl } from '@/utils/helpers';
+import { LanguageSubMenu } from '@/components/LanguageMenu';
 import { useAuthStore } from '@/store/authStore';
 import { hasPermission, isPlatformAdmin } from '@/hooks/useAuth';
 import {
@@ -53,6 +55,7 @@ export function NavUser({
     avatar: string;
   };
 }) {
+  const { t } = useTranslation();
   const { isMobile } = useSidebar();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -103,12 +106,14 @@ export function NavUser({
       // Purge every cached query so no previous-workspace data lingers.
       await queryClient.cancelQueries();
       queryClient.clear();
-      toast.success('Workspace switched');
+      const target = workspaces.find(w => w.id === companyId);
+      const name = brandId ? target?.brands.find(b => b.id === brandId)?.name : target?.name;
+      toast.success(t('userMenu.switched', { name: name ?? '' }));
       // Land on the dashboard of the new workspace.
       navigate('/dashboard');
     } catch (err) {
       toast.error(
-        err instanceof Error ? err.message : 'Failed to switch workspace',
+        err instanceof Error ? err.message : t('userMenu.switchFailed'),
       );
     } finally {
       setSwitching(false);
@@ -185,15 +190,15 @@ export function NavUser({
               <DropdownMenuSub>
                 <DropdownMenuSubTrigger disabled={switching}>
                   <IconSwitchHorizontal className="mr-2 size-4" />
-                  Switch workspace
+                  {t('userMenu.switchWorkspace')}
                 </DropdownMenuSubTrigger>
                 <DropdownMenuSubContent className="min-w-64 max-h-96 overflow-y-auto">
                   {loadingWs && (
-                    <DropdownMenuItem disabled>Loading…</DropdownMenuItem>
+                    <DropdownMenuItem disabled>{t('userMenu.loadingWorkspaces')}</DropdownMenuItem>
                   )}
                   {!loadingWs && workspaces.length === 0 && (
                     <DropdownMenuItem disabled>
-                      No other workspace
+                      {t('userMenu.noWorkspaces')}
                     </DropdownMenuItem>
                   )}
                   {!loadingWs &&
@@ -250,23 +255,24 @@ export function NavUser({
             <DropdownMenuGroup>
               <DropdownMenuItem onClick={() => navigate('/dashboard/settings')}>
                 <IconUserCircle />
-                Account
+                {t('userMenu.account')}
               </DropdownMenuItem>
+              <LanguageSubMenu />
               <DropdownMenuItem disabled>
                 <IconCreditCard />
-                Billing
+                {t('userMenu.billing')}
               </DropdownMenuItem>
               <DropdownMenuItem
                 onClick={() => navigate('/dashboard/notifications')}
               >
                 <IconNotification />
-                Notifications
+                {t('userMenu.notifications')}
               </DropdownMenuItem>
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
             <DropdownMenuItem onClick={handleLogout}>
               <IconLogout />
-              Log out
+              {t('userMenu.logout')}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

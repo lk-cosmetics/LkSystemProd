@@ -79,7 +79,7 @@ import { API_CONFIG } from '@/utils/constants';
 import { formatDate } from '@/utils/helpers';
 
 // ✅ Barrel exports for organized imports
-import { Toast, ToastContainer } from '@/components/ui';
+import { Switch, Textarea } from '@/components/ui';
 import { ErrorBoundary } from '@/components';
 
 // ❌ Instead of messy relative imports
@@ -185,9 +185,7 @@ template-react-ts/
 │   │   ├── router.tsx     # Application routing configuration
 │   │   └── index.ts       # App exports
 │   ├── 📁 components/     # Reusable components organized by type
-│   │   ├── 📁 ui/         # Basic UI components
-│   │   │   ├── Toast.tsx
-│   │   │   ├── ToastContainer.tsx
+│   │   ├── 📁 ui/         # Basic UI components (shadcn/ui)
 │   │   │   └── index.ts
 │   │   ├── 📁 layout/     # Layout-specific components
 │   │   │   ├── Layout.tsx
@@ -195,8 +193,6 @@ template-react-ts/
 │   │   │   └── index.ts
 │   │   ├── ErrorBoundary.tsx # Global error boundary
 │   │   └── index.ts       # Component exports
-│   ├── 📁 contexts/       # React contexts
-│   │   └── ToastContext.tsx
 │   ├── 📁 features/       # Feature-based modules (self-contained)
 │   │   └── README.md      # Feature architecture documentation
 │   ├── 📁 hooks/          # Custom React hooks
@@ -414,19 +410,17 @@ Complete server state management with TanStack Query:
 // app/providers.tsx
 import { QueryClientProvider } from '@tanstack/react-query';
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
-import { ToastProvider } from '@/contexts/ToastContext';
-import ToastContainer from '@/components/ui/ToastContainer';
+import { Toaster } from 'sonner';
 import { queryClient } from '@/lib/query-client';
 
+// Notifications: call `toast.success(...)` / `toast.error(...)` from 'sonner'.
 export function AppProviders({ children }: { children: React.ReactNode }) {
   return (
-    <ToastProvider>
-      <QueryClientProvider client={queryClient}>
-        {children}
-        <ReactQueryDevtools initialIsOpen={false} />
-        <ToastContainer />
-      </QueryClientProvider>
-    </ToastProvider>
+    <QueryClientProvider client={queryClient}>
+      {children}
+      <ReactQueryDevtools initialIsOpen={false} />
+      <Toaster position="top-right" richColors closeButton />
+    </QueryClientProvider>
   );
 }
 ```

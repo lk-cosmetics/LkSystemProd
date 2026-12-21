@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from django.db import transaction
 from django.utils import timezone
+from django.utils.translation import gettext as _
 
 from apps.orders.logging_service import OrderLoggingService
 from apps.orders.models import Order, OrderLog
@@ -62,8 +63,12 @@ class OrderStatusService:
             return
         allowed = sorted(cls.ALLOWED_TRANSITIONS.get(old, set()))
         raise TransitionError(
-            f'Invalid order status transition: {old} → {new}. '
-            f'Allowed from {old}: {allowed or "(none — terminal status)"}.'
+            _('Invalid order status transition: %(old)s → %(new)s. '
+              'Allowed from %(old)s: %(allowed)s.') % {
+                'old': f'{old}',
+                'new': f'{new}',
+                'allowed': allowed or _('(none — terminal status)'),
+            }
         )
 
     # ── The write path ────────────────────────────────────────────────────────

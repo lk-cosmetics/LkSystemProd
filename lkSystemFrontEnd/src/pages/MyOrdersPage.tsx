@@ -21,6 +21,7 @@ import {
   ArrowUpDown, Ban, CheckCircle, ChevronLeft, ChevronRight, ClipboardList, Loader2, Phone,
   RefreshCw, Search, Star, Store, Truck, X,
 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 
 import { Badge } from '@/components/ui/badge';
@@ -44,11 +45,14 @@ import { orderService, type BulkOrderAction } from '@/services/order.service';
 import { salesChannelService } from '@/services/salesChannel.service';
 import { useAuthStore } from '@/store/authStore';
 import { hasPermission } from '@/hooks/useAuth';
+import i18n from '@/i18n';
+import { formatDate } from '@/i18n/format';
 import type { OrderListItem, SalesChannel } from '@/types';
 import {
   OPEN_ORDER_STATUS_FILTER,
   ORDERING_PRESETS,
   PRIORITY_QUEUE_ORDERING,
+  bulkResultMessage,
   isAbortError,
   isInvalidPageError,
   nextActionFor,
@@ -63,20 +67,21 @@ import {
   OrderDetailController, type OrderDetailControllerHandle,
 } from './components/OrderDetailController';
 
-const OPEN_FILTERS: Array<{ value: string; label: string }> = [
-  { value: 'new', label: 'New' },
-  { value: 'not_answered', label: 'No answer' },
-  { value: 'delayed', label: 'Delayed' },
-  { value: 'confirmed', label: 'Confirmed' },
-  { value: 'packaging', label: 'Packaging' },
-];
+// Status chips: labels are translation keys, translated at render.
+const OPEN_FILTERS = [
+  { value: 'new', label: 'tabs.new' },
+  { value: 'not_answered', label: 'tabs.notAnswered' },
+  { value: 'delayed', label: 'tabs.delayed' },
+  { value: 'confirmed', label: 'tabs.confirmed' },
+  { value: 'packaging', label: 'tabs.packaging' },
+] as const;
 
-const FINISHED_FILTERS: Array<{ value: string; label: string }> = [
-  { value: 'done', label: 'Done' },
-  { value: 'returned', label: 'Returned' },
-  { value: 'canceled', label: 'Canceled' },
-];
-const FINISHED_VALUES = new Set(FINISHED_FILTERS.map(f => f.value));
+const FINISHED_FILTERS = [
+  { value: 'done', label: 'tabs.done' },
+  { value: 'returned', label: 'tabs.returned' },
+  { value: 'canceled', label: 'tabs.canceled' },
+] as const;
+const FINISHED_VALUES = new Set<string>(FINISHED_FILTERS.map(f => f.value));
 
 const PAGE_SIZE = 20;
 const SEARCH_DEBOUNCE_MS = 300;
@@ -87,20 +92,20 @@ function fmtCurrency(currency: string, value: string | number) {
 }
 
 function fmtDate(iso: string | null, withYear = true) {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleDateString(undefined, withYear
+  return formatDate(iso, withYear
     ? { day: 'numeric', month: 'short', year: 'numeric' }
     : { day: 'numeric', month: 'short' });
 }
 
 /** "Call back 12 Dec" for delayed orders, otherwise null. */
 function callBackLabel(order: OrderListItem) {
-  return order.status === 'delayed' && order.delay_date ? `Call back ${fmtDate(order.delay_date, false)}` : null;
+  return order.status === 'delayed' && order.delay_date
+    ? i18n.t('orders:callBack', { date: fmtDate(order.delay_date, false) })
+    : null;
 }
 
 export default function MyOrdersPage() {
+  const { t } = useTranslation(['orders', 'common']);
   const user = useAuthStore(s => s.user);
   const [orders, setOrders] = useState<OrderListItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -133,12 +138,12 @@ export default function MyOrdersPage() {
   const canBulk = canSendToPos || canSendToDelivery || canCancelOrders;
 
   const totalPages = Math.max(1, Math.ceil(totalOrders / PAGE_SIZE));
-  const statusFilters = includeFinished ? [...OPEN_FILTERS, ...FINISHED_FILTERS] : OPEN_FILTERS;
+  const statusFilters = includeFinished ? [...OPEN_FILTERS, ...FINISHED_FILTERS] : [...OPEN_FILTERS];
 
   // Debounce the search box.
   useEffect(() => {
-    const t = window.setTimeout(() => setSearch(searchInput.trim()), SEARCH_DEBOUNCE_MS);
-    return () => window.clearTimeout(t);
+    const timer = window.setTimeout(() => setSearch(searchInput.trim()), SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
   }, [searchInput]);
 
   // Any filter/search/sort change goes back to page 1 and drops the selection —
@@ -193,14 +198,14 @@ export default function MyOrdersPage() {
         return;
       }
       console.error('Failed to load my orders', err);
-      setLoadError('Your orders could not be loaded.');
+      setLoadError(t('myOrders.loadFailed'));
     } finally {
       if (seq === requestSeqRef.current) {
         setLoading(false);
         setRefreshing(false);
       }
     }
-  }, [statusFilter, includeFinished, ordering, search, currentPage]);
+  }, [statusFilter, includeFinished, ordering, search, currentPage, t]);
 
   useEffect(() => { void fetchOrders(); }, [fetchOrders]);
   useEffect(() => () => abortRef.current?.abort(), []);
@@ -274,30 +279,28 @@ export default function MyOrdersPage() {
     action: BulkOrderAction,
     ids: number[],
     options: { pos_sales_channel?: number; reason?: string } | undefined,
-    verbPast: string,
   ) => {
     if (ids.length === 0 || bulkBusy) return;
     setBulkBusy(true);
     try {
       const res = await orderService.bulkAction(action, ids, options);
-      const { succeeded, failed, total } = res.summary;
       clearSelection();
       refreshList();
-      if (failed === 0) {
-        toast.success(`${verbPast} ${succeeded} order${succeeded !== 1 ? 's' : ''}.`);
+      const result = bulkResultMessage(action, res);
+      if (result.ok) {
+        toast.success(result.message);
       } else {
-        const firstErr = res.results.find(r => !r.ok && r.error)?.error;
-        toast.warning(`${verbPast} ${succeeded} of ${total}. ${failed} skipped${firstErr ? `, e.g. "${firstErr}"` : ''}.`, { duration: 10000 });
+        toast.warning(result.message, { duration: 10000 });
       }
     } catch {
-      toast.error('Bulk action failed.');
+      toast.error(t('bulk.failed'));
     } finally {
       setBulkBusy(false);
     }
   };
 
   const handleBulkDelivery = () =>
-    runBulk('submit_delivery', deliveryEligibleIds, undefined, 'Sent to delivery');
+    runBulk('submit_delivery', deliveryEligibleIds, undefined);
 
   const openBulkPos = async () => {
     setBulkPosChannel('');
@@ -317,11 +320,11 @@ export default function MyOrdersPage() {
   };
   const handleBulkPos = async () => {
     if (!bulkPosChannel) return;
-    await runBulk('send_to_pos', posEligibleIds, { pos_sales_channel: Number(bulkPosChannel) }, 'Sent to POS');
+    await runBulk('send_to_pos', posEligibleIds, { pos_sales_channel: Number(bulkPosChannel) });
     setBulkPosOpen(false);
   };
   const handleBulkCancel = async () => {
-    await runBulk('cancel', Array.from(selectedIds), { reason: bulkReason.trim() || undefined }, 'Cancelled');
+    await runBulk('cancel', Array.from(selectedIds), { reason: bulkReason.trim() || undefined });
     setBulkCancelOpen(false);
     setBulkReason('');
   };
@@ -340,9 +343,9 @@ export default function MyOrdersPage() {
             <ClipboardList className="size-5" />
           </span>
           <div className="min-w-0">
-            <h1 className="text-lg font-bold sm:text-xl">My Orders</h1>
+            <h1 className="text-lg font-bold sm:text-xl">{t('myOrders.title')}</h1>
             <p className="truncate text-sm text-muted-foreground">
-              Orders assigned to {user?.full_name || 'you'}
+              {user?.full_name ? t('myOrders.subtitle', { name: user.full_name }) : t('myOrders.subtitleYou')}
             </p>
           </div>
         </div>
@@ -353,19 +356,19 @@ export default function MyOrdersPage() {
                 ? 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
                 : 'bg-amber-500/10 text-amber-800 dark:text-amber-300'
             }`}
-            title={wsConnected ? 'Connected: changes appear instantly' : 'Reconnecting: the list still refreshes every few seconds'}
+            title={wsConnected ? t('live.connectedChanges') : t('live.reconnecting')}
           >
             <span className={`size-1.5 rounded-full ${wsConnected ? 'bg-emerald-500' : 'bg-amber-500'}`} />
-            {wsConnected ? 'Live' : 'Auto'}
+            {wsConnected ? t('live.live') : t('live.auto')}
           </span>
           <Button
             variant="outline" size="sm" className="gap-1.5"
             onClick={() => { void fetchOrders(); }}
             disabled={loading || refreshing}
-            aria-label="Refresh"
+            aria-label={t('common:actions.refresh')}
           >
             <RefreshCw className={`size-4 ${loading || refreshing ? 'animate-spin' : ''}`} />
-            <span className="hidden sm:inline">Refresh</span>
+            <span className="hidden sm:inline">{t('common:actions.refresh')}</span>
           </Button>
         </div>
       </div>
@@ -377,22 +380,22 @@ export default function MyOrdersPage() {
           <Input
             value={searchInput}
             onChange={e => setSearchInput(e.target.value)}
-            placeholder="Search order #, name, phone or address…"
+            placeholder={t('list.searchPlaceholder')}
             className="h-10 pl-9 pr-9"
-            aria-label="Search my orders"
+            aria-label={t('myOrders.searchAria')}
           />
           {searchInput && (
             <Button
               type="button" variant="ghost" size="icon"
               className="absolute right-1 top-1/2 size-8 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-              onClick={() => { setSearchInput(''); setSearch(''); }} aria-label="Clear search"
+              onClick={() => { setSearchInput(''); setSearch(''); }} aria-label={t('list.clearSearch')}
             >
               <X className="size-4" />
             </Button>
           )}
         </div>
         <Select value={ordering} onValueChange={setOrdering}>
-          <SelectTrigger className="h-10 w-full gap-1.5 sm:w-52" aria-label="Sort orders">
+          <SelectTrigger className="h-10 w-full gap-1.5 sm:w-52" aria-label={t('sort.ariaLabel')}>
             <ArrowUpDown className="size-3.5 text-muted-foreground" />
             <SelectValue />
           </SelectTrigger>
@@ -406,8 +409,8 @@ export default function MyOrdersPage() {
       {/* Status chips (one row, swipeable on phones) + finished toggle */}
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div className="-mx-4 min-w-0 overflow-x-auto px-4 [scrollbar-width:none] sm:mx-0 sm:flex-1 sm:px-0 [&::-webkit-scrollbar]:hidden">
-          <div className="flex w-max gap-1.5 pb-1" role="tablist" aria-label="Order status">
-            {[{ value: 'all', label: includeFinished ? 'All' : 'All open' }, ...statusFilters].map(s => {
+          <div className="flex w-max gap-1.5 pb-1" role="tablist" aria-label={t('list.statusTabs')}>
+            {[{ value: 'all', label: includeFinished ? 'tabs.all' : 'tabs.allOpen' } as const, ...statusFilters].map(s => {
               const active = statusFilter === s.value;
               return (
                 <button
@@ -422,7 +425,7 @@ export default function MyOrdersPage() {
                       : 'bg-card text-foreground hover:bg-muted'
                   }`}
                 >
-                  {s.label}
+                  {t(s.label)}
                 </button>
               );
             })}
@@ -430,7 +433,7 @@ export default function MyOrdersPage() {
         </div>
         <label className="flex shrink-0 cursor-pointer items-center gap-2 text-sm text-muted-foreground">
           <Checkbox checked={includeFinished} onCheckedChange={c => toggleIncludeFinished(Boolean(c))} />
-          Include finished
+          {t('myOrders.includeFinished')}
         </label>
       </div>
 
@@ -439,37 +442,37 @@ export default function MyOrdersPage() {
         <div className="flex items-center justify-between gap-2 border-b px-3 py-2 sm:px-4">
           <p className="min-w-0 truncate text-xs text-muted-foreground">
             <span className="font-semibold text-foreground tabular-nums">{showSpinner ? '…' : totalOrders}</span>
-            {' '}order{totalOrders === 1 ? '' : 's'} · {sortInfo.title}
+            {' '}{t('myOrders.listCount', { count: totalOrders, sort: sortInfo.title })}
           </p>
-          {refreshing && <Loader2 className="size-3.5 animate-spin text-muted-foreground" aria-label="Updating" />}
+          {refreshing && <Loader2 className="size-3.5 animate-spin text-muted-foreground" aria-label={t('list.updating')} />}
         </div>
 
         {loadError && orders.length > 0 && (
           <div className="flex items-center justify-between gap-2 border-b bg-red-500/10 px-3 py-2 text-xs text-red-800 dark:text-red-300 sm:px-4">
-            <span className="min-w-0 truncate">Could not refresh. Showing the last loaded orders.</span>
-            <Button variant="ghost" size="sm" className="h-7 shrink-0 px-2 text-xs" onClick={() => { void fetchOrders(); }}>Retry</Button>
+            <span className="min-w-0 truncate">{t('myOrders.refreshFailed')}</span>
+            <Button variant="ghost" size="sm" className="h-7 shrink-0 px-2 text-xs" onClick={() => { void fetchOrders(); }}>{t('list.retry')}</Button>
           </div>
         )}
 
         {showSpinner ? (
           <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground">
-            <Loader2 className="size-4 animate-spin" /> Loading your orders…
+            <Loader2 className="size-4 animate-spin" /> {t('myOrders.loading')}
           </div>
         ) : orders.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-2 px-4 py-16 text-center text-muted-foreground">
             {!loadError && <CheckCircle className="size-8 text-emerald-500" />}
             <p className="text-sm font-medium text-foreground">
-              {loadError ?? (narrowed ? 'No orders match your filters' : includeFinished ? 'No orders assigned to you' : 'Nothing left to do')}
+              {loadError ?? (narrowed ? t('myOrders.empty.noMatch') : includeFinished ? t('myOrders.empty.noneAssigned') : t('myOrders.empty.allDone'))}
             </p>
             <p className="text-xs">
               {loadError
-                ? 'Check your connection and try again.'
+                ? t('myOrders.empty.checkConnection')
                 : narrowed
-                  ? 'Try a different search or status.'
-                  : 'New orders you’re responsible for will appear here.'}
+                  ? t('myOrders.empty.tryDifferent')
+                  : t('myOrders.empty.newAppear')}
             </p>
             {loadError && (
-              <Button variant="outline" size="sm" className="mt-1" onClick={() => { void fetchOrders(); }}>Try again</Button>
+              <Button variant="outline" size="sm" className="mt-1" onClick={() => { void fetchOrders(); }}>{t('common:actions.retry')}</Button>
             )}
           </div>
         ) : (
@@ -483,18 +486,18 @@ export default function MyOrdersPage() {
                       <Checkbox
                         checked={allSelected ? true : someSelected ? 'indeterminate' : false}
                         onCheckedChange={toggleSelectAll}
-                        aria-label="Select all on this page"
+                        aria-label={t('myOrders.selectAll')}
                       />
                     </TableHead>
                   )}
-                  <TableHead className="h-10 text-xs font-semibold">Next action</TableHead>
-                  <TableHead className="h-10 text-xs font-semibold">Order</TableHead>
-                  <TableHead className="h-10 text-xs font-semibold">Customer</TableHead>
-                  <TableHead className="hidden h-10 text-xs font-semibold lg:table-cell">Phone</TableHead>
-                  <TableHead className="hidden h-10 text-xs font-semibold xl:table-cell">Points</TableHead>
-                  <TableHead className="h-10 text-xs font-semibold">Status</TableHead>
-                  <TableHead className="h-10 text-right text-xs font-semibold">Total</TableHead>
-                  <TableHead className="hidden h-10 text-xs font-semibold md:table-cell">Date</TableHead>
+                  <TableHead className="h-10 text-xs font-semibold">{t('list.nextAction')}</TableHead>
+                  <TableHead className="h-10 text-xs font-semibold">{t('list.order')}</TableHead>
+                  <TableHead className="h-10 text-xs font-semibold">{t('list.customer')}</TableHead>
+                  <TableHead className="hidden h-10 text-xs font-semibold lg:table-cell">{t('common:fields.phone')}</TableHead>
+                  <TableHead className="hidden h-10 text-xs font-semibold xl:table-cell">{t('list.points')}</TableHead>
+                  <TableHead className="h-10 text-xs font-semibold">{t('common:fields.status')}</TableHead>
+                  <TableHead className="h-10 text-right text-xs font-semibold">{t('common:fields.total')}</TableHead>
+                  <TableHead className="hidden h-10 text-xs font-semibold md:table-cell">{t('common:fields.date')}</TableHead>
                   <TableHead className="h-10 w-8" />
                 </TableRow>
               </TableHeader>
@@ -510,7 +513,7 @@ export default function MyOrdersPage() {
                             checked={selectedIds.has(o.id)}
                             onCheckedChange={() => toggleSelectOne(o.id)}
                             disabled={o.is_deleted}
-                            aria-label={`Select ${o.order_number}`}
+                            aria-label={t('myOrders.selectOrder', { number: o.order_number })}
                           />
                         </TableCell>
                       )}
@@ -528,7 +531,7 @@ export default function MyOrdersPage() {
                         <span className="flex items-center gap-1.5">
                           <span className="truncate">{o.delivery_name || o.client_name || '—'}</span>
                           {o.client_is_blocked && (
-                            <Badge variant="destructive" className="h-4 shrink-0 px-1 text-[9px]">Blocked</Badge>
+                            <Badge variant="destructive" className="h-4 shrink-0 px-1 text-[9px]">{t('list.blocked')}</Badge>
                           )}
                         </span>
                       </TableCell>
@@ -569,7 +572,7 @@ export default function MyOrdersPage() {
                         onCheckedChange={() => toggleSelectOne(o.id)}
                         disabled={o.is_deleted}
                         className="mt-1 shrink-0"
-                        aria-label={`Select ${o.order_number}`}
+                        aria-label={t('myOrders.selectOrder', { number: o.order_number })}
                       />
                     )}
                     <button
@@ -585,7 +588,7 @@ export default function MyOrdersPage() {
                         <span className="flex min-w-0 flex-wrap items-center gap-1.5">
                           {hasAction ? <OrderNextActionChip order={o} /> : <OrderStatusBadge status={o.status} label={o.status_display} />}
                           <OrderBusinessSignals order={o} />
-                          {o.client_is_blocked && <Badge variant="destructive" className="h-4 px-1 text-[9px]">Blocked</Badge>}
+                          {o.client_is_blocked && <Badge variant="destructive" className="h-4 px-1 text-[9px]">{t('list.blocked')}</Badge>}
                         </span>
                         <span className={`shrink-0 text-[11px] ${callBack ? 'font-medium text-violet-700 dark:text-violet-300' : 'text-muted-foreground'}`}>
                           {callBack ?? fmtDate(o.created_at, false)}
@@ -598,7 +601,7 @@ export default function MyOrdersPage() {
                       <a
                         href={`tel:${phone}`}
                         className="flex size-9 shrink-0 items-center justify-center rounded-lg text-primary hover:bg-muted"
-                        aria-label={`Call ${phone}`}
+                        aria-label={t('myOrders.call', { phone })}
                       >
                         <Phone className="size-4" />
                       </a>
@@ -615,8 +618,12 @@ export default function MyOrdersPage() {
       {totalOrders > 0 && (
         <div className="flex flex-col gap-3 text-sm sm:flex-row sm:items-center sm:justify-between">
           <span className="text-center text-muted-foreground sm:text-left">
-            Showing {(currentPage - 1) * PAGE_SIZE + 1}–{Math.min(currentPage * PAGE_SIZE, totalOrders)} of {totalOrders}
-            {' · '}Page {currentPage} of {totalPages}
+            {t('common:pagination.showing', {
+              from: (currentPage - 1) * PAGE_SIZE + 1,
+              to: Math.min(currentPage * PAGE_SIZE, totalOrders),
+              total: totalOrders,
+            })}
+            {' · '}{t('common:pagination.pageOf', { page: currentPage, pages: totalPages })}
           </span>
           <div className="flex items-center justify-between gap-2 sm:justify-end">
             <Button
@@ -624,7 +631,7 @@ export default function MyOrdersPage() {
               disabled={currentPage <= 1}
               onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
             >
-              <ChevronLeft className="size-4" /> Previous
+              <ChevronLeft className="size-4" /> {t('common:actions.previous')}
             </Button>
             <span className="shrink-0 px-1 text-sm font-medium tabular-nums text-muted-foreground sm:hidden">
               {currentPage} / {totalPages}
@@ -634,7 +641,7 @@ export default function MyOrdersPage() {
               disabled={currentPage >= totalPages}
               onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
             >
-              Next <ChevronRight className="size-4" />
+              {t('common:actions.next')} <ChevronRight className="size-4" />
             </Button>
           </div>
         </div>
@@ -644,16 +651,16 @@ export default function MyOrdersPage() {
       {canBulk && selectedIds.size > 0 && (
         <div className="pointer-events-none fixed inset-x-0 bottom-4 z-40 flex justify-center px-4">
           <div className="pointer-events-auto flex max-w-full flex-wrap items-center gap-1.5 rounded-xl border bg-background/95 p-2 shadow-lg ring-1 ring-black/5 backdrop-blur supports-[backdrop-filter]:bg-background/80">
-            <span className="whitespace-nowrap px-2 text-sm font-semibold">{selectedIds.size} selected</span>
+            <span className="whitespace-nowrap px-2 text-sm font-semibold">{t('bulk.selected', { count: selectedIds.size })}</span>
             <span aria-hidden className="mx-0.5 h-6 w-px bg-border" />
             {canSendToPos && (
               <Button
                 size="sm" variant="outline" className="h-8 gap-1.5"
                 disabled={bulkBusy || posEligibleIds.length === 0}
-                title={posEligibleIds.length === 0 ? 'Only confirmed orders not yet routed can go to POS' : undefined}
+                title={posEligibleIds.length === 0 ? t('bulk.posOnlyHint') : undefined}
                 onClick={openBulkPos}
               >
-                <Store className="size-3.5" /> POS
+                <Store className="size-3.5" /> {t('bulk.pos')}
                 {posEligibleIds.length > 0 && <span className="tabular-nums">({posEligibleIds.length})</span>}
               </Button>
             )}
@@ -661,10 +668,10 @@ export default function MyOrdersPage() {
               <Button
                 size="sm" variant="outline" className="h-8 gap-1.5"
                 disabled={bulkBusy || deliveryEligibleIds.length === 0}
-                title={deliveryEligibleIds.length === 0 ? 'Only confirmed orders not yet routed can go to delivery' : undefined}
+                title={deliveryEligibleIds.length === 0 ? t('bulk.deliveryOnlyHint') : undefined}
                 onClick={handleBulkDelivery}
               >
-                <Truck className="size-3.5" /> Delivery
+                <Truck className="size-3.5" /> {t('bulk.delivery')}
                 {deliveryEligibleIds.length > 0 && <span className="tabular-nums">({deliveryEligibleIds.length})</span>}
               </Button>
             )}
@@ -674,14 +681,14 @@ export default function MyOrdersPage() {
                 disabled={bulkBusy}
                 onClick={() => { setBulkReason(''); setBulkCancelOpen(true); }}
               >
-                <Ban className="size-3.5" /> Cancel
+                <Ban className="size-3.5" /> {t('common:actions.cancel')}
               </Button>
             )}
             <span aria-hidden className="mx-0.5 h-6 w-px bg-border" />
             {bulkBusy ? (
               <Loader2 className="mx-1 size-4 animate-spin text-muted-foreground" />
             ) : (
-              <Button size="icon" variant="ghost" className="size-8" onClick={clearSelection} aria-label="Clear selection">
+              <Button size="icon" variant="ghost" className="size-8" onClick={clearSelection} aria-label={t('bulk.clearSelection')}>
                 <X className="size-4" />
               </Button>
             )}
@@ -693,28 +700,28 @@ export default function MyOrdersPage() {
       <Dialog open={bulkPosOpen} onOpenChange={(o) => { if (!bulkBusy) setBulkPosOpen(o); }}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Send {posEligibleIds.length} order{posEligibleIds.length !== 1 ? 's' : ''} to POS</DialogTitle>
+            <DialogTitle>{t('bulk.posDialog.title', { count: posEligibleIds.length })}</DialogTitle>
             <DialogDescription>
-              Pick the point of sale that will fulfil the selected confirmed orders. They move to Packaging until the POS validates the checkout. Selected orders that aren&apos;t eligible are skipped.
+              {t('bulk.posDialog.description')}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-1.5">
-            <Label className="text-xs font-medium">POS location</Label>
+            <Label className="text-xs font-medium">{t('bulk.posDialog.location')}</Label>
             <Select value={bulkPosChannel} onValueChange={setBulkPosChannel} disabled={bulkBusy}>
-              <SelectTrigger><SelectValue placeholder="Choose a POS location" /></SelectTrigger>
+              <SelectTrigger><SelectValue placeholder={t('bulk.posDialog.choose')} /></SelectTrigger>
               <SelectContent>
                 {bulkPosChannels.length === 0 && (
-                  <div className="px-2 py-1.5 text-xs text-muted-foreground">No active POS locations.</div>
+                  <div className="px-2 py-1.5 text-xs text-muted-foreground">{t('bulk.posDialog.none')}</div>
                 )}
                 {bulkPosChannels.map(c => <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setBulkPosOpen(false)} disabled={bulkBusy}>Cancel</Button>
+            <Button variant="outline" onClick={() => setBulkPosOpen(false)} disabled={bulkBusy}>{t('common:actions.cancel')}</Button>
             <Button onClick={handleBulkPos} disabled={bulkBusy || !bulkPosChannel || posEligibleIds.length === 0} className="gap-1.5">
               {bulkBusy ? <Loader2 className="size-4 animate-spin" /> : <Store className="size-4" />}
-              Send to POS
+              {t('bulk.posDialog.submit')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -724,28 +731,28 @@ export default function MyOrdersPage() {
       <Dialog open={bulkCancelOpen} onOpenChange={(o) => { if (!bulkBusy) { setBulkCancelOpen(o); if (!o) setBulkReason(''); } }}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Cancel {selectedIds.size} order{selectedIds.size !== 1 ? 's' : ''}?</DialogTitle>
+            <DialogTitle>{t('bulk.cancelDialog.title', { count: selectedIds.size })}</DialogTitle>
             <DialogDescription>
-              The selected orders will be marked cancelled. Orders that can&apos;t be cancelled from their current status are skipped.
+              {t('bulk.cancelDialog.description')}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-1.5">
-            <Label className="text-xs font-medium">Reason (optional)</Label>
+            <Label className="text-xs font-medium">{t('bulk.reasonOptional')}</Label>
             <Textarea
               value={bulkReason}
               onChange={e => setBulkReason(e.target.value)}
               rows={2}
-              placeholder="Why are these being cancelled?"
+              placeholder={t('bulk.cancelDialog.placeholder')}
               disabled={bulkBusy}
             />
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => { setBulkCancelOpen(false); setBulkReason(''); }} disabled={bulkBusy}>
-              Keep orders
+              {t('bulk.keepOrders')}
             </Button>
             <Button onClick={handleBulkCancel} disabled={bulkBusy} className="gap-1.5">
               {bulkBusy ? <Loader2 className="size-4 animate-spin" /> : <Ban className="size-4" />}
-              Cancel orders
+              {t('bulk.cancelDialog.submit')}
             </Button>
           </DialogFooter>
         </DialogContent>

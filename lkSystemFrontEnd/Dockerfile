@@ -15,6 +15,10 @@ WORKDIR /usr/share/nginx/html
 # Install openssl for self-signed cert generation
 RUN apk add --no-cache openssl
 
+# Picture thumbnails (/thumb/ in nginx.conf) use the image_filter module that
+# ships with the official image; it only has to be loaded.
+RUN sed -i '1i load_module modules/ngx_http_image_filter_module.so;' /etc/nginx/nginx.conf
+
 # Use nginx template + envsubst so upstream backend host can be configured per environment.
 COPY nginx.conf /etc/nginx/templates/default.conf.template
 COPY docker-entrypoint-ssl.sh /docker-entrypoint-ssl.sh

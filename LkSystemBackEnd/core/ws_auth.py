@@ -14,6 +14,8 @@ Design notes
   (``InventoryConsumer``) keep working exactly as before.
 * Validation uses ``AccessToken`` which checks the signature, ``exp`` and the
   token type. We never trust an unsigned/expired token.
+* A token revoked server-side (password changed/reset, account deactivated —
+  see apps/users/authentication.py) is refused like on the REST API.
 * The DB lookup is wrapped in ``database_sync_to_async`` so it is safe to call
   from the async middleware without blocking the event loop.
 """
@@ -43,13 +45,15 @@ def _extract_token(scope) -> str | None:
     return token or None
 
 
-@database_sync_to_async
-def _resolve_user(token: str | None):
+def user_for_token(token: str | None):
+    """The active user a current access token belongs to, else ``AnonymousUser``."""
     if not token:
         return AnonymousUser()
     try:
         from django.contrib.auth import get_user_model
         from rest_framework_simplejwt.tokens import AccessToken
+
+        from apps.users.authentication import token_is_current
 
         access = AccessToken(token)  # validates signature, expiry & token type
         user_id = access.get('user_id')
@@ -60,9 +64,14 @@ def _resolve_user(token: str | None):
             ._default_manager.filter(pk=user_id, is_active=True)
             .first()
         )
-        return user or AnonymousUser()
+        if user is None or not token_is_current(access, user):
+            return AnonymousUser()
+        return user
     except Exception:  # noqa: BLE001 - invalid/expired token → anonymous
         return AnonymousUser()
+
+
+_resolve_user = database_sync_to_async(user_for_token)
 
 
 class JWTAuthMiddleware(BaseMiddleware):

@@ -1,5 +1,6 @@
 /** Create or edit a supplier / wholesale customer, in a side sheet. */
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -40,11 +41,12 @@ interface FormState {
   is_active: boolean;
 }
 
-const KINDS: { value: PartnerKind; label: string }[] = [
-  { value: 'SUPPLIER', label: 'Supplier' },
-  { value: 'CUSTOMER', label: 'Wholesale customer' },
-  { value: 'BOTH', label: 'Both' },
-];
+/** Label keys in `partners:kinds`, translated at render. */
+const KINDS = [
+  { value: 'SUPPLIER', label: 'kinds.supplier' },
+  { value: 'CUSTOMER', label: 'kinds.customer' },
+  { value: 'BOTH', label: 'kinds.both' },
+] as const satisfies readonly { value: PartnerKind; label: string }[];
 
 function initialForm(partner: Partner | null, kind: PartnerKind, settings: PartnerSettings): FormState {
   if (partner) {
@@ -87,6 +89,7 @@ export function PartnerFormSheet({ open, onOpenChange, partner, defaultKind, set
   settings: PartnerSettings;
   onSaved: (partner: Partner) => void;
 }) {
+  const { t } = useTranslation(['partners', 'common']);
   const [form, setForm] = useState<FormState>(() => initialForm(partner, defaultKind, settings));
   const [saving, setSaving] = useState(false);
   const [nameError, setNameError] = useState('');
@@ -103,7 +106,7 @@ export function PartnerFormSheet({ open, onOpenChange, partner, defaultKind, set
 
   const save = async () => {
     if (!form.name.trim()) {
-      setNameError('Give this partner a name.');
+      setNameError(t('form.nameRequired'));
       return;
     }
     const payload: PartnerInput = {
@@ -125,11 +128,11 @@ export function PartnerFormSheet({ open, onOpenChange, partner, defaultKind, set
       const saved = partner
         ? await partnerService.update(partner.id, payload)
         : await partnerService.create(payload);
-      toast.success(partner ? `${saved.name} updated.` : `${saved.name} added.`);
+      toast.success(partner ? t('form.updated', { name: saved.name }) : t('form.added', { name: saved.name }));
       onSaved(saved);
       onOpenChange(false);
     } catch (error) {
-      toast.error(partnerApiError(error, 'Could not save this partner.'));
+      toast.error(partnerApiError(error, t('form.saveFailed')));
     } finally {
       setSaving(false);
     }
@@ -138,16 +141,16 @@ export function PartnerFormSheet({ open, onOpenChange, partner, defaultKind, set
   const sellsToUs = form.kind !== 'CUSTOMER';
   const buysFromUs = form.kind !== 'SUPPLIER';
   const automatic = [
-    sellsToUs ? `purchases: ${rsRuleLabel(settings, true)}` : '',
-    buysFromUs ? `sales: ${rsRuleLabel(settings, false)}` : '',
+    sellsToUs ? t('form.rsOnPurchases', { rule: rsRuleLabel(settings, true) }) : '',
+    buysFromUs ? t('form.rsOnSales', { rule: rsRuleLabel(settings, false) }) : '',
   ].filter(Boolean).join(' · ');
 
   return (
     <Sheet open={open} onOpenChange={value => !saving && onOpenChange(value)}>
       <SheetContent className="w-full gap-0 sm:max-w-xl">
         <SheetHeader className="border-b px-4 py-4 sm:px-6 sm:py-5">
-          <SheetTitle>{partner ? `Edit ${partner.name}` : 'New partner'}</SheetTitle>
-          <SheetDescription>The name, matricule fiscal and address are printed on factures and bons.</SheetDescription>
+          <SheetTitle>{partner ? t('form.editTitle', { name: partner.name }) : t('form.newTitle')}</SheetTitle>
+          <SheetDescription>{t('form.description')}</SheetDescription>
         </SheetHeader>
 
         <form
@@ -159,11 +162,12 @@ export function PartnerFormSheet({ open, onOpenChange, partner, defaultKind, set
           }}
         >
           <div className="grid grid-cols-1 gap-7 px-4 py-5 sm:gap-8 sm:px-6 sm:py-6">
-          <Section title="Who is it">
-            <Segmented label="Partner type" wrap value={form.kind} options={KINDS}
+          <Section title={t('form.whoIsIt')}>
+            <Segmented label={t('ui.partnerType')} wrap value={form.kind}
+              options={KINDS.map(option => ({ value: option.value, label: t(option.label) }))}
               onChange={kind => setForm(current => ({ ...current, kind }))} />
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Name" htmlFor="partner-name" className="sm:col-span-2"
+              <Field label={t('common:fields.name')} htmlFor="partner-name" className="sm:col-span-2"
                 hint={nameError ? <span className="text-destructive">{nameError}</span> : undefined}>
                 <Input id="partner-name" value={form.name} onChange={event => { set('name')(event); setNameError(''); }}
                   aria-invalid={Boolean(nameError)} autoFocus={!partner} />
@@ -172,49 +176,49 @@ export function PartnerFormSheet({ open, onOpenChange, partner, defaultKind, set
                 <Input id="partner-mf" value={form.matricule_fiscale} onChange={set('matricule_fiscale')}
                   placeholder="1234567/A/M/000" />
               </Field>
-              <Field label="Contact person" htmlFor="partner-contact">
+              <Field label={t('ui.contactPerson')} htmlFor="partner-contact">
                 <Input id="partner-contact" value={form.contact_name} onChange={set('contact_name')} />
               </Field>
             </div>
           </Section>
 
-          <Section title="How to reach them">
+          <Section title={t('form.howToReach')}>
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Phone" htmlFor="partner-phone">
+              <Field label={t('common:fields.phone')} htmlFor="partner-phone">
                 <Input id="partner-phone" type="tel" inputMode="tel" value={form.phone} onChange={set('phone')} />
               </Field>
-              <Field label="Email" htmlFor="partner-email">
+              <Field label={t('common:fields.email')} htmlFor="partner-email">
                 <Input id="partner-email" type="email" value={form.email} onChange={set('email')} />
               </Field>
-              <Field label="Address" htmlFor="partner-address">
+              <Field label={t('common:fields.address')} htmlFor="partner-address">
                 <Input id="partner-address" value={form.address} onChange={set('address')} />
               </Field>
-              <Field label="City" htmlFor="partner-city">
+              <Field label={t('common:fields.city')} htmlFor="partner-city">
                 <Input id="partner-city" value={form.city} onChange={set('city')} />
               </Field>
             </div>
           </Section>
 
-          <Section title="Terms">
+          <Section title={t('form.terms')}>
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Payment terms (days)" htmlFor="partner-terms" hint="Due date = document date + these days.">
+              <Field label={t('ui.paymentTermsDays')} htmlFor="partner-terms" hint={t('form.termsHint')}>
                 <Input id="partner-terms" type="number" inputMode="numeric" min={0}
                   value={form.payment_terms_days} onChange={set('payment_terms_days')} />
               </Field>
               <Field label="Retenue à la source (%)" htmlFor="partner-rs"
-                hint={form.rs_rate.trim() === '' ? `Empty = automatic (${automatic})` : '0 = never withhold for this partner.'}>
+                hint={form.rs_rate.trim() === '' ? t('form.rsEmptyHint', { rules: automatic }) : t('form.rsZeroHint')}>
                 <Input id="partner-rs" type="number" inputMode="decimal" min={0} max={100} step="0.01"
-                  value={form.rs_rate} onChange={set('rs_rate')} placeholder="Automatic" />
+                  value={form.rs_rate} onChange={set('rs_rate')} placeholder={t('ui.automatic')} />
               </Field>
             </div>
-            <Field label="Notes" htmlFor="partner-notes">
+            <Field label={t('common:fields.notes')} htmlFor="partner-notes">
               <Textarea id="partner-notes" rows={3} value={form.notes} onChange={set('notes')} />
             </Field>
             {partner && (
               <label className="flex items-center justify-between gap-4 rounded-lg bg-muted/60 px-4 py-3 text-sm">
                 <span>
-                  <span className="font-medium">Active</span>
-                  <span className="block text-xs text-muted-foreground">A deactivated partner keeps its history but cannot get new documents.</span>
+                  <span className="font-medium">{t('form.active')}</span>
+                  <span className="block text-xs text-muted-foreground">{t('form.activeHint')}</span>
                 </span>
                 <Switch checked={form.is_active} onCheckedChange={value => setForm(current => ({ ...current, is_active: value }))} />
               </label>
@@ -224,10 +228,10 @@ export function PartnerFormSheet({ open, onOpenChange, partner, defaultKind, set
         </form>
 
         <SheetFooter className="flex-row justify-end gap-2 border-t px-4 py-3 sm:px-6 sm:py-4">
-          <Button type="button" variant="ghost" onClick={() => onOpenChange(false)} disabled={saving}>Cancel</Button>
+          <Button type="button" variant="ghost" onClick={() => onOpenChange(false)} disabled={saving}>{t('common:actions.cancel')}</Button>
           <Button type="submit" form="partner-form" disabled={saving} className="gap-2">
             {saving && <Loader2 className="size-4 animate-spin" />}
-            {partner ? 'Save changes' : 'Add partner'}
+            {partner ? t('common:actions.saveChanges') : t('form.submitNew')}
           </Button>
         </SheetFooter>
       </SheetContent>

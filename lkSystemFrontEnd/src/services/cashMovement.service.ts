@@ -6,6 +6,7 @@
  * /api/v1/sales-channels/cash-movements/ (filter one side with ?type=).
  */
 
+import i18n from '@/i18n';
 import { apiClient } from './axios';
 
 export type MovementType = 'expense' | 'deposit';
@@ -52,27 +53,41 @@ export interface CashMovementCreate {
   occurred_at?: string;
 }
 
+// ``label`` is translated on access (a getter), so it always follows the
+// current interface language; never read it once and keep it.
+const expenseOption = (value: ExpenseCategory) => ({
+  value,
+  get label(): string {
+    return i18n.t(`pos:categories.expense.${value}`);
+  },
+});
+
+const depositOption = (value: DepositCategory) => ({
+  value,
+  get label(): string {
+    return i18n.t(`pos:categories.deposit.${value}`);
+  },
+});
+
 export const EXPENSE_CATEGORY_OPTIONS: {
   value: ExpenseCategory;
   label: string;
-}[] = [
-  { value: 'SUPPLIES', label: 'Fournitures' },
-  { value: 'UTILITY', label: 'Facture (eau, élec, internet)' },
-  { value: 'TRANSPORT', label: 'Transport / Livraison' },
-  { value: 'SALARY', label: 'Salaire' },
-  { value: 'MAINTENANCE', label: 'Maintenance / Réparation' },
-  { value: 'REFUND', label: 'Remboursement client' },
-  { value: 'OTHER', label: 'Autre' },
-];
+}[] = (
+  [
+    'SUPPLIES',
+    'UTILITY',
+    'TRANSPORT',
+    'SALARY',
+    'MAINTENANCE',
+    'REFUND',
+    'OTHER',
+  ] as const
+).map(expenseOption);
 
 export const DEPOSIT_CATEGORY_OPTIONS: {
   value: DepositCategory;
   label: string;
-}[] = [
-  { value: 'OPENING', label: 'Fond de caisse (ouverture)' },
-  { value: 'TOP_UP', label: 'Alimentation (ajout)' },
-  { value: 'OTHER', label: 'Autre' },
-];
+}[] = (['OPENING', 'TOP_UP', 'OTHER'] as const).map(depositOption);
 
 /* ── Caisse aggregate read shapes (unchanged) ──────────────────────────── */
 

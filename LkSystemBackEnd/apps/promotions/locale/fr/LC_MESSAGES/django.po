@@ -1,0 +1,140 @@
+# SOME DESCRIPTIVE TITLE.
+# Copyright (C) YEAR THE PACKAGE'S COPYRIGHT HOLDER
+# This file is distributed under the same license as the PACKAGE package.
+# FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: PACKAGE VERSION\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-21 10:58+0000\n"
+"PO-Revision-Date: 2026-12-20 21:00+0100\n"
+"Last-Translator: LK System\n"
+"Language-Team: French\n"
+"Language: fr\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+#: permissions.py
+msgid "You don't have permission to look up promotion prices."
+msgstr "Vous n'avez pas la permission de consulter les prix promotionnels."
+
+#: permissions.py
+msgid "You don't have permission to manage promotions."
+msgstr "Vous n'avez pas la permission de gérer les promotions."
+
+#: permissions.py
+msgid "Analytics access restricted."
+msgstr "Accès aux statistiques restreint."
+
+#: serializers.py
+#, python-format
+msgid "These products do not belong to the selected brand: %(products)s"
+msgstr "Ces produits n'appartiennent pas à la marque choisie : %(products)s"
+
+#: serializers.py
+msgid "One or more sales channels do not exist."
+msgstr "Un ou plusieurs canaux de vente n'existent pas."
+
+#: serializers.py
+#, python-format
+msgid ""
+"Promotions only apply to POS or WooCommerce channels. Invalid: %(channels)s"
+msgstr ""
+"Les promotions ne s'appliquent qu'aux canaux Caisse ou WooCommerce. Canaux "
+"non valides : %(channels)s"
+
+#: serializers.py views.py
+msgid "Promotions can only be applied to POS or WooCommerce sales channels."
+msgstr ""
+"Les promotions ne s'appliquent qu'aux canaux de vente Caisse ou WooCommerce."
+
+#: serializers.py
+msgid "End date must be after start date."
+msgstr "La date de fin doit être postérieure à la date de début."
+
+#: serializers.py
+msgid "At least one sales channel rule is required."
+msgstr "Au moins une règle de canal de vente est obligatoire."
+
+#: serializers.py
+msgid "Duplicate sales channels are not allowed."
+msgstr "Un même canal de vente ne peut pas figurer deux fois."
+
+#: serializers.py
+msgid "Duplicate products are not allowed."
+msgstr "Un même produit ne peut pas figurer deux fois."
+
+#: serializers.py
+msgid "Duplicate products are not allowed in the same group."
+msgstr "Un même produit ne peut pas figurer deux fois dans le même groupe."
+
+#: views.py
+msgid "Rule for this channel already exists."
+msgstr "Une règle existe déjà pour ce canal."
+
+#: views.py
+msgid "sales_channel is required."
+msgstr "Le canal de vente est obligatoire."
+
+#: views.py
+msgid "Channel rule not found."
+msgstr "Règle de canal introuvable."
+
+#: views.py
+msgid "sales_channel query param is required."
+msgstr "Le paramètre « sales_channel » est obligatoire."
+
+#: views.py
+msgid "Product or Sales Channel not found."
+msgstr "Produit ou canal de vente introuvable."
+
+#: views.py
+msgid "Promotions are only available for POS or WooCommerce sales channels."
+msgstr ""
+"Les promotions ne sont disponibles que pour les canaux de vente Caisse ou "
+"WooCommerce."
+
+#: views.py
+msgid "No active promotions found for this product on this channel."
+msgstr "Aucune promotion active pour ce produit sur ce canal."
+
+#: views.py
+msgid "No applicable promotions for this channel."
+msgstr "Aucune promotion applicable pour ce canal."
+
+#: views.py
+msgid "product_ids and sales_channel_id are required."
+msgstr "product_ids et sales_channel_id sont obligatoires."
+
+#: views.py
+msgid "Sales Channel not found."
+msgstr "Canal de vente introuvable."
+
+#: views.py
+msgid "Promotion activated."
+msgstr "Promotion activée."
+
+#: views.py
+msgid "Promotion deactivated."
+msgstr "Promotion désactivée."
+
+#: views.py
+#, python-format
+msgid "%(name)s (Copy)"
+msgstr "%(name)s (copie)"
+
+#: views.py
+msgid "ids list is required."
+msgstr "La liste « ids » est obligatoire."
+
+#: views.py
+#, python-format
+msgid "Channel #%(id)s"
+msgstr "Canal n°%(id)s"
+
+#: views.py
+msgid "Promotion group not found."
+msgstr "Groupe de promotions introuvable."

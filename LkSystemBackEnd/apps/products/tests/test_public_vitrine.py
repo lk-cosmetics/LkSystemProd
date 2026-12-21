@@ -121,7 +121,8 @@ class PublicVitrineEndpointTests(TestCase):
         self.assertIn(self.pack.id, products)
 
         normal_product = products[self.product.id]
-        self.assertEqual(normal_product['available_quantity'], 6)
+        # Public page: an in-stock flag only, never the exact stock level.
+        self.assertFalse(normal_product['is_out_of_stock'])
         self.assertEqual(normal_product['effective_price'], '40.000')
         self.assertEqual(normal_product['promotion']['discount_value'], '20.00')
         self.assertIn('created_at', normal_product)
@@ -129,7 +130,7 @@ class PublicVitrineEndpointTests(TestCase):
 
         pack = products[self.pack.id]
         self.assertEqual(pack['product_type'], Product.ProductType.PACK)
-        self.assertEqual(pack['available_quantity'], 3)
+        self.assertFalse(pack['is_out_of_stock'])
         self.assertEqual(len(pack['pack_components']), 2)
         self.assertEqual(pack['pack_components_total'], '75.000')
         self.assertEqual(pack['pack_savings'], '15.000')

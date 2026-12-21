@@ -3,6 +3,7 @@ LkSystem Users App - Profile Model
 Extended HR data for users including identity, bio, and education.
 """
 
+from django.utils.translation import gettext_lazy as _, pgettext_lazy
 from django.db import models
 from django.core.validators import RegexValidator
 
@@ -30,19 +31,19 @@ class Profile(models.Model):
     """
     
     class Gender(models.TextChoices):
-        MALE = 'M', 'Male'
-        FEMALE = 'F', 'Female'
-        OTHER = 'O', 'Other'
+        MALE = 'M', pgettext_lazy('profile', 'Male')
+        FEMALE = 'F', pgettext_lazy('profile', 'Female')
+        OTHER = 'O', pgettext_lazy('profile', 'Other')
     
     class EducationLevel(models.TextChoices):
-        NONE = 'NONE', 'No Formal Education'
-        PRIMARY = 'PRIMARY', 'Primary School'
-        SECONDARY = 'SECONDARY', 'Secondary School'
-        BAC = 'BAC', 'Baccalaureate'
-        LICENSE = 'LICENSE', 'License (Bachelor)'
-        MASTER = 'MASTER', 'Master\'s Degree'
-        DOCTORATE = 'DOCTORATE', 'Doctorate (PhD)'
-        OTHER = 'OTHER', 'Other'
+        NONE = 'NONE', pgettext_lazy('profile', 'No Formal Education')
+        PRIMARY = 'PRIMARY', pgettext_lazy('profile', 'Primary School')
+        SECONDARY = 'SECONDARY', pgettext_lazy('profile', 'Secondary School')
+        BAC = 'BAC', pgettext_lazy('profile', 'Baccalaureate')
+        LICENSE = 'LICENSE', pgettext_lazy('profile', 'License (Bachelor)')
+        MASTER = 'MASTER', pgettext_lazy('profile', "Master's Degree")
+        DOCTORATE = 'DOCTORATE', pgettext_lazy('profile', 'Doctorate (PhD)')
+        OTHER = 'OTHER', pgettext_lazy('profile', 'Other')
     
     # One-to-One relationship with User
     user = models.OneToOneField(
@@ -66,7 +67,7 @@ class Profile(models.Model):
         validators=[
             RegexValidator(
                 regex=r'^[A-Z0-9]+$',
-                message='CIN must contain only uppercase letters and numbers'
+                message=_('CIN must contain only uppercase letters and numbers')
             )
         ]
     )

@@ -19,8 +19,11 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 
 import { Badge } from '@/components/ui/badge';
+import { Thumbnail } from '@/components/ui/thumbnail';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
@@ -95,12 +98,14 @@ interface SelectedDiscountGroup {
 const ALL_CATEGORIES_VALUE = 'all';
 const UNCATEGORIZED_VALUE = 'uncategorized';
 
+type T = TFunction<['promotions', 'common']>;
+
 function normalizeText(value: string | null | undefined) {
   return (value ?? '').trim().toLowerCase();
 }
 
-function discountTypeLabel(type: DiscountType) {
-  return type === 'percentage' ? 'Percentage' : 'Fixed';
+function discountTypeLabel(type: DiscountType, t: T) {
+  return type === 'percentage' ? t('discountType.percentage') : t('discountType.fixed');
 }
 
 function formatDiscount(type: DiscountType, value: string) {
@@ -115,10 +120,13 @@ function getLineGroupKey(line: SelectedProductLine) {
   return line.discount_group_id || `${line.discount_type}:${line.discount_value || '0'}`;
 }
 
-function getLineGroupName(line: SelectedProductLine) {
+function getLineGroupName(line: SelectedProductLine, t: T) {
   return (
     line.discount_group_name ||
-    `${discountTypeLabel(line.discount_type)} ${formatDiscount(line.discount_type, line.discount_value)}`
+    t('discountGroupLabel', {
+      type: discountTypeLabel(line.discount_type, t),
+      value: formatDiscount(line.discount_type, line.discount_value),
+    })
   );
 }
 
@@ -137,8 +145,8 @@ function getPromotionProductFilterType(product: ProductListItem): ProductTypeFil
   return isPackProduct(product) ? 'pack' : 'resell_product';
 }
 
-function productTypeLabel(product: ProductListItem) {
-  return isPackProduct(product) ? 'Pack' : 'Product';
+function productTypeLabel(product: ProductListItem, t: T) {
+  return isPackProduct(product) ? t('productType.pack') : t('productType.product');
 }
 
 function toSelectedLine(
@@ -157,18 +165,18 @@ function toSelectedLine(
   };
 }
 
-function getProductCategoryEntries(product: ProductListItem) {
+function getProductCategoryEntries(product: ProductListItem, t: T) {
   const ids = product.categories ?? [];
   const names = product.category_names ?? [];
 
   if (ids.length === 0 && names.length === 0) {
-    return [{ id: 'uncategorized' as const, name: 'Uncategorized' }];
+    return [{ id: 'uncategorized' as const, name: t('picker.uncategorized') }];
   }
 
   if (ids.length > 0) {
     return ids.map((id, index) => ({
       id,
-      name: names[index] || `Category #${id}`,
+      name: names[index] || t('picker.categoryFallback', { id }),
     }));
   }
 
@@ -196,11 +204,13 @@ function sortPromotionProducts(products: ProductListItem[]) {
 }
 
 function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
+  const { t } = useTranslation(['promotions', 'common']);
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [allProducts, setAllProducts] = useState<ProductListItem[]>([]);
   const [isLoadingProducts, setIsLoadingProducts] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  // A flag, not a message: the text is read at render so it follows the language.
+  const [loadError, setLoadError] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<string>(ALL_CATEGORIES_VALUE);
   const [typeFilter, setTypeFilter] = useState<ProductTypeFilter>('all');
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
@@ -225,7 +235,7 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
   useEffect(() => {
     if (!brandId) {
       setAllProducts([]);
-      setLoadError(null);
+      setLoadError(false);
       setExpandedGroups(new Set());
       setExpandedSelectedGroups(new Set());
       return;
@@ -233,7 +243,7 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
 
     let cancelled = false;
     setIsLoadingProducts(true);
-    setLoadError(null);
+    setLoadError(false);
 
     Promise.all([
       productService.getAllProducts({
@@ -263,7 +273,7 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
       .catch(() => {
         if (cancelled) return;
         setAllProducts([]);
-        setLoadError('Could not load products for this brand.');
+        setLoadError(true);
       })
       .finally(() => {
         if (!cancelled) setIsLoadingProducts(false);
@@ -283,7 +293,7 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
     const map = new Map<string, CategoryOption>();
 
     allProducts.forEach(product => {
-      getProductCategoryEntries(product).forEach(category => {
+      getProductCategoryEntries(product, t).forEach(category => {
         const key = String(category.id);
         const existing = map.get(key);
         if (existing) {
@@ -303,7 +313,7 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
       if (b.id === 'uncategorized') return -1;
       return a.name.localeCompare(b.name);
     });
-  }, [allProducts]);
+  }, [allProducts, t]);
 
   const filteredProducts = useMemo(() => {
     const q = normalizeText(debouncedQuery);
@@ -314,7 +324,7 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
       }
 
       if (categoryFilter !== ALL_CATEGORIES_VALUE) {
-        const categories = getProductCategoryEntries(product).map(c => String(c.id));
+        const categories = getProductCategoryEntries(product, t).map(c => String(c.id));
         if (!categories.includes(categoryFilter)) return false;
       }
 
@@ -324,20 +334,20 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
         product.name,
         product.barcode,
         product.category_names?.join(' '),
-        productTypeLabel(product),
+        productTypeLabel(product, t),
       ]
         .map(normalizeText)
         .join(' ');
 
       return haystack.includes(q);
     });
-  }, [allProducts, categoryFilter, debouncedQuery, typeFilter]);
+  }, [allProducts, categoryFilter, debouncedQuery, t, typeFilter]);
 
   const groupedProducts = useMemo<ProductGroup[]>(() => {
     if (categoryFilter !== ALL_CATEGORIES_VALUE) {
       const name =
         categoryOptions.find(c => String(c.id) === categoryFilter)?.name ??
-        'Selected category';
+        t('picker.selectedCategory');
       return [{
         key: `category-${categoryFilter}`,
         categoryId: categoryFilter === UNCATEGORIZED_VALUE
@@ -352,7 +362,7 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
       return [{
         key: 'filtered-products',
         categoryId: 'uncategorized',
-        name: 'Filtered products',
+        name: t('picker.filteredProducts'),
         products: uniqueByProductId(filteredProducts),
       }];
     }
@@ -360,7 +370,7 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
     const groups = new Map<string, ProductGroup>();
 
     filteredProducts.forEach(product => {
-      getProductCategoryEntries(product).forEach(category => {
+      getProductCategoryEntries(product, t).forEach(category => {
         const key = String(category.id);
         const existing = groups.get(key);
         if (existing) {
@@ -388,7 +398,7 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
         if (b.categoryId === 'uncategorized') return -1;
         return a.name.localeCompare(b.name);
       });
-  }, [categoryFilter, categoryOptions, debouncedQuery, filteredProducts, typeFilter]);
+  }, [categoryFilter, categoryOptions, debouncedQuery, filteredProducts, t, typeFilter]);
 
   const visibleProductIds = useMemo(
     () => new Set(filteredProducts.map(product => product.id)),
@@ -418,7 +428,7 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
 
       map.set(key, {
         key,
-        name: getLineGroupName(line),
+        name: getLineGroupName(line, t),
         discount_type: line.discount_type,
         discount_value: line.discount_value,
         isMixed: false,
@@ -427,7 +437,7 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
     });
 
     return Array.from(map.values());
-  }, [selected]);
+  }, [selected, t]);
 
   useEffect(() => {
     if (
@@ -608,14 +618,14 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
         if (selectedIds.has(localMatch.id)) {
           setScanFeedback({
             type: 'success',
-            message: `"${localMatch.name}" is already selected.`,
+            message: t('picker.scan.alreadySelected', { name: localMatch.name }),
           });
           return;
         }
         addProducts([localMatch]);
         setScanFeedback({
           type: 'success',
-          message: `Added "${localMatch.name}".`,
+          message: t('picker.scan.added', { name: localMatch.name }),
         });
         return;
       }
@@ -637,7 +647,7 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
         if (!match) {
           setScanFeedback({
             type: 'error',
-            message: `No product found for barcode "${normalizedBarcode}".`,
+            message: t('picker.scan.notFound', { barcode: normalizedBarcode }),
           });
           return;
         }
@@ -645,7 +655,7 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
         if (selectedIds.has(match.id)) {
           setScanFeedback({
             type: 'success',
-            message: `"${match.name}" is already selected.`,
+            message: t('picker.scan.alreadySelected', { name: match.name }),
           });
           return;
         }
@@ -653,16 +663,16 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
         addProducts([match]);
         setScanFeedback({
           type: 'success',
-          message: `Added "${match.name}".`,
+          message: t('picker.scan.added', { name: match.name }),
         });
       } catch {
         setScanFeedback({
           type: 'error',
-          message: 'Lookup failed. Try again.',
+          message: t('picker.scan.lookupFailed'),
         });
       }
     },
-    [addProducts, allProducts, brandId, selectedIds],
+    [addProducts, allProducts, brandId, selectedIds, t],
   );
 
   const resetFilters = useCallback(() => {
@@ -683,13 +693,16 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
         <div className="space-y-2 border-b p-3">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
             <div>
-              <Label className="text-sm font-semibold">Available products</Label>
+              <Label className="text-sm font-semibold">{t('picker.available.title')}</Label>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                Use categories only to find products. Discount groups are built by value on the right.
+                {t('picker.available.hint')}
               </p>
             </div>
             <Badge variant="secondary" className="w-fit rounded-full px-2.5">
-              {filteredProducts.length} visible / {allProducts.length} total
+              {t('picker.available.counter', {
+                visible: filteredProducts.length,
+                total: allProducts.length,
+              })}
             </Badge>
           </div>
 
@@ -701,8 +714,8 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
                 onChange={e => setQuery(e.target.value)}
                 placeholder={
                   brandId
-                    ? 'Search name, barcode, category…'
-                    : 'Pick a brand to enable product search'
+                    ? t('picker.searchPlaceholder')
+                    : t('picker.searchDisabled')
                 }
                 disabled={!brandId}
                 className="h-9 pl-9"
@@ -715,10 +728,10 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
               disabled={!brandId || categoryOptions.length === 0}
             >
               <SelectTrigger className="h-9">
-                <SelectValue placeholder="Category" />
+                <SelectValue placeholder={t('picker.categoryPlaceholder')} />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value={ALL_CATEGORIES_VALUE}>All categories</SelectItem>
+                <SelectItem value={ALL_CATEGORIES_VALUE}>{t('picker.allCategories')}</SelectItem>
                 {categoryOptions.map(category => (
                   <SelectItem key={String(category.id)} value={String(category.id)}>
                     {category.name} ({category.count})
@@ -733,12 +746,12 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
               disabled={!brandId}
             >
               <SelectTrigger className="h-9">
-                <SelectValue placeholder="Type" />
+                <SelectValue placeholder={t('picker.typePlaceholder')} />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All sellable</SelectItem>
-                <SelectItem value="resell_product">Resell products</SelectItem>
-                <SelectItem value="pack">Packs</SelectItem>
+                <SelectItem value="all">{t('picker.type.all')}</SelectItem>
+                <SelectItem value="resell_product">{t('picker.type.resell')}</SelectItem>
+                <SelectItem value="pack">{t('picker.type.pack')}</SelectItem>
               </SelectContent>
             </Select>
 
@@ -749,8 +762,8 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
               className="size-9"
               disabled={!brandId}
               onClick={() => setScannerOpen(true)}
-              aria-label="Scan barcode"
-              title="Scan barcode"
+              aria-label={t('picker.scanBarcode')}
+              title={t('picker.scanBarcode')}
             >
               <Camera className="size-4" />
             </Button>
@@ -765,7 +778,7 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
               onClick={() => addProducts(filteredProducts)}
             >
               <CheckSquare className="size-4" />
-              Add visible to discount
+              {t('picker.addVisible')}
             </Button>
             <Button
               type="button"
@@ -775,7 +788,7 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
               disabled={selectedVisibleCount === 0}
               onClick={() => removeProducts(visibleProductIds)}
             >
-              Remove visible
+              {t('picker.removeVisible')}
             </Button>
             <Button
               type="button"
@@ -786,11 +799,11 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
               onClick={resetFilters}
             >
               <X className="size-4" />
-              Clear filters
+              {t('common:actions.clearFilters')}
             </Button>
             <div className="ml-auto hidden items-center gap-1 text-xs text-muted-foreground sm:flex">
               <Filter className="size-3.5" />
-              {selectedVisibleCount} selected in current view
+              {t('picker.selectedInView', { count: selectedVisibleCount })}
             </div>
           </div>
         </div>
@@ -799,8 +812,8 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
           {!brandId ? (
             <PickerEmptyState
               icon={<ShoppingBag className="size-9 opacity-50" />}
-              title="Select a brand first"
-              description="Products and categories will load after the brand is selected."
+              title={t('picker.empty.noBrandTitle')}
+              description={t('picker.empty.noBrandDescription')}
             />
           ) : isLoadingProducts ? (
             <div className="space-y-3 p-4">
@@ -811,21 +824,21 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
           ) : loadError ? (
             <PickerEmptyState
               icon={<PackageSearch className="size-9 opacity-50" />}
-              title="Products could not load"
-              description={loadError}
+              title={t('picker.empty.loadFailedTitle')}
+              description={t('picker.empty.loadFailedDescription')}
             />
           ) : filteredProducts.length === 0 ? (
             <PickerEmptyState
               icon={<PackageSearch className="size-9 opacity-50" />}
-              title="No products found"
-              description="Try another search, category, or product type filter."
+              title={t('picker.empty.noResultsTitle')}
+              description={t('picker.empty.noResultsDescription')}
             />
           ) : (
             <div className="space-y-2 p-3">
               {groupedProducts.length > 1 ? (
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-xs text-muted-foreground">
-                    Grouped by category for fast campaign creation.
+                    {t('picker.groupedHint')}
                   </p>
                   <div className="flex items-center gap-1">
                     <Button
@@ -835,7 +848,7 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
                       className="h-7 px-2 text-xs"
                       onClick={expandAllGroups}
                     >
-                      Expand
+                      {t('picker.expand')}
                     </Button>
                     <Button
                       type="button"
@@ -844,7 +857,7 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
                       className="h-7 px-2 text-xs"
                       onClick={collapseAllGroups}
                     >
-                      Collapse
+                      {t('picker.collapse')}
                     </Button>
                   </div>
                 </div>
@@ -879,7 +892,10 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
                             {group.name}
                           </p>
                           <p className="text-[11px] text-muted-foreground">
-                            {selectedInGroup}/{group.products.length} selected
+                            {t('picker.groupSelected', {
+                              selected: selectedInGroup,
+                              total: group.products.length,
+                            })}
                           </p>
                         </div>
                       </button>
@@ -892,7 +908,7 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
                           disabled={selectedInGroup === group.products.length}
                           onClick={() => addProducts(group.products)}
                         >
-                          Add group
+                          {t('picker.addGroup')}
                         </Button>
                         <Button
                           type="button"
@@ -902,7 +918,7 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
                           disabled={selectedInGroup === 0}
                           onClick={() => removeProducts(groupIds)}
                         >
-                          Remove
+                          {t('common:actions.remove')}
                         </Button>
                       </div>
                     </div>
@@ -943,7 +959,7 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
                                     removeProduct(product.id);
                                   }
                                 }}
-                                aria-label={`Select ${product.name}`}
+                                aria-label={t('selectItem', { name: product.name })}
                               />
                               <ProductImage product={product} />
                               <div className="min-w-0 flex-1">
@@ -951,14 +967,14 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
                                   {product.name}
                                 </p>
                                 <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                                  {product.barcode || 'No barcode'}
+                                  {product.barcode || t('picker.noBarcode')}
                                 </p>
                               </div>
                               <Badge
                                 variant={isPackProduct(product) ? 'default' : 'secondary'}
                                 className="inline-flex shrink-0 rounded-md px-1.5 py-0 text-[10px] capitalize"
                               >
-                                {productTypeLabel(product)}
+                                {productTypeLabel(product, t)}
                               </Badge>
                             </li>
                           );
@@ -979,13 +995,13 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
           <div className="flex items-start justify-between gap-3">
             <div>
               <Label className="text-sm font-semibold">
-                Discount groups
+                {t('picker.discountGroups.title')}
                 <Badge variant="secondary" className="ml-2 rounded-full text-[10px]">
                   {selected.length}
                 </Badge>
               </Label>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                Products are grouped by discount, not by category. Example: Body can be split into 15% and 20%.
+                {t('picker.discountGroups.hint')}
               </p>
             </div>
             {selected.length > 0 ? (
@@ -996,7 +1012,7 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
                 className="h-8 gap-1 text-xs text-muted-foreground"
                 onClick={() => onChange([])}
               >
-                <X className="size-3.5" /> Clear
+                <X className="size-3.5" /> {t('picker.discountGroups.clear')}
               </Button>
             ) : null}
           </div>
@@ -1004,10 +1020,10 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <Label className="text-[11px] font-medium text-muted-foreground">
-                Discount tools
+                {t('picker.tools.title')}
               </Label>
               <span className="text-[10px] text-muted-foreground">
-                New selections use these values
+                {t('picker.tools.hint')}
               </span>
             </div>
             <div className="grid gap-2 lg:grid-cols-[minmax(135px,1fr)_112px_minmax(88px,0.7fr)_auto]">
@@ -1017,10 +1033,10 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
                 disabled={selectedGroups.length === 0}
               >
                 <SelectTrigger className="h-8 text-xs">
-                  <SelectValue placeholder="Target" />
+                  <SelectValue placeholder={t('picker.tools.targetPlaceholder')} />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">All selected</SelectItem>
+                  <SelectItem value="all">{t('picker.tools.allSelected')}</SelectItem>
                   {selectedGroups.map(group => (
                     <SelectItem key={group.key} value={group.key}>
                       {group.name} ({group.lines.length})
@@ -1036,8 +1052,8 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="percentage">Percentage</SelectItem>
-                  <SelectItem value="fixed">Fixed</SelectItem>
+                  <SelectItem value="percentage">{t('discountType.percentage')}</SelectItem>
+                  <SelectItem value="fixed">{t('discountType.fixed')}</SelectItem>
                 </SelectContent>
               </Select>
               <div className="relative min-w-0">
@@ -1048,7 +1064,7 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
                   value={bulkDiscountValue}
                   onChange={e => setBulkDiscountValue(e.target.value)}
                   className="h-8 pr-12 text-xs"
-                  aria-label="Bulk discount value"
+                  aria-label={t('picker.tools.bulkValue')}
                 />
                 <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-semibold uppercase text-muted-foreground">
                   {bulkDiscountType === 'percentage' ? '%' : 'TND'}
@@ -1062,7 +1078,7 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
                 disabled={selected.length === 0}
                 onClick={applyBulkDiscount}
               >
-                {bulkApplyTarget === 'all' ? 'Apply all' : 'Apply group'}
+                {bulkApplyTarget === 'all' ? t('picker.tools.applyAll') : t('picker.tools.applyGroup')}
               </Button>
             </div>
           </div>
@@ -1086,8 +1102,8 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
           {selected.length === 0 ? (
             <PickerEmptyState
               icon={<ShoppingBag className="size-9 opacity-50" />}
-              title="No products selected"
-              description="Select a category, filtered group, or scan a product barcode."
+              title={t('picker.empty.noSelectionTitle')}
+              description={t('picker.empty.noSelectionDescription')}
             />
           ) : (
             <div className="space-y-2 p-3">
@@ -1106,7 +1122,7 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
                           type="button"
                           className="mt-1 flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
                           onClick={() => toggleSelectedGroup(group.key)}
-                          aria-label={isExpanded ? 'Collapse group' : 'Expand group'}
+                          aria-label={isExpanded ? t('picker.collapseGroup') : t('picker.expandGroup')}
                         >
                           {isExpanded ? (
                             <ChevronDown className="size-4" />
@@ -1124,7 +1140,7 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
                             </Badge>
                             {group.isMixed ? (
                               <Badge variant="outline" className="rounded-full text-[10px]">
-                                Mixed
+                                {t('picker.mixed')}
                               </Badge>
                             ) : (
                               <Badge variant="outline" className="rounded-full text-[10px]">
@@ -1145,8 +1161,8 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
                                 <SelectValue />
                               </SelectTrigger>
                               <SelectContent>
-                                <SelectItem value="percentage">Percentage</SelectItem>
-                                <SelectItem value="fixed">Fixed</SelectItem>
+                                <SelectItem value="percentage">{t('discountType.percentage')}</SelectItem>
+                                <SelectItem value="fixed">{t('discountType.fixed')}</SelectItem>
                               </SelectContent>
                             </Select>
                             <div className="relative min-w-0">
@@ -1161,7 +1177,7 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
                                   })
                                 }
                                 className="h-8 pr-11 text-xs"
-                                aria-label={`${group.name} discount value`}
+                                aria-label={t('picker.groupDiscountValue', { name: group.name })}
                               />
                               <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-semibold uppercase text-muted-foreground">
                                 {group.discount_type === 'percentage' ? '%' : 'TND'}
@@ -1173,7 +1189,7 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
                               size="icon"
                               className="size-8 rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                               onClick={() => removeSelectedGroup(group.key)}
-                              aria-label={`Remove ${group.name}`}
+                              aria-label={t('removeItem', { name: group.name })}
                             >
                               <Trash2 className="size-4" />
                             </Button>
@@ -1193,7 +1209,7 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
                                   {line.product.name}
                                 </p>
                                 <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                                  {line.product.barcode || 'No barcode'}
+                                  {line.product.barcode || t('picker.noBarcode')}
                                 </p>
                               </div>
                               <Button
@@ -1202,7 +1218,7 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
                                 variant="ghost"
                                 className="size-7 rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                                 onClick={() => removeProduct(line.product_id)}
-                                aria-label={`Remove ${line.product.name}`}
+                                aria-label={t('removeItem', { name: line.product.name })}
                               >
                                 <Trash2 className="size-4" />
                               </Button>
@@ -1221,8 +1237,8 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
                                   <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
-                                  <SelectItem value="percentage">Percentage</SelectItem>
-                                  <SelectItem value="fixed">Fixed</SelectItem>
+                                  <SelectItem value="percentage">{t('discountType.percentage')}</SelectItem>
+                                  <SelectItem value="fixed">{t('discountType.fixed')}</SelectItem>
                                 </SelectContent>
                               </Select>
                               <div className="relative">
@@ -1237,7 +1253,7 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
                                     })
                                   }
                                   className="h-8 pr-10 text-xs"
-                                  aria-label="Discount value"
+                                  aria-label={t('picker.discountValue')}
                                 />
                                 <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
                                   {line.discount_type === 'percentage' ? '%' : 'TND'}
@@ -1270,16 +1286,12 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
 function ProductImage({ product }: { product: ProductListItem }) {
   return (
     <div className="flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-md border bg-muted">
-      {product.image_url ? (
-        <img
-          src={product.image_url}
-          alt=""
-          className="size-full object-cover"
-          loading="lazy"
-        />
-      ) : (
-        <ShoppingBag className="size-4 text-muted-foreground" />
-      )}
+      <Thumbnail
+        src={product.image_url}
+        width={32}
+        className="size-full object-cover"
+        fallback={<ShoppingBag className="size-4 text-muted-foreground" />}
+      />
     </div>
   );
 }
@@ -1306,9 +1318,10 @@ export const PromotionProductPicker = memo(PromotionProductPickerImpl);
 
 /** Convenience: a tiny inline loader for use during async settings transitions. */
 export function ProductPickerLoading() {
+  const { t } = useTranslation();
   return (
     <div className="flex h-[400px] items-center justify-center text-muted-foreground">
-      <Loader2 className="mr-2 size-4 animate-spin" /> Loading…
+      <Loader2 className="mr-2 size-4 animate-spin" /> {t('states.loading')}
     </div>
   );
 }

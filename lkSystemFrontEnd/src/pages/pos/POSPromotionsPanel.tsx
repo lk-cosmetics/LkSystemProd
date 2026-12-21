@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Tag,
   Loader2,
@@ -13,7 +14,7 @@ import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { promotionService } from '@/services/promotion.service';
 import { isPromotionLive } from '@/services/offlinePOS.service';
-import { TUNIS_TZ } from '@/lib/tunisTime';
+import { formatDate } from '@/i18n/format';
 import type { PromotionListItem, SalesChannel } from '@/types';
 import { fmtTND } from './types';
 
@@ -28,16 +29,13 @@ function formatDiscount(promo: PromotionListItem): string {
   return `${fmtTND(val)} TND`;
 }
 
-function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString('fr-TN', {
-    timeZone: TUNIS_TZ,
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  });
+/** "05 déc. 2026" / "05 Dec 2026", in the interface language, Tunis time. */
+function formatPromoDate(iso: string): string {
+  return formatDate(iso, { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
 export function POSPromotionsPanel({ channelId, selectedChannel }: POSPromotionsPanelProps) {
+  const { t } = useTranslation('posUi');
   const [promotions, setPromotions] = useState<PromotionListItem[]>([]);
   const [loading, setLoading] = useState(false);
 
@@ -81,7 +79,7 @@ export function POSPromotionsPanel({ channelId, selectedChannel }: POSPromotions
     return (
       <div className="flex flex-col items-center justify-center py-16 text-muted-foreground">
         <Tag className="size-10 mb-3 opacity-40" />
-        <p className="text-sm">Select a sales channel to view promotions</p>
+        <p className="text-sm">{t('promotions.selectChannel')}</p>
       </div>
     );
   }
@@ -90,7 +88,7 @@ export function POSPromotionsPanel({ channelId, selectedChannel }: POSPromotions
     return (
       <div className="flex flex-col items-center justify-center py-16 text-muted-foreground">
         <Loader2 className="size-10 mb-3 opacity-40 animate-spin" />
-        <p className="text-sm">Loading promotions...</p>
+        <p className="text-sm">{t('promotions.loading')}</p>
       </div>
     );
   }
@@ -99,9 +97,9 @@ export function POSPromotionsPanel({ channelId, selectedChannel }: POSPromotions
     return (
       <div className="flex flex-col items-center justify-center py-16 text-muted-foreground">
         <Tag className="size-10 mb-3 opacity-40" />
-        <p className="text-sm font-medium">No active promotions</p>
+        <p className="text-sm font-medium">{t('promotions.empty')}</p>
         <p className="text-xs mt-1 text-center max-w-[220px]">
-          Activate promotions from the Promotions management page to see them here.
+          {t('promotions.emptyHint')}
         </p>
       </div>
     );
@@ -111,7 +109,7 @@ export function POSPromotionsPanel({ channelId, selectedChannel }: POSPromotions
     <ScrollArea className="flex-1 min-h-0">
       <div className="flex flex-col gap-2 pr-2 pb-4">
         <p className="text-xs text-muted-foreground px-0.5">
-          {promotions.length} active promotion{promotions.length !== 1 ? 's' : ''}
+          {t('promotions.count', { count: promotions.length })}
         </p>
         {promotions.map(promo => (
           <div
@@ -141,7 +139,7 @@ export function POSPromotionsPanel({ channelId, selectedChannel }: POSPromotions
                 ) : (
                   <DollarSign className="size-3 mr-1" />
                 )}
-                {formatDiscount(promo)} off
+                {t('promotions.discountOff', { discount: formatDiscount(promo) })}
               </Badge>
             </div>
 
@@ -156,15 +154,21 @@ export function POSPromotionsPanel({ channelId, selectedChannel }: POSPromotions
               <div className="flex items-center gap-1">
                 <CalendarClock className="size-3.5" />
                 <span>
-                  {formatDate(promo.start_date)} – {promo.end_date ? formatDate(promo.end_date) : 'no end date'}
+                  {formatPromoDate(promo.start_date)} –{' '}
+                  {promo.end_date
+                    ? formatPromoDate(promo.end_date)
+                    : t('promotions.noEndDate')}
                 </span>
               </div>
               {promo.max_usage != null ? (
                 <span className="tabular-nums">
-                  {promo.current_usage}/{promo.max_usage} used
+                  {t('promotions.usage', {
+                    used: promo.current_usage,
+                    max: promo.max_usage,
+                  })}
                 </span>
               ) : (
-                <span>Unlimited</span>
+                <span>{t('promotions.unlimited')}</span>
               )}
             </div>
 
@@ -173,12 +177,16 @@ export function POSPromotionsPanel({ channelId, selectedChannel }: POSPromotions
               {promo.is_currently_active ? (
                 <>
                   <CheckCircle2 className="size-3.5 text-green-500" />
-                  <span className="text-green-600 font-medium">Currently active</span>
+                  <span className="text-green-600 font-medium">
+                    {t('promotions.currentlyActive')}
+                  </span>
                 </>
               ) : (
                 <>
                   <XCircle className="size-3.5 text-muted-foreground" />
-                  <span className="text-muted-foreground">Scheduled</span>
+                  <span className="text-muted-foreground">
+                    {t('promotions.scheduled')}
+                  </span>
                 </>
               )}
             </div>

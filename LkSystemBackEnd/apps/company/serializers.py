@@ -5,6 +5,7 @@ LkSystem Company App - Serializers
 from rest_framework import serializers
 from drf_spectacular.utils import extend_schema_field, OpenApiExample
 from drf_spectacular.types import OpenApiTypes
+from apps.products.images import validate_uploaded_image
 from .models import Company
 
 
@@ -15,7 +16,11 @@ class CompanySerializer(serializers.ModelSerializer):
     """
     
     brands_count = serializers.SerializerMethodField(read_only=True, help_text='Number of brands under this company')
-    logo = serializers.ImageField(required=False, allow_null=True, use_url=True, help_text='Company logo image file')
+    logo = serializers.ImageField(
+        required=False, allow_null=True, use_url=True, help_text='Company logo image file',
+        # Same size / pixel / format limits as product and category pictures.
+        validators=[validate_uploaded_image],
+    )
     
     # Make these fields explicitly optional in the API with helpful descriptions
     name = serializers.CharField(

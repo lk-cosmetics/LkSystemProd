@@ -11,13 +11,15 @@ updated user payload. The frontend swaps the tokens and purges its cache.
 
 from __future__ import annotations
 
+from django.utils.translation import gettext as _
 from drf_spectacular.utils import extend_schema, OpenApiResponse
-from rest_framework import status
+from rest_framework import serializers, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.rbac.services import PermissionService
+from apps.users.models import User
 from apps.users.workspace import WorkspaceService, WorkspaceError
 
 
@@ -44,6 +46,7 @@ def _build_user_payload(user) -> dict:
         'current_brand_id': user.current_brand_id,
         'allowed_brand_ids': user.get_allowed_brand_ids(),
         'hidden_pages': PermissionService.hidden_page_keys(user),
+        'language': user.language,
     }
 
 
@@ -139,7 +142,7 @@ class SwitchWorkspaceView(APIView):
             )
         except (TypeError, ValueError):
             return Response(
-                {'detail': 'Invalid company_id or brand_id.'},
+                {'detail': _('Invalid company_id or brand_id.')},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -153,6 +156,10 @@ class SwitchWorkspaceView(APIView):
             'refresh': str(refresh),
             'user': _build_user_payload(user),
         })
+
+
+class MyPreferencesSerializer(serializers.Serializer):
+    language = serializers.ChoiceField(choices=User.Language.choices)
 
 
 class CurrentIdentityView(APIView):
@@ -174,3 +181,18 @@ class CurrentIdentityView(APIView):
     )
     def get(self, request):
         return Response({'user': _build_user_payload(request.user)})
+
+    @extend_schema(
+        tags=['Auth'],
+        summary='Update my preferences',
+        description='Only the caller\'s own interface language can be set here.',
+        request=MyPreferencesSerializer,
+        responses={200: OpenApiResponse(description='Current user payload.')},
+    )
+    def patch(self, request):
+        serializer = MyPreferencesSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = request.user
+        user.language = serializer.validated_data['language']
+        user.save(update_fields=['language', 'updated_at'])
+        return Response({'user': _build_user_payload(user)})

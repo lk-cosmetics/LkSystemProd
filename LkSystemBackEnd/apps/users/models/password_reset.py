@@ -3,6 +3,7 @@ LkSystem Users App - Password Reset Token Model
 Secure token-based password reset functionality.
 """
 
+import hashlib
 import secrets
 from datetime import timedelta
 from django.db import models
@@ -21,18 +22,19 @@ class PasswordResetToken(models.Model):
     
     - Tokens expire after 1 hour
     - Only one active token per user
-    - Token is hashed for security
+    - Only the SHA-256 of the token is stored: the token itself exists only in
+      the e-mail, so a database or backup leak cannot be used to reset anyone
     - Tracks usage and expiration
     """
-    
+
     user = models.ForeignKey(
         'users.User',
         on_delete=models.CASCADE,
         related_name='password_reset_tokens',
         verbose_name='User'
     )
-    
-    # Token - stored as hash, actual token sent via email
+
+    # SHA-256 hex digest of the token (see hash_token); the token is e-mailed.
     token = models.CharField(
         max_length=64,
         unique=True,
@@ -83,24 +85,32 @@ class PasswordResetToken(models.Model):
     def generate_token(cls):
         """Generate a secure random token."""
         return secrets.token_urlsafe(32)
-    
+
+    @staticmethod
+    def hash_token(token):
+        """What is stored and looked up for a token (it is never kept as is)."""
+        return hashlib.sha256(token.encode()).hexdigest()
+
     @classmethod
     def create_for_user(cls, user, ip_address=None):
         """
         Create a new reset token for a user.
         Invalidates any existing tokens for the same user.
+
+        Returns ``(row, token)``: the token goes in the e-mail, the row only
+        keeps its hash.
         """
         # Invalidate existing tokens
         cls.objects.filter(user=user, is_used=False).update(is_used=True)
-        
+
         # Create new token
         token = cls.generate_token()
         reset_token = cls.objects.create(
             user=user,
-            token=token,
+            token=cls.hash_token(token),
             ip_address=ip_address
         )
-        
+
         return reset_token, token
     
     def mark_as_used(self):

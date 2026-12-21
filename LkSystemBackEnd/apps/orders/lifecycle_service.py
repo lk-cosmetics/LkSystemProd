@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from django.db import models, transaction
 from django.utils import timezone
+from django.utils.translation import gettext as _
+from django.utils.translation import ngettext, pgettext
 
 from apps.inventory.models import InventoryMovement, SalesChannelInventory
 from apps.orders.delivery_service import DeliverySubmissionService
@@ -24,6 +26,15 @@ class LifecycleError(Exception):
     def __init__(self, message: str):
         self.message = message
         super().__init__(message)
+
+
+def _company_products(order):
+    """Products an order may reference by id (packaging, replacements): its
+    own company's, or brandless ones. Another company's product is reported
+    as "not found" — its stock is never touched and its name never shown."""
+    return Product.objects.filter(
+        models.Q(brand__isnull=True) | models.Q(brand__company_id=order.company_id)
+    )
 
 
 class OrderLifecycleService:
@@ -46,12 +57,12 @@ class OrderLifecycleService:
     @staticmethod
     def _ensure_active(order: Order) -> None:
         if order.is_deleted:
-            raise LifecycleError('Order is soft-deleted and cannot be processed.')
+            raise LifecycleError(_('Order is soft-deleted and cannot be processed.'))
 
     @staticmethod
     def _ensure_not_cancelled(order: Order) -> None:
         if order.status in (Order.Status.CANCELED, Order.Status.RETURNED):
-            raise LifecycleError('Order is in a terminal status and cannot be processed.')
+            raise LifecycleError(_('Order is in a terminal status and cannot be processed.'))
 
     @classmethod
     def _assert_stock_available(
@@ -82,18 +93,32 @@ class OrderLifecycleService:
 
         shown = shortfalls[:6]
         detail = '; '.join(
-            f"{s['product_name'] or ('product #' + str(s['product_id']))} "
-            f"(need {s['required']}, available {s['available']})"
+            _('%(product)s (need %(required)s, available %(available)s)') % {
+                'product': (
+                    s['product_name']
+                    or _('product #%(id)s') % {'id': s['product_id']}
+                ),
+                'required': s['required'],
+                'available': s['available'],
+            }
             for s in shown
         )
         remaining = len(shortfalls) - len(shown)
         if remaining > 0:
-            detail += f"; and {remaining} more product(s)"
+            detail += '; ' + ngettext(
+                'and %(count)d more product',
+                'and %(count)d more products',
+                remaining,
+            ) % {'count': remaining}
 
         if context == 'pos':
-            message = f'Cannot send to POS — insufficient stock at {channel_label}: {detail}.'
+            message = _(
+                'Cannot send to POS — insufficient stock at %(channel)s: %(detail)s.'
+            ) % {'channel': channel_label, 'detail': detail}
         else:
-            message = f'Cannot send to delivery — insufficient stock in {channel_label}: {detail}.'
+            message = _(
+                'Cannot send to delivery — insufficient stock in %(channel)s: %(detail)s.'
+            ) % {'channel': channel_label, 'detail': detail}
         raise LifecycleError(message)
 
 
@@ -252,7 +277,7 @@ class OrderLifecycleService:
         cls._ensure_active(order)
         cls._ensure_not_cancelled(order)
         if order.status in (Order.Status.CONFIRMED, Order.Status.PACKAGING, Order.Status.DONE):
-            raise LifecycleError('Confirmed orders cannot be marked as not answered.')
+            raise LifecycleError(_('Confirmed orders cannot be marked as not answered.'))
 
         now = timezone.now()
         order.not_answered_attempts = (order.not_answered_attempts or 0) + 1
@@ -287,7 +312,11 @@ class OrderLifecycleService:
         ):
             OrderStatusService.transition(
                 order, Order.Status.NOT_ANSWERED, actor=actor,
-                note=f'{order.not_answered_attempts} unanswered attempts',
+                note=ngettext(
+                    '%(count)d unanswered attempt',
+                    '%(count)d unanswered attempts',
+                    order.not_answered_attempts,
+                ) % {'count': order.not_answered_attempts},
             )
         return order
 
@@ -298,7 +327,7 @@ class OrderLifecycleService:
         order = cls._lock(order)
         cls._ensure_active(order)
         if order.status != Order.Status.DELAYED:
-            raise LifecycleError('Only delayed orders can be restored to pending.')
+            raise LifecycleError(_('Only delayed orders can be restored to pending.'))
 
         # delay_date / delay_reason are cleared by the status transition below
         # (same save as the status change — see OrderStatusService.transition).
@@ -319,7 +348,7 @@ class OrderLifecycleService:
         from apps.orders.status_service import OrderStatusService
         OrderStatusService.transition(
             order, Order.Status.NEW, actor=actor,
-            note='delay removed — restored to pending', force=True,
+            note=pgettext('order status note', 'delay removed — restored to pending'), force=True,
         )
         return order
 
@@ -330,7 +359,7 @@ class OrderLifecycleService:
         cls._ensure_active(order)
         cls._ensure_not_cancelled(order)
         if order.status in (Order.Status.CONFIRMED, Order.Status.PACKAGING, Order.Status.DONE):
-            raise LifecycleError('Order is already confirmed.')
+            raise LifecycleError(_('Order is already confirmed.'))
 
         now = timezone.now()
         order.confirmed_at = now
@@ -370,9 +399,9 @@ class OrderLifecycleService:
         cls._ensure_active(order)
         cls._ensure_not_cancelled(order)
         if not delay_date:
-            raise LifecycleError('Delay date is required for delayed orders.')
+            raise LifecycleError(_('Delay date is required for delayed orders.'))
         if order.delivery_reference:
-            raise LifecycleError('Order already entered delivery and cannot be delayed.')
+            raise LifecycleError(_('Order already entered delivery and cannot be delayed.'))
 
         now = timezone.now()
         order.delay_date = delay_date
@@ -406,7 +435,7 @@ class OrderLifecycleService:
         order = cls._lock(order)
         cls._ensure_active(order)
         if order.status == Order.Status.CANCELED:
-            raise LifecycleError('Order is already cancelled.')
+            raise LifecycleError(_('Order is already cancelled.'))
 
         now = timezone.now()
         order.cancellation_reason = reason
@@ -448,9 +477,9 @@ class OrderLifecycleService:
         cls._ensure_active(order)
         cls._ensure_not_cancelled(order)
         if order.in_store_pickup:
-            raise LifecycleError('Order is already marked as in-store pickup.')
+            raise LifecycleError(_('Order is already marked as in-store pickup.'))
         if order.status != Order.Status.CONFIRMED:
-            raise LifecycleError('Order must be confirmed before pickup/POS flow.')
+            raise LifecycleError(_('Order must be confirmed before pickup/POS flow.'))
 
         order.in_store_pickup = True
         if note:
@@ -471,18 +500,18 @@ class OrderLifecycleService:
         cls._ensure_active(order)
         cls._ensure_not_cancelled(order)
         if order.status != Order.Status.CONFIRMED:
-            raise LifecycleError('Order must be confirmed before sending to POS.')
+            raise LifecycleError(_('Order must be confirmed before sending to POS.'))
         if order.delivery_reference:
-            raise LifecycleError('Order has already entered delivery and cannot be sent to POS.')
+            raise LifecycleError(_('Order has already entered delivery and cannot be sent to POS.'))
         if order.sent_to_pos_at:
-            raise LifecycleError('Order has already been sent to POS.')
+            raise LifecycleError(_('Order has already been sent to POS.'))
         # Any sales channel can act as a POS pickup/checkout location (POS and
         # WooCommerce alike); it just has to be active, same-brand, and hold the
         # stock. The destination is validated/checked out from the POS page.
         if not pos_sales_channel.is_active:
-            raise LifecycleError('Selected destination channel is inactive.')
+            raise LifecycleError(_('Selected destination channel is inactive.'))
         if pos_sales_channel.brand_id != order.sales_channel.brand_id:
-            raise LifecycleError('Selected destination must belong to the same brand as this order.')
+            raise LifecycleError(_('Selected destination must belong to the same brand as this order.'))
 
         # Stock gate: the selected POS location must physically hold enough of
         # every linked product before we route the order there.
@@ -514,7 +543,9 @@ class OrderLifecycleService:
         from apps.orders.status_service import OrderStatusService
         OrderStatusService.transition(
             order, Order.Status.PACKAGING, actor=actor,
-            note=f'sent to POS {pos_sales_channel.name}',
+            note=pgettext('order status note', 'sent to POS %(channel)s') % {
+                'channel': pos_sales_channel.name,
+            },
         )
         # Tell the till's cashier(s) an order is waiting (best-effort; the
         # notification itself fans out after commit and never raises).
@@ -543,9 +574,9 @@ class OrderLifecycleService:
         cls._ensure_active(order)
         cls._ensure_not_cancelled(order)
         if not order.sent_to_pos_at:
-            raise LifecycleError('Order must be sent to POS before validation.')
+            raise LifecycleError(_('Order must be sent to POS before validation.'))
         if order.pos_validated_at:
-            raise LifecycleError('Order has already been validated by POS.')
+            raise LifecycleError(_('Order has already been validated by POS.'))
 
         from apps.sales_channels.cash_session_service import (
             CashSessionError,
@@ -582,7 +613,7 @@ class OrderLifecycleService:
         from apps.orders.status_service import OrderStatusService
         OrderStatusService.transition(
             order, Order.Status.DONE, actor=actor,
-            note='POS validated', force=True,
+            note=pgettext('order status note', 'POS validated'), force=True,
         )
 
         from apps.orders.service import OrderIngestionError, OrderIngestionService
@@ -596,15 +627,15 @@ class OrderLifecycleService:
             if not line.product:
                 continue
             if line.product.product_type == Product.ProductType.PACKAGING_ITEM:
-                raise LifecycleError(
+                raise LifecycleError(_(
                     'POS validation cannot include packaging-type items. '
                     'Use the packaging endpoint to add packaging.'
-                )
+                ))
             if not line.product.is_sellable:
-                raise LifecycleError(
-                    f'Product "{line.product.name}" ({line.product.product_type}) is not sellable. '
+                raise LifecycleError(_(
+                    'Product "%(name)s" (%(type)s) is not sellable. '
                     'Only resell_product and pack items can appear on a customer order.'
-                )
+                ) % {'name': line.product.name, 'type': line.product.product_type})
         try:
             OrderIngestionService._sync_inventory_movements(
                 order,
@@ -738,16 +769,16 @@ class OrderLifecycleService:
                 continue
             if product.product_type != Product.ProductType.PACKAGING_ITEM:
                 raise LifecycleError(
-                    f'Product "{product.name}" is not a packaging item.'
+                    _('Product "%(name)s" is not a packaging item.') % {'name': product.name}
                 )
             inventory = inventories.get(product_id)
             if delta > 0:
                 if not inventory or inventory.available_quantity < delta:
                     available = inventory.available_quantity if inventory else 0
-                    raise LifecycleError(
-                        f'Insufficient packaging stock for "{product.name}". '
-                        f'Required: {delta}, available: {available}.'
-                    )
+                    raise LifecycleError(_(
+                        'Insufficient packaging stock for "%(name)s". '
+                        'Required: %(required)s, available: %(available)s.'
+                    ) % {'name': product.name, 'required': delta, 'available': available})
                 quantity_before = inventory.quantity
                 quantity_after = quantity_before - delta
                 InventoryMovement.objects.create(
@@ -759,7 +790,7 @@ class OrderLifecycleService:
                     quantity_before=quantity_before,
                     quantity_after=quantity_after,
                     external_reference=order.order_number,
-                    notes=f"Packaging deduction for order {order.order_number}",
+                    notes=_('Packaging deduction for order %(order)s') % {'order': order.order_number},
                     created_by=actor,
                     completed_at=timezone.now(),
                 )
@@ -778,7 +809,7 @@ class OrderLifecycleService:
                     quantity_before=quantity_before,
                     quantity_after=quantity_after,
                     external_reference=order.order_number,
-                    notes=f"Packaging reversal for order {order.order_number}",
+                    notes=_('Packaging reversal for order %(order)s') % {'order': order.order_number},
                     created_by=actor,
                     completed_at=timezone.now(),
                 )
@@ -813,42 +844,46 @@ class OrderLifecycleService:
         cls._ensure_not_cancelled(order)
         if order.status == Order.Status.RETURNED or order.returned_at:
             raise LifecycleError(
-                'Packaging is blocked for returned orders.'
+                _('Packaging is blocked for returned orders.')
             )
 
         if not (order.delivery_code or order.delivery_reference or order.in_store_pickup):
-            raise LifecycleError(
+            raise LifecycleError(_(
                 'Packaging requires a delivery code or in-store pickup flag. '
                 'Send the order to delivery (or POS) first.'
-            )
+            ))
         already_packaged = bool(order.packaged_at)
         if already_packaged and not allow_update:
             raise LifecycleError(
-                'Order is already packaged. Pass allow_update=True to update packaging.'
+                _('Order is already packaged. Pass allow_update=True to update packaging.')
             )
 
         # Normalize the desired payload to {product_id: quantity}
         if not isinstance(packaging_items, list) or not packaging_items:
-            raise LifecycleError('At least one packaging item is required.')
+            raise LifecycleError(_('At least one packaging item is required.'))
         desired: dict[int, int] = {}
         for item in packaging_items:
             try:
                 pid = int(item.get('product_id'))
                 qty = int(item.get('quantity'))
             except (TypeError, ValueError) as exc:
-                raise LifecycleError('Invalid packaging item payload.') from exc
+                raise LifecycleError(_('Invalid packaging item payload.')) from exc
             if qty <= 0:
-                raise LifecycleError('Packaging quantity must be greater than zero.')
+                raise LifecycleError(_('Packaging quantity must be greater than zero.'))
             desired[pid] = desired.get(pid, 0) + qty
 
-        products = {p.id: p for p in Product.objects.filter(id__in=desired.keys())}
+        products = {
+            p.id: p for p in _company_products(order).filter(id__in=desired.keys())
+        }
         for pid in desired:
             product = products.get(pid)
             if not product:
-                raise LifecycleError(f'Packaging product id={pid} not found.')
+                raise LifecycleError(
+                    _('Packaging product id=%(id)s not found.') % {'id': pid}
+                )
             if product.product_type != Product.ProductType.PACKAGING_ITEM:
                 raise LifecycleError(
-                    f'Product "{product.name}" is not a packaging item.'
+                    _('Product "%(name)s" is not a packaging item.') % {'name': product.name}
                 )
 
         # Replace existing packaging-type OrderLine rows with the new set.
@@ -901,7 +936,7 @@ class OrderLifecycleService:
         from apps.orders.status_service import OrderStatusService
         OrderStatusService.transition(
             order, Order.Status.DONE, actor=actor,
-            note='packaging completed', force=True,
+            note=_('packaging completed'), force=True,
         )
 
         OrderLoggingService.log(
@@ -944,7 +979,7 @@ class OrderLifecycleService:
         order = cls._lock(order)
         cls._ensure_active(order)
         if not order.packaged_at:
-            raise LifecycleError('Order has no packaging to reverse.')
+            raise LifecycleError(_('Order has no packaging to reverse.'))
 
         # Reverse stock by passing desired={} → every previously-moved product
         # becomes a RETURN_IN movement.
@@ -976,7 +1011,7 @@ class OrderLifecycleService:
             OrderStatusService.transition(
                 order,
                 Order.Status.PACKAGING if in_fulfilment else Order.Status.CONFIRMED,
-                actor=actor, note='packaging reversed', force=True,
+                actor=actor, note=_('packaging reversed'), force=True,
             )
         # Packaging recorded the customer-line SALE (package_order). The order
         # is no longer done, so undo that sale and, for a courier order, take
@@ -995,11 +1030,11 @@ class OrderLifecycleService:
             cls._ensure_active(locked)
             cls._ensure_not_cancelled(locked)
             if locked.in_store_pickup:
-                raise LifecycleError('In-store pickup orders must go through POS, not delivery.')
+                raise LifecycleError(_('In-store pickup orders must go through POS, not delivery.'))
             if locked.status != Order.Status.CONFIRMED:
-                raise LifecycleError('Order must be confirmed before delivery submission.')
+                raise LifecycleError(_('Order must be confirmed before delivery submission.'))
             if locked.delivery_reference:
-                raise LifecycleError('Order has already been sent to delivery.')
+                raise LifecycleError(_('Order has already been sent to delivery.'))
 
             # Reserve stock at the point the order enters fulfilment (delivery).
             # Without force, an insufficient channel raises a shortfall message
@@ -1021,7 +1056,7 @@ class OrderLifecycleService:
             with transaction.atomic():
                 OrderStatusService.transition(
                     cls._lock(order), Order.Status.PACKAGING,
-                    actor=actor, note='submitted to delivery',
+                    actor=actor, note=pgettext('order status note', 'submitted to delivery'),
                 )
         return result
 
@@ -1055,9 +1090,9 @@ class OrderLifecycleService:
         order = cls._lock(order)
         cls._ensure_active(order)
         if order.returned_at or order.status == Order.Status.RETURNED:
-            raise LifecycleError('Order return has already been processed.')
+            raise LifecycleError(_('Order return has already been processed.'))
         if order.status not in (Order.Status.DONE, Order.Status.PACKAGING):
-            raise LifecycleError('Only completed (or in-fulfilment) orders can be returned.')
+            raise LifecycleError(_('Only completed (or in-fulfilment) orders can be returned.'))
 
         # A POS refund is a financial event in today's drawer. It may not be
         # posted into an already-closed session; on a later day a fresh session
@@ -1077,7 +1112,9 @@ class OrderLifecycleService:
 
         resolved_return_type = (return_type or Order.ReturnType.RETURNED) or Order.ReturnType.RETURNED
         if resolved_return_type not in dict(Order.ReturnType.choices):
-            raise LifecycleError(f'Invalid return_type: {return_type}')
+            raise LifecycleError(
+                _('Invalid return_type: %(value)s') % {'value': return_type}
+            )
 
         order.returned_at = timezone.now()
         order.returned_by = actor
@@ -1190,10 +1227,9 @@ class OrderLifecycleService:
                     quantity_before=before,
                     quantity_after=before - quantity,
                     external_reference=order.order_number,
-                    notes=(
-                        f"Return {return_type} for order {order.order_number} "
-                        f"(never sold — written off)"
-                    ),
+                    notes=_(
+                        'Return %(type)s for order %(order)s (never sold — written off)'
+                    ) % {'type': return_type, 'order': order.order_number},
                     created_by=actor,
                     completed_at=timezone.now(),
                 )
@@ -1242,26 +1278,30 @@ class OrderLifecycleService:
                 'source_pack': None,
             }]
         if not product.pack_items:
-            raise LifecycleError(f'Pack "{product.name}" has no configured components.')
+            raise LifecycleError(
+                _('Pack "%(name)s" has no configured components.') % {'name': product.name}
+            )
 
         stock_items: list[dict] = []
         errors: list[str] = []
         for item in product.pack_items:
             if not isinstance(item, dict):
-                errors.append('invalid component row')
+                errors.append(_('invalid component row'))
                 continue
             try:
                 component_id = int(item.get('product_id'))
                 per_pack_quantity = int(item.get('quantity'))
             except (TypeError, ValueError):
-                errors.append('invalid component identifier or quantity')
+                errors.append(_('invalid component identifier or quantity'))
                 continue
             if per_pack_quantity <= 0:
-                errors.append(f'component {component_id} has a non-positive quantity')
+                errors.append(
+                    _('component %(id)s has a non-positive quantity') % {'id': component_id}
+                )
                 continue
             component = products.get(component_id)
             if not component:
-                errors.append(f'component {component_id} is missing')
+                errors.append(_('component %(id)s is missing') % {'id': component_id})
                 continue
             stock_items.append({
                 'product': component,
@@ -1271,7 +1311,8 @@ class OrderLifecycleService:
 
         if errors:
             raise LifecycleError(
-                f'Pack "{product.name}" cannot be returned: {"; ".join(errors)}.'
+                _('Pack "%(name)s" cannot be returned: %(errors)s.')
+                % {'name': product.name, 'errors': '; '.join(errors)}
             )
         return stock_items
 
@@ -1313,7 +1354,10 @@ class OrderLifecycleService:
             stock_item['product'].id: stock_item['source_pack']
             for stock_item in stock_items
         }
-        line_label = line.product.name if line.product else f'line {line.id}'
+        line_label = (
+            line.product.name if line.product
+            else _('line %(id)s') % {'id': line.id}
+        )
         allowed = {
             line.ReturnCondition.GOOD,
             line.ReturnCondition.DAMAGED,
@@ -1328,17 +1372,18 @@ class OrderLifecycleService:
                 quantity = int(component_condition.get('quantity'))
             except (TypeError, ValueError):
                 raise LifecycleError(
-                    f'Invalid unit classification for "{line_label}".'
+                    _('Invalid unit classification for "%(line)s".') % {'line': line_label}
                 )
             condition = component_condition.get('condition')
             if product_id not in expected:
                 raise LifecycleError(
-                    f'Product id={product_id} is not part of "{line_label}".'
+                    _('Product id=%(id)s is not part of "%(line)s".')
+                    % {'id': product_id, 'line': line_label}
                 )
             if quantity <= 0 or condition not in allowed:
                 raise LifecycleError(
-                    f'Invalid return quantity or condition for '
-                    f'"{products[product_id].name}".'
+                    _('Invalid return quantity or condition for "%(name)s".')
+                    % {'name': products[product_id].name}
                 )
             classified_totals[product_id] = (
                 classified_totals.get(product_id, 0) + quantity
@@ -1355,16 +1400,21 @@ class OrderLifecycleService:
             actual_quantity = classified_totals.get(product_id, 0)
             if actual_quantity != expected_quantity:
                 mismatches.append(
-                    f'{products[product_id].name}: expected {expected_quantity}, '
-                    f'classified {actual_quantity}'
+                    _('%(name)s: expected %(expected)s, classified %(actual)s') % {
+                        'name': products[product_id].name,
+                        'expected': expected_quantity,
+                        'actual': actual_quantity,
+                    }
                 )
         unexpected_ids = set(classified_totals) - set(expected)
         if unexpected_ids:
-            mismatches.extend(f'unexpected product id={pid}' for pid in unexpected_ids)
+            mismatches.extend(
+                _('unexpected product id=%(id)s') % {'id': pid} for pid in unexpected_ids
+            )
         if mismatches:
             raise LifecycleError(
-                f'Incomplete return for "{line_label}": '
-                f'{"; ".join(mismatches)}.'
+                _('Incomplete return for "%(line)s": %(mismatches)s.')
+                % {'line': line_label, 'mismatches': '; '.join(mismatches)}
             )
         return conditioned
 
@@ -1396,7 +1446,7 @@ class OrderLifecycleService:
             if item.get('replacement_product_id')
         }
         replacement_products = {
-            p.id: p for p in Product.objects.filter(id__in=replacement_ids)
+            p.id: p for p in _company_products(order).filter(id__in=replacement_ids)
         } if replacement_ids else {}
 
         inv_product_ids: set[int] = set()
@@ -1433,7 +1483,9 @@ class OrderLifecycleService:
             if not line or not line.product_id:
                 continue
             if condition not in dict(line.ReturnCondition.choices):
-                raise LifecycleError(f'Invalid line condition: {condition}')
+                raise LifecycleError(
+                    _('Invalid line condition: %(value)s') % {'value': condition}
+                )
 
             qty = line.quantity
             stock_items = cls._stock_items_for_product(line.product, qty, stock_products)
@@ -1474,7 +1526,10 @@ class OrderLifecycleService:
                     item_condition = stock_item.get('condition', condition)
                     inventory = inventories.get(product.id)
                     before = inventory.quantity if inventory else 0
-                    pack_note = f" (pack: {source_pack.name})" if source_pack else ''
+                    pack_note = (
+                        ' ' + _('(pack: %(pack)s)') % {'pack': source_pack.name}
+                        if source_pack else ''
+                    )
                     if unsold and item_condition == line.ReturnCondition.GOOD:
                         # Never left on-hand: nothing to add back (the
                         # reservation is released by process_return()).
@@ -1512,11 +1567,14 @@ class OrderLifecycleService:
                                 quantity_before=before,
                                 quantity_after=before - item_qty,
                                 external_reference=order.order_number,
-                                notes=(
-                                    f"Return {item_condition} for order "
-                                    f"{order.order_number}{pack_note} "
-                                    f"(never sold — written off)"
-                                ),
+                                notes=_(
+                                    'Return %(condition)s for order %(order)s%(pack)s '
+                                    '(never sold — written off)'
+                                ) % {
+                                    'condition': item_condition,
+                                    'order': order.order_number,
+                                    'pack': pack_note,
+                                },
                                 created_by=actor,
                                 completed_at=timezone.now(),
                             )
@@ -1537,7 +1595,9 @@ class OrderLifecycleService:
                             quantity_before=before,
                             quantity_after=after,
                             external_reference=order.order_number,
-                            notes=f"Return GOOD for order {order.order_number}{pack_note}",
+                            notes=_('Return GOOD for order %(order)s%(pack)s') % {
+                                'order': order.order_number, 'pack': pack_note,
+                            },
                             created_by=actor,
                             completed_at=timezone.now(),
                         )
@@ -1567,10 +1627,9 @@ class OrderLifecycleService:
                             quantity_before=before,
                             quantity_after=before,
                             external_reference=order.order_number,
-                            notes=(
-                                f"Return DAMAGED for order "
-                                f"{order.order_number}{pack_note}"
-                            ),
+                            notes=_('Return DAMAGED for order %(order)s%(pack)s') % {
+                                'order': order.order_number, 'pack': pack_note,
+                            },
                             created_by=actor,
                             completed_at=timezone.now(),
                         )
@@ -1603,18 +1662,21 @@ class OrderLifecycleService:
 
             elif condition == line.ReturnCondition.EXCHANGED:
                 if unsold:
-                    raise LifecycleError(
+                    raise LifecycleError(_(
                         'An order that was never delivered cannot be exchanged. '
                         'Return it (good / damaged / missing) and create a new order.'
-                    )
+                    ))
                 rep_id = item.get('replacement_product_id')
                 if not rep_id:
                     raise LifecycleError(
-                        f'Replacement product required for EXCHANGED line {line.id}.'
+                        _('Replacement product required for EXCHANGED line %(id)s.')
+                        % {'id': line.id}
                     )
                 rep = replacement_products.get(int(rep_id))
                 if not rep:
-                    raise LifecycleError(f'Replacement product id={rep_id} not found.')
+                    raise LifecycleError(
+                        _('Replacement product id=%(id)s not found.') % {'id': rep_id}
+                    )
                 line.replacement_product = rep
                 update_fields.append('replacement_product')
 
@@ -1626,7 +1688,10 @@ class OrderLifecycleService:
                     inventory = inventories.get(product.id)
                     before = inventory.quantity if inventory else 0
                     after = before + item_qty
-                    pack_note = f" (pack: {source_pack.name})" if source_pack else ''
+                    pack_note = (
+                        ' ' + _('(pack: %(pack)s)') % {'pack': source_pack.name}
+                        if source_pack else ''
+                    )
                     InventoryMovement.objects.create(
                         sales_channel=sales_channel,
                         product=product,
@@ -1636,7 +1701,9 @@ class OrderLifecycleService:
                         quantity_before=before,
                         quantity_after=after,
                         external_reference=order.order_number,
-                        notes=f"Exchange return-in for order {order.order_number}{pack_note}",
+                        notes=_('Exchange return-in for order %(order)s%(pack)s') % {
+                            'order': order.order_number, 'pack': pack_note,
+                        },
                         created_by=actor,
                         completed_at=timezone.now(),
                     )
@@ -1668,10 +1735,14 @@ class OrderLifecycleService:
                         if replacement_inventory else 0
                     )
                     if available < replacement_qty:
-                        raise LifecycleError(
-                            f'Insufficient stock for replacement "{replacement_product.name}". '
-                            f'Required: {replacement_qty}, available: {available}.'
-                        )
+                        raise LifecycleError(_(
+                            'Insufficient stock for replacement "%(name)s". '
+                            'Required: %(required)s, available: %(available)s.'
+                        ) % {
+                            'name': replacement_product.name,
+                            'required': replacement_qty,
+                            'available': available,
+                        })
                 replacement_log: list[dict] = []
                 for replacement_item in replacement_items:
                     replacement_product = replacement_item['product']
@@ -1680,7 +1751,10 @@ class OrderLifecycleService:
                     replacement_inventory = inventories[replacement_product.id]
                     before_rep = replacement_inventory.quantity
                     after_rep = before_rep - replacement_qty
-                    pack_note = f" (pack: {source_pack.name})" if source_pack else ''
+                    pack_note = (
+                        ' ' + _('(pack: %(pack)s)') % {'pack': source_pack.name}
+                        if source_pack else ''
+                    )
                     InventoryMovement.objects.create(
                         sales_channel=sales_channel,
                         product=replacement_product,
@@ -1690,10 +1764,9 @@ class OrderLifecycleService:
                         quantity_before=before_rep,
                         quantity_after=after_rep,
                         external_reference=order.order_number,
-                        notes=(
-                            f"Exchange replacement-out for order "
-                            f"{order.order_number}{pack_note}"
-                        ),
+                        notes=_('Exchange replacement-out for order %(order)s%(pack)s') % {
+                            'order': order.order_number, 'pack': pack_note,
+                        },
                         created_by=actor,
                         completed_at=timezone.now(),
                     )
@@ -1738,14 +1811,14 @@ class OrderLifecycleService:
         order = cls._lock(order)
         cls._ensure_active(order)
         if not order.returned_at and order.status != Order.Status.RETURNED:
-            raise LifecycleError('Order must be marked as returned before stock restoration.')
+            raise LifecycleError(_('Order must be marked as returned before stock restoration.'))
         cls._restore_stock_locked(order, actor=actor)
         return order
 
     @classmethod
     def _restore_stock_locked(cls, order: Order, *, actor=None) -> None:
         if order.stock_restored_at:
-            raise LifecycleError('Order stock has already been restored.')
+            raise LifecycleError(_('Order stock has already been restored.'))
 
         stock_channel = order.pos_sales_channel if order.pos_validated_at and order.pos_sales_channel_id else order.sales_channel
         movement_rows = (
@@ -1794,7 +1867,7 @@ class OrderLifecycleService:
             before = inventory.quantity if inventory else 0
             source_packs = sorted(pack_sources.get(product_id, set()))
             pack_note = (
-                f" (pack component: {', '.join(source_packs)})"
+                ' ' + _('(pack component: %(packs)s)') % {'packs': ', '.join(source_packs)}
                 if source_packs else ''
             )
             InventoryMovement.objects.create(
@@ -1806,10 +1879,9 @@ class OrderLifecycleService:
                 quantity_before=before,
                 quantity_after=before + qty,
                 external_reference=order.order_number,
-                notes=(
-                    f"Stock restored from returned order "
-                    f"{order.order_number}{pack_note}"
-                ),
+                notes=_('Stock restored from returned order %(order)s%(pack)s') % {
+                    'order': order.order_number, 'pack': pack_note,
+                },
                 created_by=actor,
                 completed_at=timezone.now(),
             )
@@ -1857,17 +1929,17 @@ class OrderLifecycleService:
         from apps.rbac.services import PermissionService
         if actor is not None and PermissionService.has_permission(actor, 'manual_status_override'):
             return
-        raise LifecycleError(
+        raise LifecycleError(_(
             'You do not have permission to manually override an order status. '
             'This action is limited to admin / manager roles.'
-        )
+        ))
 
     @classmethod
     @transaction.atomic
     def manual_transition(cls, order: Order, *, target: str, actor=None, reason: str) -> Order:
         """Move an order backward (or reopen a terminal one) — audited override."""
         if not reason or not str(reason).strip():
-            raise LifecycleError('A reason is required for a manual status change.')
+            raise LifecycleError(_('A reason is required for a manual status change.'))
         cls._assert_can_manual_override(actor)
 
         order = cls._lock(order)
@@ -1878,13 +1950,17 @@ class OrderLifecycleService:
         current = order.status
         S = Order.Status
         if target == current:
-            raise LifecycleError(f'Order is already "{current}".')
+            raise LifecycleError(_('Order is already "%(status)s".') % {'status': f'{current}'})
         allowed = cls.ALLOWED_MANUAL_TRANSITIONS.get(current, set())
         if target not in allowed:
-            raise LifecycleError(
-                f'Manual transition "{current}" → "{target}" is not allowed. '
-                f'Allowed from "{current}": {sorted(allowed) or "(none)"}.'
-            )
+            raise LifecycleError(_(
+                'Manual transition "%(current)s" → "%(target)s" is not allowed. '
+                'Allowed from "%(current)s": %(allowed)s.'
+            ) % {
+                'current': f'{current}',
+                'target': f'{target}',
+                'allowed': sorted(allowed) or pgettext('allowed order statuses', '(none)'),
+            })
 
         notes: dict = {}
         if current == S.DONE and target == S.PACKAGING:
@@ -1900,7 +1976,7 @@ class OrderLifecycleService:
 
         OrderStatusService.transition(
             order, target, actor=actor,
-            note=f'manual override: {reason}', force=True,
+            note=_('manual override: %(reason)s') % {'reason': reason}, force=True,
         )
 
         # done → packaging: the order is no longer sold — reverse the sale and

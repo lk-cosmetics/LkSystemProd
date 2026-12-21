@@ -43,6 +43,12 @@ app.conf.beat_schedule = {
         'task':     'orders.sync_all_channels',
         'schedule': crontab(minute='*/15'),
     },
+    # Drop expired JWT blacklist rows and password-reset tokens (one row is
+    # written per login/refresh, so the table would otherwise only grow).
+    'flush-expired-tokens': {
+        'task':     'users.flush_expired_tokens',
+        'schedule': crontab(hour=3, minute=30),
+    },
     # NOT scheduled: 'orders.retry_failed_deliveries'. It re-sends every order
     # whose courier submission ever failed, however old, straight to the
     # provider API: no stock reservation and no move to PACKAGING, unlike the

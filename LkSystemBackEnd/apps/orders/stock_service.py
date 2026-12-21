@@ -6,6 +6,7 @@ from typing import Any
 
 from django.db import transaction
 from django.utils import timezone
+from django.utils.translation import gettext as _
 
 from apps.inventory.models import InventoryMovement, SalesChannelInventory
 from apps.orders.models import Order
@@ -40,9 +41,9 @@ class OrderStockAvailabilityService:
                 'product_name': item['product_name'],
                 'required_quantity': item['required_quantity'],
                 'issue': (
-                    'Pack components are missing or invalid; cannot stock-check.'
+                    _('Pack components are missing or invalid; cannot stock-check.')
                     if item.get('reason') == 'pack_invalid'
-                    else 'Product is not linked to a local product.'
+                    else _('Product is not linked to a local product.')
                 ),
             }
             for item in unlinked_raw
@@ -88,21 +89,23 @@ class OrderStockAvailabilityService:
 
             if not website_inv:
                 website_ok = False
-                issues.append('No website inventory row exists for this product.')
+                issues.append(_('No website inventory row exists for this product.'))
             elif website_available < required:
                 website_ok = False
                 issues.append(
-                    f'Website stock is insufficient: required {required}, available {website_available}.'
+                    _('Website stock is insufficient: required %(required)s, available %(available)s.')
+                    % {'required': required, 'available': website_available}
                 )
 
             if order.pos_sales_channel_id:
                 if not pos_inv:
                     pos_ok = False
-                    issues.append('No selected POS inventory row exists for this product.')
+                    issues.append(_('No selected POS inventory row exists for this product.'))
                 elif (pos_available or 0) < required:
                     pos_ok = False
                     issues.append(
-                        f'Selected POS stock is insufficient: required {required}, available {pos_available}.'
+                        _('Selected POS stock is insufficient: required %(required)s, available %(available)s.')
+                        % {'required': required, 'available': pos_available}
                     )
 
             items.append({
@@ -536,7 +539,12 @@ class OrderStockReservationService:
                     if available < needed:
                         info = meta.get(product_id, {})
                         shortfalls.append(
-                            (info.get('product_name') or f'product #{product_id}', needed, available)
+                            (
+                                info.get('product_name')
+                                or _('product #%(id)s') % {'id': product_id},
+                                needed,
+                                available,
+                            )
                         )
                 # Without force, a shortfall blocks the confirm. With force, we
                 # continue and reserve anyway (backorder) — the operator already
@@ -544,11 +552,13 @@ class OrderStockReservationService:
                 if shortfalls and not force:
                     from apps.orders.lifecycle_service import LifecycleError
                     detail = '; '.join(
-                        f'{name} (need {req}, available {av})'
+                        _('%(product)s (need %(required)s, available %(available)s)')
+                        % {'product': name, 'required': req, 'available': av}
                         for name, req, av in shortfalls[:6]
                     )
                     raise LifecycleError(
-                        f'Cannot confirm — stock is no longer available to reserve: {detail}.'
+                        _('Cannot confirm — stock is no longer available to reserve: %(detail)s.')
+                        % {'detail': detail}
                     )
                 for product_id, needed in required.items():
                     inv = inventories.get(product_id)
@@ -574,9 +584,15 @@ class OrderStockReservationService:
                         quantity_after=inv.quantity,
                         external_reference=locked.order_number,
                         notes=(
-                            f'Reserved for order {locked.order_number} '
-                            f'(reserved {reserved_before}→{inv.reserved_quantity})'
-                            + (f' — BACKORDER, oversold {oversold}' if oversold else '')
+                            _('Reserved for order %(order)s (reserved %(before)s→%(after)s)') % {
+                                'order': locked.order_number,
+                                'before': reserved_before,
+                                'after': inv.reserved_quantity,
+                            }
+                            + (
+                                ' — ' + _('BACKORDER, oversold %(count)s') % {'count': oversold}
+                                if oversold else ''
+                            )
                         ),
                         created_by=actor,
                         completed_at=timezone.now(),
@@ -630,10 +646,14 @@ class OrderStockReservationService:
                             quantity_before=inv.quantity,
                             quantity_after=inv.quantity,
                             external_reference=locked.order_number,
-                            notes=(
-                                f'Reservation released for order {locked.order_number} '
-                                f'(reserved {reserved_before}→{inv.reserved_quantity})'
-                            ),
+                            notes=_(
+                                'Reservation released for order %(order)s '
+                                '(reserved %(before)s→%(after)s)'
+                            ) % {
+                                'order': locked.order_number,
+                                'before': reserved_before,
+                                'after': inv.reserved_quantity,
+                            },
                             created_by=actor,
                             completed_at=timezone.now(),
                         )

@@ -1,3 +1,4 @@
+import i18n, { currentLanguage } from '@/i18n';
 import { API_CONFIG } from '@/utils/constants';
 
 export type PublicVitrineProductType = 'resell_product' | 'pack';
@@ -15,24 +16,22 @@ export interface PublicVitrinePromotion {
 export interface PublicVitrinePackComponent {
   product_id: number | null;
   name: string;
-  barcode: string;
   image_url: string;
   quantity: number;
   unit_price: string;
   line_total: string;
 }
 
+/** Public data: no barcode and no stock level, only an in-stock flag. */
 export interface PublicVitrineProduct {
   id: number;
   name: string;
-  barcode: string;
   image_url: string;
   product_link: string;
   product_type: PublicVitrineProductType;
   is_pack: boolean;
   sales_price: string;
   effective_price: string;
-  available_quantity: number;
   is_out_of_stock: boolean;
   category_ids: number[];
   category_names: string[];
@@ -214,21 +213,29 @@ class PublicVitrineService {
   }
 
   async getPOSVitrine(salesChannelId: number | string): Promise<PublicVitrineResponse> {
-    const response = await fetch(
-      buildPublicApiUrl(
-        `/api/v1/products/public-vitrine/?sales_channel=${encodeURIComponent(String(salesChannelId))}`,
-      ),
-      {
-        method: 'GET',
-        credentials: 'omit',
-        headers: {
-          Accept: 'application/json',
+    let response: Response;
+    try {
+      response = await fetch(
+        buildPublicApiUrl(
+          `/api/v1/products/public-vitrine/?sales_channel=${encodeURIComponent(String(salesChannelId))}`,
+        ),
+        {
+          method: 'GET',
+          credentials: 'omit',
+          headers: {
+            Accept: 'application/json',
+            // Server messages in the visitor's language (a CORS-safelisted header).
+            'Accept-Language': currentLanguage(),
+          },
         },
-      },
-    );
+      );
+    } catch {
+      // Network failure: the browser's own text ("Failed to fetch") is not for visitors.
+      throw new Error(i18n.t('vitrine:errors.loadFailed'));
+    }
 
     if (!response.ok) {
-      let message = 'Impossible de charger la vitrine.';
+      let message = i18n.t('vitrine:errors.loadFailed');
       try {
         const payload = await response.json();
         if (payload?.detail) message = payload.detail;

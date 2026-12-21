@@ -4,6 +4,7 @@ Custom user model with matricule as USERNAME_FIELD.
 Supports multi-brand access within a single company.
 """
 
+from django.utils.translation import gettext_lazy as _
 from django.db import models
 from django.contrib.auth.models import AbstractUser, BaseUserManager
 from django.core.validators import RegexValidator
@@ -75,7 +76,7 @@ class User(AbstractUser):
         validators=[
             RegexValidator(
                 regex=r'^[A-Z0-9\-]+$',
-                message='Matricule must contain only uppercase letters, numbers, and hyphens'
+                message=_('Matricule must contain only uppercase letters, numbers, and hyphens')
             )
         ]
     )
@@ -133,6 +134,24 @@ class User(AbstractUser):
         help_text='Operational accounts (Employee/Cashier) are locked to this '
                   'sales channel for all data they can see.'
     )
+
+    # Interface language, chosen per account. The SPA sends it back as
+    # ``Accept-Language`` on every request, so server messages follow it too.
+    class Language(models.TextChoices):
+        FRENCH = 'fr', 'Français'
+        ENGLISH = 'en', 'English'
+
+    language = models.CharField(
+        max_length=5,
+        choices=Language.choices,
+        default=Language.FRENCH,
+    )
+
+    # Written into every JWT issued for the user (``token_version`` claim) and
+    # compared on each request and refresh (apps/users/authentication.py).
+    # Raising it ends every session opened before: done when the password is
+    # changed or reset and when the account is deactivated.
+    token_version = models.PositiveIntegerField(default=0, editable=False)
 
     # Additional fields
     first_name = models.CharField(max_length=150, blank=True)
@@ -209,4 +228,21 @@ class User(AbstractUser):
         """
         if self.matricule:
             self.matricule = self.matricule.strip().upper()
+
+        # Deactivating an account (API, Django admin, script) ends its sessions
+        # for good: reactivating it later must not bring old tokens back.
+        update_fields = kwargs.get('update_fields')
+        if (
+            self.pk
+            and not self.is_active
+            and (update_fields is None or 'is_active' in update_fields)
+            and type(self)._default_manager.filter(pk=self.pk, is_active=True).exists()
+        ):
+            self.end_sessions()
+            if update_fields is not None:
+                kwargs['update_fields'] = {*update_fields, 'token_version'}
         super().save(*args, **kwargs)
+
+    def end_sessions(self):
+        """Invalidate every token issued so far (takes effect once saved)."""
+        self.token_version += 1

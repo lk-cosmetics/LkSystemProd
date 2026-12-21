@@ -1,3 +1,4 @@
+import i18n from '@/i18n';
 import type {
   POSOrderCreateRequest,
   POSProductCacheResponse,
@@ -113,13 +114,13 @@ function buildStockRequirements(cart: CartLikeLine[], productMap: Map<number, Ca
   cart.forEach(line => {
     const product = productMap.get(line.product.id);
     if (!product) {
-      problems.push(`${line.product.name}: produit non disponible en cache offline.`);
+      problems.push(i18n.t('pos:offline.productNotCached', { name: line.product.name }));
       return;
     }
 
     if (product.is_pack) {
       if (!product.pack_items?.length) {
-        problems.push(`Impossible de vendre ce pack ${product.name}: composant manquant.`);
+        problems.push(i18n.t('pos:offline.packComponentMissing', { name: product.name }));
         return;
       }
 
@@ -127,7 +128,7 @@ function buildStockRequirements(cart: CartLikeLine[], productMap: Map<number, Ca
         const component = productMap.get(item.product_id);
         const required = Math.max(1, Number(item.quantity || 1)) * line.quantity;
         if (!component) {
-          problems.push(`Impossible de vendre ce pack ${product.name}: composant manquant.`);
+          problems.push(i18n.t('pos:offline.packComponentMissing', { name: product.name }));
           return;
         }
         const current = requirements.get(component.id) ?? {
@@ -385,8 +386,17 @@ export const offlinePOSService = {
       if (!product || quantity > available) {
         problems.push(
           packName
-            ? `Stock insuffisant pour le pack ${packName}. Le produit ${product?.name ?? 'composant'} est insuffisant (${available} disponible, ${quantity} demandé).`
-            : `${product?.name ?? 'Produit'}: stock insuffisant (${available} disponible, ${quantity} demandé).`
+            ? i18n.t('pos:offline.packStockShort', {
+                pack: packName,
+                product: product?.name ?? i18n.t('pos:offline.componentFallback'),
+                available,
+                requested: quantity,
+              })
+            : i18n.t('pos:offline.productStockShort', {
+                product: product?.name ?? i18n.t('pos:offline.productFallback'),
+                available,
+                requested: quantity,
+              })
         );
       }
     });
@@ -444,15 +454,22 @@ export const offlinePOSService = {
 
       for (const { product: cached, quantity, packName } of requirements.values()) {
         if (!cached) {
-          throw new Error('Impossible de vendre ce pack: composant manquant.');
+          throw new Error(i18n.t('pos:offline.packComponentMissingGeneric'));
         }
         const currentStock = normalizeStockSnapshot(cached.offline_stock);
         const available = currentStock.available_quantity;
         if (quantity > available) {
           throw new Error(
             packName
-              ? `Stock insuffisant pour le pack ${packName}. Le produit ${cached.name} est insuffisant (${available} disponible).`
-              : `${cached.name}: stock insuffisant (${available} disponible).`
+              ? i18n.t('pos:offline.packStockLeft', {
+                  pack: packName,
+                  product: cached.name,
+                  count: available,
+                })
+              : i18n.t('pos:offline.productStockLeft', {
+                  product: cached.name,
+                  count: available,
+                })
           );
         }
 

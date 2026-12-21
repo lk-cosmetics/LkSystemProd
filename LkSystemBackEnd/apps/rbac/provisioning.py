@@ -26,6 +26,7 @@ This module centralises:
 
 from __future__ import annotations
 
+from django.utils.translation import gettext as _
 from .constants import SYSTEM_ROLES
 from .models import AppPermission, Role
 from .services import PermissionService
@@ -104,6 +105,6 @@ def assert_within_ceiling(user, requested_codenames) -> None:
     if over:
         from rest_framework.exceptions import PermissionDenied
         raise PermissionDenied(
-            'You cannot grant permissions you do not hold: '
-            + ', '.join(sorted(over))
+            _('You cannot grant permissions you do not hold: %(permissions)s')
+            % {'permissions': ', '.join(sorted(over))}
         )

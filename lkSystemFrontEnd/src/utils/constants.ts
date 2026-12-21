@@ -28,13 +28,13 @@ export const AUTH_CONFIG = {
   USER_ENDPOINT: '/api/v1/users/',
   PROFILE_ENDPOINT: '/api/v1/users/profiles/',
   STORAGE_KEY: {
-    // HttpOnly cookies (managed by backend)
-    REFRESH_TOKEN: 'refresh_token', // Backend sets this as HttpOnly cookie
+    // Refresh token (also kept in memory); revoked on the server at logout
+    REFRESH_TOKEN: 'refresh_token',
     // LocalStorage (non-sensitive UI data)
     USER_DISPLAY: 'user_display', // Name, avatar for navbar
     ACTIVE_BRAND: 'active_brand', // Selected brand ID
     THEME: 'theme_preference', // Dark/light mode
-    LANGUAGE: 'language', // en, fr, ar
+    LANGUAGE: 'language', // fr | en — see src/i18n
     SIDEBAR_STATE: 'sidebar_state', // Collapsed/expanded
   },
   TOKEN_HEADER: 'Authorization',

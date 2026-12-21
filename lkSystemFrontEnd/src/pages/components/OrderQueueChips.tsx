@@ -11,7 +11,9 @@ import {
   PhoneMissed, Store, Truck,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
+import i18n from '@/i18n';
 import type { OrderListItem } from '@/types';
 import { nextActionFor, type NextActionInput, type NextActionTone } from '../orderQueue';
 
@@ -26,6 +28,8 @@ const TONE_STYLES: Record<NextActionTone, { chip: string; icon: LucideIcon }> = 
 };
 
 export function OrderNextActionChip({ order, className = '' }: Readonly<{ order: NextActionInput; className?: string }>) {
+  // Re-render on a language switch: nextActionFor translates its labels.
+  useTranslation('orders');
   const action = nextActionFor(order);
   if (!action) return null;
   const tone = TONE_STYLES[action.tone];
@@ -48,17 +52,18 @@ const SIGNAL_STATUSES = new Set(['new', 'not_answered', 'delayed', 'confirmed'])
 export function OrderBusinessSignals({
   order,
 }: Readonly<{ order: Pick<OrderListItem, 'status' | 'is_deleted' | 'priority_level' | 'stock_status'> }>) {
+  const { t } = useTranslation('orders');
   if (order.is_deleted || !SIGNAL_STATUSES.has(order.status)) return null;
   const high = order.priority_level === 'high';
   const stockProblem = order.stock_status === 'out_of_stock' || order.stock_status === 'partial_stock';
   if (!high && !stockProblem) return null;
-  const stockLabel = order.stock_status === 'out_of_stock' ? 'Out of stock' : 'Partly in stock';
+  const stockLabel = order.stock_status === 'out_of_stock' ? t('signals.outOfStock') : t('signals.partlyInStock');
   return (
     <span className="inline-flex items-center gap-1">
       {high && (
-        <span title="High business priority (order value)" className="inline-flex text-violet-600 dark:text-violet-400">
+        <span title={t('signals.highPriorityHint')} className="inline-flex text-violet-600 dark:text-violet-400">
           <ArrowUp className="size-3.5" aria-hidden />
-          <span className="sr-only">High priority</span>
+          <span className="sr-only">{t('signals.highPriority')}</span>
         </span>
       )}
       {stockProblem && (
@@ -81,7 +86,7 @@ export function lockHolderName(
 ) {
   if (!order.edit_locked_by || String(order.edit_locked_by) === String(currentUserId)) return null;
   if (order.edit_lock_expires_at && new Date(order.edit_lock_expires_at).getTime() < Date.now()) return null;
-  return order.edit_locked_by_name?.trim() || 'another user';
+  return order.edit_locked_by_name?.trim() || i18n.t('orders:lock.anotherUser');
 }
 
 export function OrderHandledBy({
@@ -90,12 +95,13 @@ export function OrderHandledBy({
   order: Pick<OrderListItem, 'edit_locked_by' | 'edit_locked_by_name' | 'edit_lock_expires_at'>;
   currentUserId?: number | string | null;
 }>) {
+  const { t } = useTranslation('orders');
   const name = lockHolderName(order, currentUserId);
   if (!name) return null;
   return (
-    <span className="inline-flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground" title={`${name} has this order open`}>
+    <span className="inline-flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground" title={t('lock.hasOrderOpen', { name })}>
       <Lock className="size-3 shrink-0" aria-hidden />
-      <span className="truncate">handled by {name}</span>
+      <span className="truncate">{t('lock.handledBy', { name })}</span>
     </span>
   );
 }

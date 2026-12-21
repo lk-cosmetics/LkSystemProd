@@ -1,0 +1,45 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: LkSystem\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-21 10:47+0000\n"
+"PO-Revision-Date: 2026-12-20 22:00+0100\n"
+"Last-Translator: LK System\n"
+"Language-Team: French\n"
+"Language: fr\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+#: exceptions.py
+msgid "related records"
+msgstr "des données liées"
+
+#: exceptions.py
+#, python-format
+msgid ""
+"This record can't be deleted because other data still depends on it "
+"(%(summary)s). Remove or reassign them first."
+msgstr ""
+"Cet élément ne peut pas être supprimé car d'autres données en dépendent "
+"encore (%(summary)s). Supprimez-les ou réaffectez-les d'abord."
+
+#: url_safety.py
+msgid "Enter a valid web address."
+msgstr "Saisissez une adresse web valide."
+
+#: url_safety.py
+msgid "Enter a web address starting with http:// or https://."
+msgstr "Saisissez une adresse web commençant par http:// ou https://."
+
+#: url_safety.py
+msgid "The web address must not contain a user name or password."
+msgstr "L'adresse web ne doit pas contenir de nom d'utilisateur ni de mot de passe."
+
+#: url_safety.py
+msgid ""
+"This address points to a private or local network, which is not allowed."
+msgstr ""
+"Cette adresse pointe vers un réseau privé ou local, ce qui n'est pas "
+"autorisé."

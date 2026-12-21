@@ -2,8 +2,11 @@
  * Order queue rules shared by the Orders page and My Orders: default
  * orderings per tab, column-sort tie-breakers, and the "next action" chip
  * derived from the backend's ``lifecycle_priority`` band. Pure functions only
- * (unit-tested in orderQueue.test.ts).
+ * (unit-tested in orderQueue.test.ts). Labels are translated when they are
+ * read, so they always follow the current interface language.
  */
+import i18n from '@/i18n';
+import type { BulkOrderAction, BulkOrderResponse } from '@/services/order.service';
 
 /** The priority queue — the server default. Most urgent next action first. */
 export const PRIORITY_QUEUE_ORDERING = 'lifecycle_priority,business_priority_rank,created_at,id';
@@ -33,15 +36,28 @@ export function defaultOrderingForFlow(flow: string) {
   }
 }
 
+type PresetKey =
+  | 'priorityQueue' | 'oldestFirst' | 'newestFirst' | 'callBackDate'
+  | 'recentlyUpdated' | 'highestTotal' | 'lowestTotal' | 'clientPoints';
+
+/** A sort preset whose label/description are translated on every read. */
+function preset(value: string, key: PresetKey) {
+  return {
+    value,
+    get label() { return i18n.t(`orders:sort.presets.${key}.label` as const); },
+    get description() { return i18n.t(`orders:sort.presets.${key}.description` as const); },
+  };
+}
+
 export const ORDERING_PRESETS: ReadonlyArray<{ value: string; label: string; description: string }> = [
-  { value: PRIORITY_QUEUE_ORDERING, label: 'Priority queue', description: 'Most urgent next action first' },
-  { value: PENDING_FIFO_ORDERING, label: 'Oldest first', description: 'First in, first out' },
-  { value: NEWEST_FIRST_ORDERING, label: 'Newest first', description: 'Latest orders on top' },
-  { value: DELAY_DATE_ORDERING, label: 'Call-back date', description: 'Earliest call-back first' },
-  { value: DEFAULT_LIFO_ORDERING, label: 'Recently updated', description: 'Last touched on top' },
-  { value: '-total,-id', label: 'Highest total', description: 'Largest orders first' },
-  { value: 'total,id', label: 'Lowest total', description: 'Smallest orders first' },
-  { value: '-client__points,-id', label: 'Client points', description: 'Most loyal clients first' },
+  preset(PRIORITY_QUEUE_ORDERING, 'priorityQueue'),
+  preset(PENDING_FIFO_ORDERING, 'oldestFirst'),
+  preset(NEWEST_FIRST_ORDERING, 'newestFirst'),
+  preset(DELAY_DATE_ORDERING, 'callBackDate'),
+  preset(DEFAULT_LIFO_ORDERING, 'recentlyUpdated'),
+  preset('-total,-id', 'highestTotal'),
+  preset('total,id', 'lowestTotal'),
+  preset('-client__points,-id', 'clientPoints'),
 ];
 
 export function getPrimarySort(ordering: string): { field: string; direction: 'asc' | 'desc' } {
@@ -80,8 +96,8 @@ export function orderingLabel(ordering: string, columnLabels: Record<string, str
   const { field, direction } = getPrimarySort(ordering);
   const column = columnLabels[field] ?? field.replace(/__/g, ' ').replace(/_/g, ' ');
   return {
-    title: `Sorted by ${column}`,
-    description: direction === 'asc' ? 'Ascending' : 'Descending',
+    title: i18n.t('orders:sort.sortedBy', { column }),
+    description: direction === 'asc' ? i18n.t('orders:sort.ascending') : i18n.t('orders:sort.descending'),
   };
 }
 
@@ -96,16 +112,21 @@ export interface NextAction {
   hint: string;
 }
 
-// Backend ``lifecycle_priority`` bands → short action labels. Band 10 (done,
-// returned, canceled) and anything unknown get no chip.
-const NEXT_ACTIONS: Record<number, Omit<NextAction, 'band'>> = {
-  0: { label: 'Call back now', tone: 'urgent', hint: 'Delayed order whose call-back date has come' },
-  1: { label: 'To confirm', tone: 'confirm', hint: 'New order: call the customer to confirm it' },
-  2: { label: 'No answer · retry', tone: 'retry', hint: 'The customer did not answer: try again' },
-  3: { label: 'Waiting at POS', tone: 'pos', hint: 'Routed to a POS location, waiting for checkout' },
-  4: { label: 'Ready to ship', tone: 'ship', hint: 'Confirmed: send it to delivery or to a POS' },
-  5: { label: 'In packaging', tone: 'packing', hint: 'Sent to the courier: pack it and mark it done' },
-  6: { label: 'Call back later', tone: 'later', hint: 'Delayed: the call-back date has not come yet' },
+type NextActionKey =
+  | 'callBackNow' | 'toConfirm' | 'noAnswerRetry' | 'waitingAtPos'
+  | 'readyToShip' | 'inPackaging' | 'callBackLater';
+
+// Backend ``lifecycle_priority`` bands → short action labels (translation keys,
+// read in nextActionFor). Band 10 (done, returned, canceled) and anything
+// unknown get no chip.
+const NEXT_ACTIONS: Record<number, { key: NextActionKey; tone: NextActionTone }> = {
+  0: { key: 'callBackNow', tone: 'urgent' },
+  1: { key: 'toConfirm', tone: 'confirm' },
+  2: { key: 'noAnswerRetry', tone: 'retry' },
+  3: { key: 'waitingAtPos', tone: 'pos' },
+  4: { key: 'readyToShip', tone: 'ship' },
+  5: { key: 'inPackaging', tone: 'packing' },
+  6: { key: 'callBackLater', tone: 'later' },
 };
 
 const FINISHED_STATUSES = new Set(['done', 'returned', 'canceled']);
@@ -135,7 +156,43 @@ export function nextActionFor(order: NextActionInput): NextAction | null {
   const known = order.lifecycle_priority != null && order.lifecycle_priority in NEXT_ACTIONS;
   const band = known ? (order.lifecycle_priority as number) : bandFromStatus(order);
   if (band == null || !(band in NEXT_ACTIONS)) return null;
-  return { band, ...NEXT_ACTIONS[band] };
+  const { key, tone } = NEXT_ACTIONS[band];
+  return {
+    band,
+    tone,
+    label: i18n.t(`orders:nextAction.${key}.label` as const),
+    hint: i18n.t(`orders:nextAction.${key}.hint` as const),
+  };
+}
+
+/* ── Bulk action result ───────────────────────────────────────────────────── */
+
+const BULK_RESULT_KEYS: Record<BulkOrderAction, 'sentToDelivery' | 'sentToPos' | 'cancelled' | 'deleted' | 'assigned' | 'autoAssigned' | 'unassigned'> = {
+  submit_delivery: 'sentToDelivery',
+  send_to_pos: 'sentToPos',
+  cancel: 'cancelled',
+  delete: 'deleted',
+  assign: 'assigned',
+  auto_assign: 'autoAssigned',
+  unassign: 'unassigned',
+};
+
+/**
+ * Toast text for a finished bulk action: `ok` when every order went through,
+ * otherwise how many did, how many were skipped and the first server error.
+ */
+export function bulkResultMessage(action: BulkOrderAction, res: BulkOrderResponse): { ok: boolean; message: string } {
+  const { succeeded, failed, total } = res.summary;
+  const key = BULK_RESULT_KEYS[action];
+  if (failed === 0) {
+    return { ok: true, message: i18n.t(`orders:bulk.done.${key}` as const, { count: succeeded }) };
+  }
+  const firstError = res.results.find(r => !r.ok && r.error)?.error;
+  const done = i18n.t(`orders:bulk.partial.${key}` as const, { count: total, succeeded });
+  const skipped = firstError
+    ? i18n.t('orders:bulk.skippedExample', { count: failed, error: firstError })
+    : i18n.t('orders:bulk.skipped', { count: failed });
+  return { ok: false, message: `${done} ${skipped}` };
 }
 
 /* ── Pagination ───────────────────────────────────────────────────────────── */

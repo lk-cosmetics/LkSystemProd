@@ -4,6 +4,7 @@
  */
 
 import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { useAuthStore } from '@/store/authStore';
 import { Button } from '@/components/ui/button';
 
@@ -16,6 +17,7 @@ export function LogoutButton({
   className,
   variant = 'ghost',
 }: Readonly<LogoutButtonProps>) {
+  const { t } = useTranslation();
   const logout = useAuthStore(state => state.logout);
   const navigate = useNavigate();
 
@@ -26,7 +28,7 @@ export function LogoutButton({
 
   return (
     <Button onClick={handleLogout} variant={variant} className={className}>
-      Logout
+      {t('userMenu.logout')}
     </Button>
   );
 }

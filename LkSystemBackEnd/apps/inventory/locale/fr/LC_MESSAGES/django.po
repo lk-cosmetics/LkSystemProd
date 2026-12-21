@@ -1,0 +1,259 @@
+# SOME DESCRIPTIVE TITLE.
+# Copyright (C) YEAR THE PACKAGE'S COPYRIGHT HOLDER
+# This file is distributed under the same license as the PACKAGE package.
+# FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: PACKAGE VERSION\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-21 11:09+0000\n"
+"PO-Revision-Date: 2026-12-20 21:00+0100\n"
+"Last-Translator: LK System\n"
+"Language-Team: French\n"
+"Language: fr\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+#: models.py serializers.py
+msgid "Pack products cannot also use a manufacturing BOM."
+msgstr "Un pack ne peut pas avoir de nomenclature de fabrication."
+
+#: models.py serializers.py
+msgid "A BOM can only produce a resell_product (the sellable finished good)."
+msgstr ""
+"Une nomenclature ne peut produire qu'un produit de revente (le produit fini "
+"vendable)."
+
+#: models.py serializers.py
+msgid "Only component-type products can be used in a Bill of Materials."
+msgstr ""
+"Seuls les produits de type composant peuvent être utilisés dans une "
+"nomenclature."
+
+#: models.py serializers.py
+msgid "A product cannot be a component of itself."
+msgstr "Un produit ne peut pas être un composant de lui-même."
+
+#: models.py serializers.py
+msgid "Component must belong to the same company as the finished product."
+msgstr "Le composant doit appartenir à la même société que le produit fini."
+
+#: models.py
+msgctxt "production order status"
+msgid "Draft"
+msgstr "Brouillon"
+
+#: models.py
+msgctxt "production order status"
+msgid "Sent to Factory"
+msgstr "Envoyé à l'usine"
+
+#: models.py
+msgctxt "production order status"
+msgid "Partially Received"
+msgstr "Partiellement reçu"
+
+#: models.py
+msgctxt "production order status"
+msgid "Completed"
+msgstr "Terminé"
+
+#: models.py
+msgctxt "production order status"
+msgid "Cancelled"
+msgstr "Annulé"
+
+#: models.py production_service.py
+msgid "Finished product must belong to the same brand as the sales channel."
+msgstr ""
+"Le produit fini doit appartenir à la même marque que le canal de vente."
+
+#: models.py
+msgid "BOM must belong to the selected finished product."
+msgstr "La nomenclature doit correspondre au produit fini sélectionné."
+
+#: production_service.py
+msgid "Planned quantity must be greater than zero."
+msgstr "La quantité prévue doit être supérieure à zéro."
+
+#: production_service.py
+msgid "This product has no active bill of materials."
+msgstr "Ce produit n'a aucune nomenclature active."
+
+#: production_service.py
+msgid "The active BOM has no components."
+msgstr "La nomenclature active ne contient aucun composant."
+
+#: production_service.py
+#, python-format
+msgid "Invalid required quantity for %(component)s."
+msgstr "Quantité requise invalide pour %(component)s."
+
+#: production_service.py
+#, python-format
+msgid "Sent to Factory for %(quantity)s x %(product)s."
+msgstr "Envoyé à l'usine pour %(quantity)s x %(product)s."
+
+#: production_service.py
+msgid "Only sent or partially received batches can be received."
+msgstr ""
+"Seuls les lots envoyés ou partiellement reçus peuvent être réceptionnés."
+
+#: production_service.py
+msgid "Received quantity must be greater than zero."
+msgstr "La quantité reçue doit être supérieure à zéro."
+
+#: production_service.py
+#, python-format
+msgid ""
+"Received quantity cannot exceed remaining production quantity "
+"(%(remaining)s)."
+msgstr ""
+"La quantité reçue ne peut pas dépasser la quantité restant à produire "
+"(%(remaining)s)."
+
+#: production_service.py serializers.py
+msgid "Production order returned from factory"
+msgstr "Ordre de fabrication retourné de l'usine"
+
+#: production_service.py
+msgid ""
+"Production orders with received finished products cannot be deleted. Keep "
+"the audit history."
+msgstr ""
+"Impossible de supprimer un ordre de fabrication dont des produits finis ont "
+"déjà été reçus : l'historique doit être conservé."
+
+#: production_service.py
+msgid "Only active production orders can be cancelled."
+msgstr "Seuls les ordres de fabrication en cours peuvent être annulés."
+
+#: production_service.py
+msgid "Returned components from cancelled production order."
+msgstr "Composants retournés suite à l'annulation de l'ordre de fabrication."
+
+#: production_service.py
+#, python-format
+msgid "Cancelled: %(notes)s"
+msgstr "Annulé : %(notes)s"
+
+#: serializers.py
+msgid "Sales channel must belong to the same brand as the product."
+msgstr "Le canal de vente doit appartenir à la même marque que le produit."
+
+#: serializers.py
+msgid "Destination channel is required for transfers."
+msgstr "Le canal de destination est obligatoire pour un transfert."
+
+#: serializers.py
+msgid "Cannot transfer to the same channel."
+msgstr "Impossible de transférer vers le même canal."
+
+#: serializers.py
+#, python-format
+msgid "Insufficient stock. Available: %(available)s"
+msgstr "Stock insuffisant. Disponible : %(available)s"
+
+#: serializers.py
+msgid "Product has no inventory in this channel."
+msgstr "Ce produit n'a pas de stock dans ce canal."
+
+#: serializers.py
+msgid "Movement is already completed."
+msgstr "Ce mouvement est déjà terminé."
+
+#: serializers.py
+msgid "Cannot complete a cancelled movement."
+msgstr "Impossible de terminer un mouvement annulé."
+
+#: serializers.py
+msgid "Both channels must belong to the same company."
+msgstr "Les deux canaux doivent appartenir à la même société."
+
+#: serializers.py
+msgid "Product has no inventory in source channel."
+msgstr "Ce produit n'a pas de stock dans le canal source."
+
+#: serializers.py
+#, python-format
+msgid "Transfer to %(channel)s."
+msgstr "Transfert vers %(channel)s."
+
+#: serializers.py
+#, python-format
+msgid "Duplicate component %(component)s in BOM."
+msgstr "Composant %(component)s en double dans la nomenclature."
+
+#: serializers.py
+msgid "A BOM must have at least one component."
+msgstr "Une nomenclature doit contenir au moins un composant."
+
+#: serializers.py
+msgid "Received from laboratory"
+msgstr "Reçu du laboratoire"
+
+#: serializers.py
+msgid "Partial production returned"
+msgstr "Production partielle retournée"
+
+#: serializers.py
+msgctxt "production receipt reason"
+msgid "Other"
+msgstr "Autre"
+
+#: serializers.py
+msgid "Cancelled production orders cannot be edited."
+msgstr "Un ordre de fabrication annulé ne peut pas être modifié."
+
+#: signals.py
+#, python-format
+msgid "Transfer from %(channel)s"
+msgstr "Transfert depuis %(channel)s"
+
+#: views.py
+msgid "Provide a non-empty \"items\" list."
+msgstr "Veuillez fournir une liste « items » non vide."
+
+#: views.py
+msgid "sales_channel, product and quantity are required."
+msgstr "Le canal de vente, le produit et la quantité sont obligatoires."
+
+#: views.py
+msgid "Quantity cannot be negative."
+msgstr "La quantité ne peut pas être négative."
+
+#: views.py
+msgid "You cannot manage this sales channel."
+msgstr "Vous ne pouvez pas gérer ce canal de vente."
+
+#: views.py
+msgid "You cannot manage this product."
+msgstr "Vous ne pouvez pas gérer ce produit."
+
+#: views.py
+msgid "No changes were saved — fix the highlighted rows."
+msgstr ""
+"Aucune modification n'a été enregistrée — corrigez les lignes signalées."
+
+#: views.py
+msgid "Provide a non-empty \"ids\" list."
+msgstr "Veuillez fournir une liste « ids » non vide."
+
+#: views.py
+msgid "Stock adjusted successfully"
+msgstr "Stock ajusté avec succès"
+
+#: views.py
+msgid "product query parameter is required"
+msgstr "Le paramètre « product » est obligatoire"
+
+#: views.py
+msgid "Movement completed successfully"
+msgstr "Mouvement terminé avec succès"
+
+#: views.py
+msgid "Transfer created successfully"
+msgstr "Transfert créé avec succès"

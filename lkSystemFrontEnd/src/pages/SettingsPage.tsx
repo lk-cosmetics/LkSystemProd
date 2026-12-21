@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   User,
   Mail,
@@ -46,6 +47,7 @@ import { Badge } from '@/components/ui/badge';
 import { Separator } from '@/components/ui/separator';
 import { Progress } from '@/components/ui/progress';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { LanguageCard } from '@/components/LanguageMenu';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import {
   Select,
@@ -74,6 +76,7 @@ import { userService } from '@/services/user.service';
 import { profileService } from '@/services/profile.service';
 import { waitForAuthInit } from '@/store/authStore';
 import { getMediaUrl } from '@/utils/helpers';
+import { formatDate } from '@/i18n/format';
 import type { UserDetails, UpdateUserRequest, EducationLevel } from '@/types';
 import { EDUCATION_LEVELS } from '@/types';
 
@@ -106,9 +109,11 @@ const TUNISIA_CITIES = [
 ];
 
 export default function SettingsPage() {
+  const { t } = useTranslation(['settings', 'common']);
   const [user, setUser] = useState<UserDetails | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  // A flag, not a message: the text is translated at render, in the current language.
+  const [loadFailed, setLoadFailed] = useState(false);
 
   // Edit mode states
   const [isEditingProfile, setIsEditingProfile] = useState(false);
@@ -180,7 +185,7 @@ export default function SettingsPage() {
   // Fetch user data
   const fetchUser = useCallback(async () => {
     setIsLoading(true);
-    setError(null);
+    setLoadFailed(false);
     try {
       // Wait for auth to be initialized before making API call
       await waitForAuthInit();
@@ -214,7 +219,7 @@ export default function SettingsPage() {
       setDiplomaPreview(null);
     } catch (err) {
       console.error('Error fetching user:', err);
-      setError('Failed to load user profile');
+      setLoadFailed(true);
     } finally {
       setIsLoading(false);
     }
@@ -236,10 +241,10 @@ export default function SettingsPage() {
         axiosError.response?.data?.detail ||
         axiosError.response?.data?.message ||
         axiosError.response?.data?.error ||
-        'An error occurred'
+        t('feedback.genericError')
       );
     }
-    return 'An error occurred';
+    return t('feedback.genericError');
   };
 
   // Handle profile update
@@ -319,7 +324,7 @@ export default function SettingsPage() {
       setDiplomaPreview(null);
 
       setIsEditingProfile(false);
-      setSuccessMessage('Profile updated successfully!');
+      setSuccessMessage(t('feedback.profileUpdated'));
       setSuccessDialog(true);
     } catch (err) {
       console.error('❌ Error updating profile:', err);
@@ -344,19 +349,19 @@ export default function SettingsPage() {
 
     // Validate passwords
     if (!oldPassword) {
-      setPasswordError('Current password is required');
+      setPasswordError(t('password.errors.currentRequired'));
       return;
     }
     if (!newPassword) {
-      setPasswordError('New password is required');
+      setPasswordError(t('password.errors.newRequired'));
       return;
     }
     if (newPassword.length < 8) {
-      setPasswordError('Password must be at least 8 characters');
+      setPasswordError(t('password.errors.minLength'));
       return;
     }
     if (newPassword !== confirmPassword) {
-      setPasswordError('Passwords do not match');
+      setPasswordError(t('password.errors.mismatch'));
       return;
     }
 
@@ -374,7 +379,7 @@ export default function SettingsPage() {
       setNewPassword('');
       setConfirmPassword('');
       setPasswordDialog(false);
-      setSuccessMessage('Password changed successfully!');
+      setSuccessMessage(t('feedback.passwordChanged'));
       setSuccessDialog(true);
     } catch (err) {
       console.error('Error changing password:', err);
@@ -389,17 +394,14 @@ export default function SettingsPage() {
         console.error('API Error Response:', JSON.stringify(data, null, 2));
 
         if (axiosError.response?.status === 429) {
-          setPasswordError(
-            'Too many password change attempts. Please try again in 15 minutes.'
-          );
+          setPasswordError(t('password.errors.tooManyAttempts'));
         } else if (axiosError.response?.status === 403) {
           setPasswordError(
-            (data?.detail as string) ||
-              'You do not have permission to change this password.'
+            (data?.detail as string) || t('password.errors.forbiddenOwn')
           );
         } else if (data?.old_password) {
           const oldPwdError = data.old_password as string[];
-          setPasswordError(oldPwdError[0] || 'Old password is incorrect.');
+          setPasswordError(oldPwdError[0] || t('password.errors.oldIncorrect'));
         } else if (data?.new_password) {
           const newPwdError = data.new_password as string[];
           setPasswordError(
@@ -409,7 +411,7 @@ export default function SettingsPage() {
           );
         } else if (data?.new_password_confirm) {
           const confirmError = data.new_password_confirm as string[];
-          setPasswordError(confirmError[0] || 'Passwords do not match.');
+          setPasswordError(confirmError[0] || t('password.errors.mismatch'));
         } else if (data?.detail) {
           setPasswordError(String(data.detail));
         } else if (data?.non_field_errors) {
@@ -568,14 +570,14 @@ export default function SettingsPage() {
           <div className="size-16 rounded-full border-4 border-primary/20 border-t-primary animate-spin" />
         </div>
         <p className="text-l-text-2 dark:text-d-text-2 animate-pulse">
-          Loading settings...
+          {t('page.loading')}
         </p>
       </div>
     );
   }
 
   // Error state
-  if (error || !user) {
+  if (loadFailed || !user) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[60vh] gap-6">
         <div className="p-4 rounded-full bg-red-100 dark:bg-red-900/20">
@@ -583,15 +585,15 @@ export default function SettingsPage() {
         </div>
         <div className="text-center">
           <h2 className="text-xl font-semibold text-l-text-1 dark:text-d-text-1 mb-2">
-            Unable to Load Settings
+            {t('page.loadErrorTitle')}
           </h2>
           <p className="text-l-text-2 dark:text-d-text-2 mb-4">
-            {error || 'Failed to load user data'}
+            {loadFailed ? t('page.loadProfileFailed') : t('page.loadDataFailed')}
           </p>
         </div>
         <Button onClick={fetchUser} className="gap-2">
           <Loader2 className="size-4" />
-          Try Again
+          {t('page.tryAgain')}
         </Button>
       </div>
     );
@@ -659,10 +661,10 @@ export default function SettingsPage() {
                   {user.is_active ? (
                     <Badge className="bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400">
                       <CheckCircle2 className="size-3 mr-1" />
-                      Active
+                      {t('common:states.active')}
                     </Badge>
                   ) : (
-                    <Badge variant="destructive">Inactive</Badge>
+                    <Badge variant="destructive">{t('common:states.inactive')}</Badge>
                   )}
                 </div>
               </div>
@@ -677,7 +679,7 @@ export default function SettingsPage() {
                   <div className="flex items-center justify-between text-sm mb-1.5">
                     <span className="text-l-text-2 dark:text-d-text-2 flex items-center gap-1">
                       <Sparkles className="size-3" />
-                      Profile completion
+                      {t('page.profileCompletion')}
                     </span>
                     <span className="font-semibold text-primary">
                       {user.profile.completion_percentage}%
@@ -701,7 +703,7 @@ export default function SettingsPage() {
                   className="gap-2 flex-1 sm:flex-none"
                 >
                   <Pencil className="size-4" />
-                  <span>Edit Profile</span>
+                  <span>{t('page.editProfile')}</span>
                 </Button>
               ) : (
                 <>
@@ -716,7 +718,7 @@ export default function SettingsPage() {
                     ) : (
                       <Save className="size-4" />
                     )}
-                    Save
+                    {t('common:actions.save')}
                   </Button>
                   <Button
                     variant="outline"
@@ -725,7 +727,7 @@ export default function SettingsPage() {
                     className="gap-2 flex-1 sm:flex-none"
                   >
                     <X className="size-4" />
-                    Cancel
+                    {t('common:actions.cancel')}
                   </Button>
                 </>
               )}
@@ -748,35 +750,37 @@ export default function SettingsPage() {
               className="gap-2 px-3 sm:px-6 py-2.5 data-[state=active]:bg-background data-[state=active]:shadow-sm"
             >
               <User className="size-4" />
-              <span className="hidden sm:inline">Profile</span>
+              <span className="hidden sm:inline">{t('tabs.profile')}</span>
             </TabsTrigger>
             <TabsTrigger
               value="organization"
               className="gap-2 px-3 sm:px-6 py-2.5 data-[state=active]:bg-background data-[state=active]:shadow-sm"
             >
               <Building2 className="size-4" />
-              <span className="hidden sm:inline">Organization</span>
+              <span className="hidden sm:inline">{t('tabs.organization')}</span>
             </TabsTrigger>
             <TabsTrigger
               value="security"
               className="gap-2 px-3 sm:px-6 py-2.5 data-[state=active]:bg-background data-[state=active]:shadow-sm"
             >
               <Key className="size-4" />
-              <span className="hidden sm:inline">Security</span>
+              <span className="hidden sm:inline">{t('tabs.security')}</span>
             </TabsTrigger>
           </TabsList>
 
           {/* Profile Tab */}
           <TabsContent value="profile" className="space-y-6 mt-6">
+            <LanguageCard />
+
             {/* Account Info Card */}
             <Card className="border-0 shadow-lg">
               <CardHeader className="pb-4">
                 <CardTitle className="flex items-center gap-2 text-xl">
                   <BadgeCheck className="size-5 text-primary" />
-                  Account Information
+                  {t('account.title')}
                 </CardTitle>
                 <CardDescription>
-                  Your unique account identifiers
+                  {t('account.description')}
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -787,7 +791,7 @@ export default function SettingsPage() {
                     </div>
                     <div>
                       <p className="text-sm text-l-text-2 dark:text-d-text-2">
-                        Matricule
+                        {t('account.matricule')}
                       </p>
                       <p className="font-mono font-semibold text-lg">
                         {user.matricule}
@@ -800,17 +804,14 @@ export default function SettingsPage() {
                     </div>
                     <div>
                       <p className="text-sm text-l-text-2 dark:text-d-text-2">
-                        Member Since
+                        {t('account.memberSince')}
                       </p>
                       <p className="font-medium">
-                        {new Date(user.date_joined).toLocaleDateString(
-                          'en-US',
-                          {
-                            year: 'numeric',
-                            month: 'long',
-                            day: 'numeric',
-                          }
-                        )}
+                        {formatDate(user.date_joined, {
+                          year: 'numeric',
+                          month: 'long',
+                          day: 'numeric',
+                        })}
                       </p>
                     </div>
                   </div>
@@ -823,12 +824,12 @@ export default function SettingsPage() {
               <CardHeader className="pb-4">
                 <CardTitle className="flex items-center gap-2 text-xl">
                   <User className="size-5 text-primary" />
-                  Personal Information
+                  {t('personal.title')}
                 </CardTitle>
                 <CardDescription>
                   {isEditingProfile
-                    ? 'Edit your personal details'
-                    : 'Your personal details'}
+                    ? t('personal.descriptionEdit')
+                    : t('personal.description')}
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-6">
@@ -840,7 +841,7 @@ export default function SettingsPage() {
                       className="text-sm font-medium flex items-center gap-2"
                     >
                       <User className="size-4 text-l-text-3 dark:text-d-text-3" />
-                      First Name
+                      {t('personal.firstName')}
                     </Label>
                     {isEditingProfile ? (
                       <Input
@@ -853,7 +854,7 @@ export default function SettingsPage() {
                           })
                         }
                         className="h-11"
-                        placeholder="Enter first name"
+                        placeholder={t('personal.firstNamePlaceholder')}
                       />
                     ) : (
                       <p className="h-11 flex items-center px-3 rounded-md bg-l-bg-2 dark:bg-d-bg-2 font-medium">
@@ -868,7 +869,7 @@ export default function SettingsPage() {
                       className="text-sm font-medium flex items-center gap-2"
                     >
                       <User className="size-4 text-l-text-3 dark:text-d-text-3" />
-                      Last Name
+                      {t('personal.lastName')}
                     </Label>
                     {isEditingProfile ? (
                       <Input
@@ -881,7 +882,7 @@ export default function SettingsPage() {
                           })
                         }
                         className="h-11"
-                        placeholder="Enter last name"
+                        placeholder={t('personal.lastNamePlaceholder')}
                       />
                     ) : (
                       <p className="h-11 flex items-center px-3 rounded-md bg-l-bg-2 dark:bg-d-bg-2 font-medium">
@@ -901,7 +902,7 @@ export default function SettingsPage() {
                       className="text-sm font-medium flex items-center gap-2"
                     >
                       <Mail className="size-4 text-l-text-3 dark:text-d-text-3" />
-                      Email Address
+                      {t('personal.email')}
                     </Label>
                     {isEditingProfile ? (
                       <Input
@@ -915,7 +916,7 @@ export default function SettingsPage() {
                           })
                         }
                         className="h-11"
-                        placeholder="Enter email"
+                        placeholder={t('personal.emailPlaceholder')}
                       />
                     ) : (
                       <p className="h-11 flex items-center px-3 rounded-md bg-l-bg-2 dark:bg-d-bg-2 font-medium truncate">
@@ -930,7 +931,7 @@ export default function SettingsPage() {
                       className="text-sm font-medium flex items-center gap-2"
                     >
                       <Phone className="size-4 text-l-text-3 dark:text-d-text-3" />
-                      Phone Number
+                      {t('personal.phone')}
                     </Label>
                     {isEditingProfile ? (
                       <Input
@@ -963,7 +964,7 @@ export default function SettingsPage() {
                       className="text-sm font-medium flex items-center gap-2"
                     >
                       <Calendar className="size-4 text-l-text-3 dark:text-d-text-3" />
-                      Date of Birth
+                      {t('personal.birthDate')}
                     </Label>
                     {isEditingProfile ? (
                       <Input
@@ -980,18 +981,14 @@ export default function SettingsPage() {
                       />
                     ) : (
                       <p className="h-11 flex items-center px-3 rounded-md bg-l-bg-2 dark:bg-d-bg-2 font-medium">
-                        {user.profile?.birth_date
-                          ? new Date(
-                              user.profile.birth_date
-                            ).toLocaleDateString()
-                          : '—'}
+                        {formatDate(user.profile?.birth_date)}
                       </p>
                     )}
                   </div>
 
                   <div className="space-y-2">
                     <Label htmlFor="gender" className="text-sm font-medium">
-                      Gender
+                      {t('personal.gender')}
                     </Label>
                     {isEditingProfile ? (
                       <Select
@@ -1004,19 +1001,19 @@ export default function SettingsPage() {
                         }
                       >
                         <SelectTrigger className="h-11">
-                          <SelectValue placeholder="Select gender" />
+                          <SelectValue placeholder={t('personal.genderPlaceholder')} />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="M">Male</SelectItem>
-                          <SelectItem value="F">Female</SelectItem>
+                          <SelectItem value="M">{t('personal.male')}</SelectItem>
+                          <SelectItem value="F">{t('personal.female')}</SelectItem>
                         </SelectContent>
                       </Select>
                     ) : (
                       <p className="h-11 flex items-center px-3 rounded-md bg-l-bg-2 dark:bg-d-bg-2 font-medium">
                         {user.profile?.gender === 'M'
-                          ? 'Male'
+                          ? t('personal.male')
                           : user.profile?.gender === 'F'
-                            ? 'Female'
+                            ? t('personal.female')
                             : '—'}
                       </p>
                     )}
@@ -1033,7 +1030,7 @@ export default function SettingsPage() {
                       className="text-sm font-medium flex items-center gap-2"
                     >
                       <Globe className="size-4 text-l-text-3 dark:text-d-text-3" />
-                      Nationality
+                      {t('personal.nationality')}
                     </Label>
                     {isEditingProfile ? (
                       <Input
@@ -1046,7 +1043,7 @@ export default function SettingsPage() {
                           })
                         }
                         className="h-11"
-                        placeholder="e.g., Tunisian"
+                        placeholder={t('personal.nationalityPlaceholder')}
                       />
                     ) : (
                       <p className="h-11 flex items-center px-3 rounded-md bg-l-bg-2 dark:bg-d-bg-2 font-medium">
@@ -1061,7 +1058,7 @@ export default function SettingsPage() {
                       className="text-sm font-medium flex items-center gap-2"
                     >
                       <MapPin className="size-4 text-l-text-3 dark:text-d-text-3" />
-                      City
+                      {t('personal.city')}
                     </Label>
                     {isEditingProfile ? (
                       <Select
@@ -1071,7 +1068,7 @@ export default function SettingsPage() {
                         }
                       >
                         <SelectTrigger className="h-11">
-                          <SelectValue placeholder="Select city" />
+                          <SelectValue placeholder={t('personal.cityPlaceholder')} />
                         </SelectTrigger>
                         <SelectContent>
                           {TUNISIA_CITIES.map(city => (
@@ -1096,7 +1093,7 @@ export default function SettingsPage() {
                     className="text-sm font-medium flex items-center gap-2"
                   >
                     <Home className="size-4 text-l-text-3 dark:text-d-text-3" />
-                    Full Address
+                    {t('personal.address')}
                   </Label>
                   {isEditingProfile ? (
                     <Input
@@ -1109,7 +1106,7 @@ export default function SettingsPage() {
                         })
                       }
                       className="h-11"
-                      placeholder="Enter your full address"
+                      placeholder={t('personal.addressPlaceholder')}
                     />
                   ) : (
                     <p className="h-11 flex items-center px-3 rounded-md bg-l-bg-2 dark:bg-d-bg-2 font-medium">
@@ -1127,7 +1124,7 @@ export default function SettingsPage() {
                     className="text-sm font-medium flex items-center gap-2"
                   >
                     <Phone className="size-4 text-l-text-3 dark:text-d-text-3" />
-                    Emergency Contact Phone
+                    {t('personal.emergencyPhone')}
                   </Label>
                   {isEditingProfile ? (
                     <Input
@@ -1156,10 +1153,10 @@ export default function SettingsPage() {
               <CardHeader className="pb-4">
                 <CardTitle className="flex items-center gap-2 text-xl">
                   <CreditCard className="size-5 text-primary" />
-                  Identity Documents
+                  {t('identity.title')}
                 </CardTitle>
                 <CardDescription>
-                  Your CIN and identity verification documents
+                  {t('identity.description')}
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-6">
@@ -1170,7 +1167,7 @@ export default function SettingsPage() {
                     className="text-sm font-medium flex items-center gap-2"
                   >
                     <CreditCard className="size-4 text-l-text-3 dark:text-d-text-3" />
-                    CIN Number
+                    {t('identity.cinNumber')}
                   </Label>
                   {isEditingProfile ? (
                     <Input
@@ -1183,7 +1180,7 @@ export default function SettingsPage() {
                         })
                       }
                       className="h-11"
-                      placeholder="Enter your CIN number"
+                      placeholder={t('identity.cinNumberPlaceholder')}
                     />
                   ) : (
                     <p className="h-11 flex items-center px-3 rounded-md bg-l-bg-2 dark:bg-d-bg-2 font-medium">
@@ -1198,7 +1195,7 @@ export default function SettingsPage() {
                   <div className="space-y-3">
                     <Label className="text-sm font-medium flex items-center gap-2">
                       <FileText className="size-4 text-l-text-3 dark:text-d-text-3" />
-                      CIN Front
+                      {t('identity.cinFront')}
                     </Label>
                     {isEditingProfile ? (
                       <div className="space-y-2">
@@ -1210,7 +1207,7 @@ export default function SettingsPage() {
                                 getMediaUrl(user.profile?.cin_front) ||
                                 ''
                               }
-                              alt="CIN Front"
+                              alt={t('identity.cinFront')}
                               className="w-full h-32 object-cover rounded-lg border"
                             />
                             {cinFrontPreview && (
@@ -1232,8 +1229,8 @@ export default function SettingsPage() {
                         >
                           <Upload className="size-4" />
                           {cinFrontPreview || user.profile?.cin_front
-                            ? 'Change Image'
-                            : 'Upload CIN Front'}
+                            ? t('identity.changeImage')
+                            : t('identity.uploadCinFront')}
                         </Button>
                         <input
                           ref={cinFrontInputRef}
@@ -1254,13 +1251,13 @@ export default function SettingsPage() {
                           >
                             <img
                               src={getMediaUrl(user.profile.cin_front)}
-                              alt="CIN Front"
+                              alt={t('identity.cinFront')}
                               className="w-full h-full object-cover"
                             />
                           </a>
                         ) : (
                           <div className="flex items-center justify-center h-32 rounded-lg border-2 border-dashed text-l-text-3 dark:text-d-text-3">
-                            <p className="text-sm">No document uploaded</p>
+                            <p className="text-sm">{t('identity.noDocument')}</p>
                           </div>
                         )}
                       </div>
@@ -1271,7 +1268,7 @@ export default function SettingsPage() {
                   <div className="space-y-3">
                     <Label className="text-sm font-medium flex items-center gap-2">
                       <FileText className="size-4 text-l-text-3 dark:text-d-text-3" />
-                      CIN Back
+                      {t('identity.cinBack')}
                     </Label>
                     {isEditingProfile ? (
                       <div className="space-y-2">
@@ -1283,7 +1280,7 @@ export default function SettingsPage() {
                                 getMediaUrl(user.profile?.cin_back) ||
                                 ''
                               }
-                              alt="CIN Back"
+                              alt={t('identity.cinBack')}
                               className="w-full h-32 object-cover rounded-lg border"
                             />
                             {cinBackPreview && (
@@ -1305,8 +1302,8 @@ export default function SettingsPage() {
                         >
                           <Upload className="size-4" />
                           {cinBackPreview || user.profile?.cin_back
-                            ? 'Change Image'
-                            : 'Upload CIN Back'}
+                            ? t('identity.changeImage')
+                            : t('identity.uploadCinBack')}
                         </Button>
                         <input
                           ref={cinBackInputRef}
@@ -1327,13 +1324,13 @@ export default function SettingsPage() {
                           >
                             <img
                               src={getMediaUrl(user.profile.cin_back)}
-                              alt="CIN Back"
+                              alt={t('identity.cinBack')}
                               className="w-full h-full object-cover"
                             />
                           </a>
                         ) : (
                           <div className="flex items-center justify-center h-32 rounded-lg border-2 border-dashed text-l-text-3 dark:text-d-text-3">
-                            <p className="text-sm">No document uploaded</p>
+                            <p className="text-sm">{t('identity.noDocument')}</p>
                           </div>
                         )}
                       </div>
@@ -1348,10 +1345,10 @@ export default function SettingsPage() {
               <CardHeader className="pb-4">
                 <CardTitle className="flex items-center gap-2 text-xl">
                   <GraduationCap className="size-5 text-primary" />
-                  Education
+                  {t('education.title')}
                 </CardTitle>
                 <CardDescription>
-                  Your educational background and qualifications
+                  {t('education.description')}
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-6">
@@ -1363,7 +1360,7 @@ export default function SettingsPage() {
                       className="text-sm font-medium flex items-center gap-2"
                     >
                       <GraduationCap className="size-4 text-l-text-3 dark:text-d-text-3" />
-                      Education Level
+                      {t('education.level')}
                     </Label>
                     {isEditingProfile ? (
                       <Select
@@ -1376,7 +1373,7 @@ export default function SettingsPage() {
                         }
                       >
                         <SelectTrigger className="h-11">
-                          <SelectValue placeholder="Select education level" />
+                          <SelectValue placeholder={t('education.levelPlaceholder')} />
                         </SelectTrigger>
                         <SelectContent>
                           {EDUCATION_LEVELS.map(level => (
@@ -1401,7 +1398,7 @@ export default function SettingsPage() {
                       className="text-sm font-medium flex items-center gap-2"
                     >
                       <BookOpen className="size-4 text-l-text-3 dark:text-d-text-3" />
-                      Diploma Title
+                      {t('education.diplomaTitle')}
                     </Label>
                     {isEditingProfile ? (
                       <Input
@@ -1414,7 +1411,7 @@ export default function SettingsPage() {
                           })
                         }
                         className="h-11"
-                        placeholder="e.g., Bachelor of Computer Science"
+                        placeholder={t('education.diplomaTitlePlaceholder')}
                       />
                     ) : (
                       <p className="h-11 flex items-center px-3 rounded-md bg-l-bg-2 dark:bg-d-bg-2 font-medium">
@@ -1428,7 +1425,7 @@ export default function SettingsPage() {
                 <div className="space-y-3">
                   <Label className="text-sm font-medium flex items-center gap-2">
                     <FileText className="size-4 text-l-text-3 dark:text-d-text-3" />
-                    Diploma Document
+                    {t('education.diplomaDocument')}
                   </Label>
                   {isEditingProfile ? (
                     <div className="space-y-2">
@@ -1438,12 +1435,14 @@ export default function SettingsPage() {
                             <FileText className="size-8 text-primary" />
                             <div className="flex-1">
                               <p className="font-medium text-sm">
-                                {diplomaFile?.name || 'Diploma Document'}
+                                {diplomaFile?.name || t('education.diplomaDocument')}
                               </p>
                               <p className="text-xs text-l-text-3 dark:text-d-text-3">
                                 {diplomaFile
-                                  ? `${(diplomaFile.size / 1024).toFixed(1)} KB`
-                                  : 'Uploaded document'}
+                                  ? t('education.fileSizeKb', {
+                                      size: (diplomaFile.size / 1024).toFixed(1),
+                                    })
+                                  : t('education.uploadedDocument')}
                               </p>
                             </div>
                             {diplomaPreview && (
@@ -1466,8 +1465,8 @@ export default function SettingsPage() {
                       >
                         <Upload className="size-4" />
                         {diplomaPreview || user.profile?.diploma_file
-                          ? 'Change Document'
-                          : 'Upload Diploma'}
+                          ? t('education.changeDocument')
+                          : t('education.uploadDiploma')}
                       </Button>
                       <input
                         ref={diplomaInputRef}
@@ -1489,16 +1488,16 @@ export default function SettingsPage() {
                           <FileText className="size-8 text-primary" />
                           <div className="flex-1">
                             <p className="font-medium text-sm">
-                              Diploma Document
+                              {t('education.diplomaDocument')}
                             </p>
                             <p className="text-xs text-l-text-3 dark:text-d-text-3">
-                              Click to view
+                              {t('education.clickToView')}
                             </p>
                           </div>
                         </a>
                       ) : (
                         <div className="flex items-center justify-center h-20 rounded-lg border-2 border-dashed text-l-text-3 dark:text-d-text-3">
-                          <p className="text-sm">No document uploaded</p>
+                          <p className="text-sm">{t('identity.noDocument')}</p>
                         </div>
                       )}
                     </div>
@@ -1514,10 +1513,10 @@ export default function SettingsPage() {
               <CardHeader className="pb-4">
                 <CardTitle className="flex items-center gap-2 text-xl">
                   <Building2 className="size-5 text-primary" />
-                  Company & Brands
+                  {t('organization.title')}
                 </CardTitle>
                 <CardDescription>
-                  Your organizational assignments
+                  {t('organization.description')}
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-6">
@@ -1528,10 +1527,10 @@ export default function SettingsPage() {
                     </div>
                     <div className="min-w-0 flex-1">
                       <p className="text-sm text-l-text-2 dark:text-d-text-2">
-                        Company
+                        {t('organization.company')}
                       </p>
                       <p className="font-semibold truncate">
-                        {user.company_name || 'Not assigned'}
+                        {user.company_name || t('organization.notAssigned')}
                       </p>
                     </div>
                   </div>
@@ -1542,16 +1541,16 @@ export default function SettingsPage() {
                     </div>
                     <div>
                       <p className="text-sm text-l-text-2 dark:text-d-text-2">
-                        Can Switch Brands
+                        {t('organization.canSwitchBrands')}
                       </p>
                       {user.can_switch_brands ? (
                         <Badge className="mt-1 bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400">
                           <CheckCircle2 className="size-3 mr-1" />
-                          Yes
+                          {t('common:actions.yes')}
                         </Badge>
                       ) : (
                         <Badge variant="secondary" className="mt-1">
-                          No
+                          {t('common:actions.no')}
                         </Badge>
                       )}
                     </div>
@@ -1563,7 +1562,7 @@ export default function SettingsPage() {
                 <div className="space-y-3">
                   <h4 className="font-medium flex items-center gap-2 text-l-text-1 dark:text-d-text-1">
                     <Tag className="size-4" />
-                    Allowed Brands
+                    {t('organization.allowedBrands')}
                   </h4>
                   <div className="flex flex-wrap gap-2">
                     {user.allowed_brand_names &&
@@ -1581,7 +1580,7 @@ export default function SettingsPage() {
                     ) : (
                       <div className="flex items-center gap-2 text-l-text-3 dark:text-d-text-3 py-4">
                         <AlertCircle className="size-4" />
-                        <span>No brands assigned to your account</span>
+                        <span>{t('organization.noBrands')}</span>
                       </div>
                     )}
                   </div>
@@ -1596,10 +1595,10 @@ export default function SettingsPage() {
               <CardHeader className="pb-4">
                 <CardTitle className="flex items-center gap-2 text-xl">
                   <Key className="size-5 text-primary" />
-                  Security Settings
+                  {t('security.title')}
                 </CardTitle>
                 <CardDescription>
-                  Manage your password and security preferences
+                  {t('security.description')}
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -1614,11 +1613,10 @@ export default function SettingsPage() {
                     </div>
                     <div className="text-left">
                       <p className="font-semibold text-l-text-1 dark:text-d-text-1">
-                        Change Password
+                        {t('security.changePassword')}
                       </p>
                       <p className="text-sm text-l-text-2 dark:text-d-text-2 mt-0.5">
-                        Update your password regularly to keep your account
-                        secure
+                        {t('security.changePasswordHint')}
                       </p>
                     </div>
                   </div>
@@ -1630,17 +1628,13 @@ export default function SettingsPage() {
                     <Shield className="size-5 text-amber-600 shrink-0 mt-0.5" />
                     <div>
                       <p className="font-medium text-amber-800 dark:text-amber-400">
-                        Security Tips
+                        {t('security.tipsTitle')}
                       </p>
                       <ul className="mt-2 text-sm text-amber-700 dark:text-amber-500 space-y-1">
-                        <li>
-                          • Use a strong password with at least 8 characters
-                        </li>
-                        <li>
-                          • Include numbers, symbols, and mixed case letters
-                        </li>
-                        <li>• Never share your password with anyone</li>
-                        <li>• Change your password regularly</li>
+                        <li>• {t('security.tips.length')}</li>
+                        <li>• {t('security.tips.mix')}</li>
+                        <li>• {t('security.tips.share')}</li>
+                        <li>• {t('security.tips.rotate')}</li>
                       </ul>
                     </div>
                   </div>
@@ -1659,10 +1653,10 @@ export default function SettingsPage() {
               <div className="p-2 rounded-lg bg-primary/10">
                 <Key className="size-5 text-primary" />
               </div>
-              Change Password
+              {t('password.changeTitle')}
             </DialogTitle>
             <DialogDescription>
-              Enter your current password and choose a new secure password
+              {t('password.dialogDescription')}
             </DialogDescription>
           </DialogHeader>
 
@@ -1679,7 +1673,7 @@ export default function SettingsPage() {
             {/* Current Password */}
             <div className="space-y-2">
               <Label htmlFor="old_password" className="text-sm font-medium">
-                Current Password
+                {t('password.current')}
               </Label>
               <div className="relative">
                 <Input
@@ -1688,7 +1682,7 @@ export default function SettingsPage() {
                   value={oldPassword}
                   onChange={e => setOldPassword(e.target.value)}
                   className="h-11 pr-10"
-                  placeholder="Enter current password"
+                  placeholder={t('password.currentPlaceholder')}
                 />
                 <Button
                   type="button"
@@ -1709,7 +1703,7 @@ export default function SettingsPage() {
             {/* New Password */}
             <div className="space-y-2">
               <Label htmlFor="new_password" className="text-sm font-medium">
-                New Password
+                {t('password.new')}
               </Label>
               <div className="relative">
                 <Input
@@ -1718,7 +1712,7 @@ export default function SettingsPage() {
                   value={newPassword}
                   onChange={e => setNewPassword(e.target.value)}
                   className="h-11 pr-10"
-                  placeholder="Enter new password"
+                  placeholder={t('password.newPlaceholder')}
                 />
                 <Button
                   type="button"
@@ -1735,14 +1729,14 @@ export default function SettingsPage() {
                 </Button>
               </div>
               <p className="text-xs text-l-text-3 dark:text-d-text-3">
-                Must be at least 8 characters
+                {t('password.minHint')}
               </p>
             </div>
 
             {/* Confirm Password */}
             <div className="space-y-2">
               <Label htmlFor="confirm_password" className="text-sm font-medium">
-                Confirm New Password
+                {t('password.confirmNew')}
               </Label>
               <div className="relative">
                 <Input
@@ -1751,7 +1745,7 @@ export default function SettingsPage() {
                   value={confirmPassword}
                   onChange={e => setConfirmPassword(e.target.value)}
                   className="h-11 pr-10"
-                  placeholder="Confirm new password"
+                  placeholder={t('password.confirmNewPlaceholder')}
                 />
                 <Button
                   type="button"
@@ -1782,7 +1776,7 @@ export default function SettingsPage() {
                 }}
                 className="flex-1"
               >
-                Cancel
+                {t('common:actions.cancel')}
               </Button>
               <Button
                 onClick={handleChangePassword}
@@ -1794,7 +1788,7 @@ export default function SettingsPage() {
                 ) : (
                   <Key className="size-4" />
                 )}
-                Update Password
+                {t('password.update')}
               </Button>
             </div>
           </div>
@@ -1809,13 +1803,13 @@ export default function SettingsPage() {
               <div className="p-2 rounded-full bg-green-100 dark:bg-green-900/30">
                 <CheckCircle2 className="size-5 text-green-600" />
               </div>
-              Success!
+              {t('feedback.successTitle')}
             </AlertDialogTitle>
             <AlertDialogDescription>{successMessage}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogAction onClick={() => setSuccessDialog(false)}>
-              Continue
+              {t('common:actions.continue')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -1829,13 +1823,13 @@ export default function SettingsPage() {
               <div className="p-2 rounded-full bg-red-100 dark:bg-red-900/30">
                 <AlertCircle className="size-5 text-red-600" />
               </div>
-              Error
+              {t('feedback.errorTitle')}
             </AlertDialogTitle>
             <AlertDialogDescription>{errorMessage}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogAction onClick={() => setErrorDialog(false)}>
-              OK
+              {t('feedback.ok')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

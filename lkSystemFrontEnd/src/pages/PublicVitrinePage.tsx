@@ -11,11 +11,15 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { getMediaUrl } from '@/utils/helpers';
+import { LanguageToggle } from '@/components/LanguageMenu';
+import { intlLocale } from '@/i18n/format';
+import { useThumbnail } from '@/hooks/useThumbnail';
 import {
   publicVitrineService,
   type PublicVitrineCategory,
@@ -140,12 +144,12 @@ function compareCategoriesByNewProducts(
   );
 }
 
-function promotionLabel(product: PublicVitrineProduct) {
+function promotionLabel(product: PublicVitrineProduct, t: TFunction<['vitrine', 'common']>) {
   if (!product.promotion) return null;
   const value = Number(product.promotion.discount_value);
   if (!Number.isFinite(value) || value <= 0) return null;
   if (product.promotion.discount_type === 'percentage') {
-    return `${Math.round(value)}% OFF`;
+    return t('product.percentOff', { value: Math.round(value) });
   }
   return `-${formatTND(value)}`;
 }
@@ -153,16 +157,18 @@ function promotionLabel(product: PublicVitrineProduct) {
 function ProductImage({
   src,
   alt,
+  width,
   className = '',
 }: {
   src?: string | null;
   alt: string;
+  /** Displayed width in CSS pixels: small displays load a resized copy. */
+  width: number;
   className?: string;
 }) {
-  const [failed, setFailed] = useState(false);
-  const resolved = getMediaUrl(src);
+  const image = useThumbnail(src, width);
 
-  if (!resolved || failed) {
+  if (!image.src) {
     return (
       <div className={`flex items-center justify-center bg-neutral-100 text-neutral-300 ${className}`}>
         <Package className="h-12 w-12" />
@@ -172,11 +178,12 @@ function ProductImage({
 
   return (
     <img
-      src={resolved}
+      src={image.src}
       alt={alt}
       className={`bg-neutral-100 object-cover ${className}`}
       loading="lazy"
-      onError={() => setFailed(true)}
+      decoding="async"
+      onError={image.onError}
     />
   );
 }
@@ -188,13 +195,14 @@ function ProductTile({
   product: PublicVitrineProduct;
   salesChannelId: string;
 }) {
+  const { t } = useTranslation(['vitrine', 'common']);
   const navigate = useNavigate();
-  const label = promotionLabel(product);
+  const label = promotionLabel(product, t);
   const hasDiscount = Number(product.effective_price) < Number(product.sales_price);
   const isPack = isPackProduct(product);
   const packSavings = Number(product.pack_savings);
   const packSavingsText = isPack && packSavings > 0
-    ? `Vous économisez ${formatTND(packSavings)}`
+    ? t('product.savings', { amount: formatTND(packSavings) })
     : null;
 
   return (
@@ -207,13 +215,14 @@ function ProductTile({
         <ProductImage
           src={product.image_url}
           alt={product.name}
+          width={320}
           className="h-full w-full transition duration-300 group-hover:scale-[1.03]"
         />
 
         <div className="absolute left-3 top-3 flex flex-wrap gap-2">
           {product.is_out_of_stock ? (
             <span className="bg-red-600 px-2 py-1 text-[11px] font-black uppercase tracking-tight text-white">
-              Épuisé
+              {t('product.outOfStock')}
             </span>
           ) : label ? (
             <span className="bg-black px-2 py-1 text-[11px] font-black uppercase tracking-tight text-white">
@@ -222,7 +231,7 @@ function ProductTile({
           ) : null}
           {isPack && (
             <span className="bg-white px-2 py-1 text-[11px] font-black uppercase tracking-tight text-black shadow-sm">
-              Pack
+              {t('product.pack')}
             </span>
           )}
         </div>
@@ -317,11 +326,13 @@ function PackComponentRow({
   canOpen: boolean;
   onOpen: () => void;
 }) {
+  const { t } = useTranslation('vitrine');
   const content = (
     <>
       <ProductImage
         src={component.image_url}
         alt={component.name}
+        width={56}
         className="h-14 w-14"
       />
       <div className="min-w-0">
@@ -329,7 +340,7 @@ function PackComponentRow({
           {component.name}
         </p>
         <p className="text-xs text-neutral-500">
-          Qté {component.quantity}
+          {t('product.quantity', { quantity: component.quantity })}
         </p>
       </div>
       <div className="flex items-center justify-end gap-2">
@@ -353,7 +364,7 @@ function PackComponentRow({
       type="button"
       className={`${className} transition hover:bg-neutral-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-black`}
       onClick={onOpen}
-      aria-label={`Voir ${component.name}`}
+      aria-label={t('product.view', { name: component.name })}
     >
       {content}
     </button>
@@ -364,7 +375,7 @@ function ProductDetailOverlay({
   product,
   data,
   salesChannelId,
-  backLabel = 'Retour',
+  backLabel,
   onBack,
   onClose,
 }: {
@@ -375,8 +386,9 @@ function ProductDetailOverlay({
   onBack: () => void;
   onClose: () => void;
 }) {
+  const { t } = useTranslation(['vitrine', 'common']);
   const navigate = useNavigate();
-  const label = promotionLabel(product);
+  const label = promotionLabel(product, t);
   const hasDiscount = Number(product.effective_price) < Number(product.sales_price);
   const isPack = isPackProduct(product);
   const catalogueProductIds = useMemo(
@@ -402,21 +414,21 @@ function ProductDetailOverlay({
             className="flex items-center gap-2 text-sm font-black uppercase tracking-normal"
           >
             <ArrowLeft className="h-5 w-5" />
-            {backLabel}
+            {backLabel ?? t('header.back')}
           </button>
           <div className="min-w-0 text-center">
             <p className="truncate text-xs font-bold uppercase text-neutral-500">
               {data.sales_channel.name}
             </p>
             <p className="truncate text-sm font-black uppercase md:text-base">
-              Détail produit
+              {t('product.detailTitle')}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             className="grid h-10 w-10 place-items-center border border-neutral-200 text-black transition hover:bg-black hover:text-white"
-            aria-label="Fermer"
+            aria-label={t('common:actions.close')}
           >
             <X className="h-6 w-6" />
           </button>
@@ -427,6 +439,7 @@ function ProductDetailOverlay({
         <ProductImage
           src={product.image_url}
           alt={product.name}
+          width={900}
           className="aspect-square h-auto w-full"
         />
 
@@ -435,16 +448,16 @@ function ProductDetailOverlay({
             <div className="flex flex-wrap gap-2">
               {product.is_out_of_stock ? (
                 <Badge className="rounded-none bg-red-600 text-white hover:bg-red-600">
-                  Épuisé
+                  {t('product.outOfStock')}
                 </Badge>
               ) : (
                 <Badge variant="outline" className="rounded-none">
-                  Disponible
+                  {t('product.available')}
                 </Badge>
               )}
               {isPack && (
                 <Badge className="rounded-none bg-black text-white hover:bg-black">
-                  Pack
+                  {t('product.pack')}
                 </Badge>
               )}
               {label && (
@@ -474,14 +487,14 @@ function ProductDetailOverlay({
             <div className="border border-neutral-200">
               <div className="flex items-center justify-between border-b px-4 py-3">
                 <div>
-                  <p className="font-black uppercase">Composition du pack</p>
+                  <p className="font-black uppercase">{t('product.packContents')}</p>
                   <p className="text-sm text-neutral-500">
-                    Valeur séparée: {formatTND(product.pack_components_total)}
+                    {t('product.separateValue', { amount: formatTND(product.pack_components_total) })}
                   </p>
                 </div>
                 {Number(product.pack_savings) > 0 && (
                   <div className="bg-black px-3 py-2 text-right text-white">
-                    <p className="text-[11px] font-bold uppercase">Gain client</p>
+                    <p className="text-[11px] font-bold uppercase">{t('product.customerSaving')}</p>
                     <p className="font-black">{formatTND(product.pack_savings)}</p>
                   </div>
                 )}
@@ -509,17 +522,13 @@ function ProductDetailOverlay({
 
           <div className="grid gap-3 border border-neutral-200 p-4 sm:grid-cols-2">
             <div>
-              <p className="text-xs font-bold uppercase text-neutral-500">Catégorie</p>
+              <p className="text-xs font-bold uppercase text-neutral-500">{t('product.category')}</p>
               <p className="mt-1 font-bold">
-                {product.category_names.join(', ') || 'Sans catégorie'}
+                {product.category_names.join(', ') || t('product.uncategorized')}
               </p>
             </div>
             <div>
-              <p className="text-xs font-bold uppercase text-neutral-500">Code-barres</p>
-              <p className="mt-1 font-bold">{product.barcode || '-'}</p>
-            </div>
-            <div>
-              <p className="text-xs font-bold uppercase text-neutral-500">Point de vente</p>
+              <p className="text-xs font-bold uppercase text-neutral-500">{t('product.pointOfSale')}</p>
               <p className="mt-1 font-bold">{data.sales_channel.name}</p>
             </div>
           </div>
@@ -530,6 +539,7 @@ function ProductDetailOverlay({
 }
 
 export default function PublicVitrinePage() {
+  const { t } = useTranslation(['vitrine', 'common']);
   const { salesChannelId = '', productId } = useParams();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -585,13 +595,13 @@ export default function PublicVitrinePage() {
         setError(null);
       } catch (err) {
         if (cancelled) return;
-        const message = err instanceof Error ? err.message : 'Impossible de charger la vitrine.';
         if (cached) {
           setUsingCachedSnapshot(true);
           setError(null);
           return;
         }
-        setError(`${message} Ouvrez cette vitrine une fois en ligne pour activer le mode offline.`);
+        // Server text is shown as it is; the offline hint is added at render.
+        setError(err instanceof Error && err.message ? err.message : '');
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -626,12 +636,12 @@ export default function PublicVitrinePage() {
     > = [...categoryCandidates];
 
     const tabs: Array<PublicVitrineCategory | { id: CategoryFilter; name: string; product_count: number }> = [
-      { id: 'all', name: 'Tous', product_count: data.products.length },
+      { id: 'all', name: t('categories.all'), product_count: data.products.length },
     ];
     if (uncategorizedCount > 0) {
       sortedCategories.push({
         id: 'uncategorized',
-        name: 'Autres',
+        name: t('categories.other'),
         product_count: uncategorizedCount,
         order: data.categories.length + 1,
       });
@@ -644,7 +654,7 @@ export default function PublicVitrinePage() {
       ),
     );
     return [...tabs, ...sortedCategories];
-  }, [data]);
+  }, [data, t]);
 
   const categoryProducts = useMemo(() => {
     if (!data) return [];
@@ -682,7 +692,6 @@ export default function PublicVitrinePage() {
         if (!query) return true;
         const haystack = [
           product.name,
-          product.barcode,
           ...product.category_names,
           ...product.pack_components.map(component => component.name),
         ].join(' ').toLowerCase();
@@ -721,7 +730,7 @@ export default function PublicVitrinePage() {
       if (!groups.has(key)) {
         groups.set(key, {
           id: key,
-          name: 'Autres',
+          name: t('categories.other'),
           order: data.categories.length + 1,
           products: [],
         });
@@ -741,7 +750,7 @@ export default function PublicVitrinePage() {
     return Array.from(groups.values())
       .filter(group => group.products.length > 0)
       .sort((a, b) => compareCategoriesByNewProducts(a, b, stats));
-  }, [activeCategory, data, filteredProducts]);
+  }, [activeCategory, data, filteredProducts, t]);
 
   const selectedProduct = useMemo(() => {
     if (!data || !productId) return null;
@@ -756,39 +765,43 @@ export default function PublicVitrinePage() {
     return candidate;
   }, [data, productId, returnProductId]);
 
+  // Follows the interface language (the page re-renders when it changes).
+  const locale = intlLocale();
   const cachedAtLabel = useMemo(() => {
     if (!cachedAt) return null;
     const date = new Date(cachedAt);
     if (Number.isNaN(date.getTime())) return null;
-    return date.toLocaleString('fr-FR', {
+    return date.toLocaleString(locale, {
       day: '2-digit',
       month: '2-digit',
       year: 'numeric',
       hour: '2-digit',
       minute: '2-digit',
     });
-  }, [cachedAt]);
+  }, [cachedAt, locale]);
 
   if (loading) {
     return (
       <main className="public-vitrine-page flex min-h-screen items-center justify-center bg-white text-black">
         <div className="flex items-center gap-3 text-sm font-black uppercase">
           <Loader2 className="h-5 w-5 animate-spin" />
-          Chargement de la vitrine
+          {t('loading')}
         </div>
       </main>
     );
   }
 
-  if (error || !data) {
+  if (error !== null || !data) {
     return (
       <main className="public-vitrine-page flex min-h-screen items-center justify-center bg-white px-4 text-black">
         <div className="max-w-md border border-neutral-200 p-6 text-center">
           <AlertCircle className="mx-auto h-9 w-9" />
-          <h1 className="mt-4 text-2xl font-black uppercase">Vitrine indisponible</h1>
-          <p className="mt-2 text-sm text-neutral-600">{error}</p>
+          <h1 className="mt-4 text-2xl font-black uppercase">{t('unavailable')}</h1>
+          <p className="mt-2 text-sm text-neutral-600">
+            {error !== null && t('errors.withOfflineHint', { message: error || t('errors.loadFailed') })}
+          </p>
           <Button className="mt-5 rounded-none" onClick={() => window.location.reload()}>
-            Réessayer
+            {t('common:actions.retry')}
           </Button>
         </div>
       </main>
@@ -806,7 +819,7 @@ export default function PublicVitrinePage() {
             type="button"
             className="grid h-12 w-12 shrink-0 place-items-center text-black md:h-16 md:w-16"
             onClick={() => window.history.back()}
-            aria-label="Retour"
+            aria-label={t('header.back')}
           >
             <ChevronRight className="h-10 w-10 rotate-180 stroke-[3] md:h-16 md:w-16" />
           </button>
@@ -818,7 +831,7 @@ export default function PublicVitrinePage() {
             <div className="mt-1 flex flex-wrap items-center gap-2 text-xs font-bold uppercase text-neutral-500 md:text-sm">
               <span>{data.sales_channel.name}</span>
               {data.sales_channel.state && <span>{data.sales_channel.state}</span>}
-              <span>{data.products.length} produits</span>
+              <span>{t('productCount', { count: data.products.length })}</span>
               <span
                 className={`px-2 py-1 text-[11px] font-black ${
                   usingCachedSnapshot || !isBrowserOnline
@@ -826,18 +839,20 @@ export default function PublicVitrinePage() {
                     : 'bg-neutral-100 text-neutral-700'
                 }`}
               >
-                {usingCachedSnapshot || !isBrowserOnline ? 'Mode offline' : 'Mode en ligne'}
+                {usingCachedSnapshot || !isBrowserOnline ? t('header.offline') : t('header.online')}
               </span>
               {usingCachedSnapshot && cachedAtLabel && (
-                <span>Dernière sync {cachedAtLabel}</span>
+                <span>{t('header.lastSync', { date: cachedAtLabel })}</span>
               )}
+              {/* Visitors have no account: they switch here, the choice is kept on this device. */}
+              <LanguageToggle className="rounded-none p-0.5 [&>button]:min-h-7 [&>button]:rounded-none [&>button]:px-2 [&>button]:text-xs [&>button]:font-black" />
             </div>
           </div>
 
           <a
             href={MARKETING_SITE_URL}
             className="grid h-12 w-12 shrink-0 place-items-center text-black transition hover:bg-black hover:text-white md:h-16 md:w-16"
-            aria-label="Fermer la vitrine"
+            aria-label={t('header.close')}
           >
             <X className="h-9 w-9 stroke-[3] md:h-12 md:w-12" />
           </a>
@@ -865,7 +880,7 @@ export default function PublicVitrinePage() {
             <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-neutral-500" />
             <Input
               className="h-12 rounded-none border-neutral-300 pl-12 text-base shadow-none focus-visible:ring-black"
-              placeholder="Recherche rapide: produit, pack, code-barres..."
+              placeholder={t('searchPlaceholder')}
               value={search}
               onChange={event => setSearch(event.target.value)}
             />
@@ -873,9 +888,9 @@ export default function PublicVitrinePage() {
 
           <div className="grid grid-cols-3 border border-neutral-200">
             {[
-              ['all', 'Tous', productCounts.all],
-              ['resell_product', 'Produits', productCounts.resell_product],
-              ['pack', 'Packs', productCounts.pack],
+              ['all', t('types.all'), productCounts.all],
+              ['resell_product', t('types.products'), productCounts.resell_product],
+              ['pack', t('types.packs'), productCounts.pack],
             ].map(([value, label, count]) => (
               <button
                 key={String(value)}
@@ -903,8 +918,8 @@ export default function PublicVitrinePage() {
           <div className="grid min-h-[40vh] place-items-center border border-dashed border-neutral-300 text-center">
             <div>
               <Search className="mx-auto h-9 w-9 text-neutral-400" />
-              <p className="mt-3 text-lg font-black uppercase">Aucun produit trouvé</p>
-              <p className="mt-1 text-sm text-neutral-500">Essayez une autre catégorie ou recherche.</p>
+              <p className="mt-3 text-lg font-black uppercase">{t('empty.title')}</p>
+              <p className="mt-1 text-sm text-neutral-500">{t('empty.hint')}</p>
             </div>
           </div>
         ) : activeCategory === 'all' ? (
@@ -921,7 +936,7 @@ export default function PublicVitrinePage() {
                     </h2>
                   </div>
                   <span className="w-fit bg-neutral-100 px-3 py-1 text-xs font-black uppercase text-neutral-700">
-                    {group.products.length} produit{group.products.length === 1 ? '' : 's'}
+                    {t('productCount', { count: group.products.length })}
                   </span>
                 </div>
                 <ProductGrid products={group.products} salesChannelId={salesChannelId} />
@@ -944,7 +959,7 @@ export default function PublicVitrinePage() {
           product={selectedProduct}
           data={data}
           salesChannelId={salesChannelId}
-          backLabel={returnProduct ? 'Retour au pack' : 'Retour'}
+          backLabel={returnProduct ? t('product.backToPack') : t('header.back')}
           onBack={() => {
             if (returnProduct) {
               navigate(`/vitrine/${salesChannelId}/product/${returnProduct.id}`);
@@ -960,12 +975,12 @@ export default function PublicVitrinePage() {
         <div className="fixed inset-0 z-50 grid place-items-center bg-white px-4 text-center">
           <div className="max-w-sm border border-neutral-200 p-6">
             <Box className="mx-auto h-10 w-10" />
-            <p className="mt-3 text-xl font-black uppercase">Produit introuvable</p>
+            <p className="mt-3 text-xl font-black uppercase">{t('product.notFound')}</p>
             <Button
               className="mt-5 rounded-none"
               onClick={() => navigate(`/vitrine/${salesChannelId}`)}
             >
-              Retour à la vitrine
+              {t('product.backToShowcase')}
             </Button>
           </div>
         </div>

@@ -3,6 +3,7 @@ LkSystem RBAC — Models
 Dynamic, scoped, permission-based access control.
 """
 
+from django.utils.translation import gettext as _, pgettext
 from django.conf import settings
 from django.db import models
 
@@ -209,9 +210,9 @@ class UserRole(models.Model):
     @property
     def scope_display(self) -> str:
         if self.sales_channel_id:
-            return f'Channel: {self.sales_channel}'
+            return _('Channel: %(name)s') % {'name': self.sales_channel}
         if self.brand_id:
-            return f'Brand: {self.brand}'
+            return _('Brand: %(name)s') % {'name': self.brand}
         if self.company_id:
-            return f'Company: {self.company}'
-        return 'Platform'
+            return _('Company: %(name)s') % {'name': self.company}
+        return pgettext('role scope', 'Platform')

@@ -2,7 +2,11 @@
 LkSystem Sales Channels App - Serializers
 """
 
+from django.utils.translation import gettext as _
 from rest_framework import serializers
+
+from apps.rbac.scoping import BRAND, SALES_CHANNEL, TenantScopedFieldsMixin
+from core.url_safety import UnsafeURLError, assert_safe_outbound_url
 from .models import SalesChannel
 
 
@@ -58,12 +62,28 @@ class ChannelSecretsMixin:
         return allowed_by_brand[channel.brand_id]
 
 
-class SalesChannelSerializer(ChannelSecretsMixin, serializers.ModelSerializer):
+def validate_store_url(value):
+    """Refuse a store URL the server must not call (localhost, private or
+    cloud-metadata address…): every sync would make the server fetch it."""
+    if value:
+        try:
+            assert_safe_outbound_url(value)
+        except UnsafeURLError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
+    return value
+
+
+class SalesChannelSerializer(
+    TenantScopedFieldsMixin, ChannelSecretsMixin, serializers.ModelSerializer,
+):
     """
     Full serializer for SalesChannel model.
     Returns all data including WooCommerce configuration.
     """
-    
+
+    # A channel can only be created under / moved to a brand the caller reaches.
+    tenant_scoped_fields = {'brand': (BRAND, 'id')}
+
     channel_type_display = serializers.CharField(
         source='get_channel_type_display',
         read_only=True
@@ -121,6 +141,9 @@ class SalesChannelSerializer(ChannelSecretsMixin, serializers.ModelSerializer):
         ]
         read_only_fields = ['id', 'created_at', 'updated_at', 'webhook_url']
 
+    def validate_wc_store_url(self, value):
+        return validate_store_url(value)
+
     def validate(self, attrs):
         """Validate channel-type-specific required fields."""
         channel_type = attrs.get('channel_type', getattr(self.instance, 'channel_type', None))
@@ -132,15 +155,15 @@ class SalesChannelSerializer(ChannelSecretsMixin, serializers.ModelSerializer):
 
             if not wc_store_url:
                 raise serializers.ValidationError({
-                    'wc_store_url': 'Store URL is required for WooCommerce channels.'
+                    'wc_store_url': _('Store URL is required for WooCommerce channels.')
                 })
             if not wc_consumer_key:
                 raise serializers.ValidationError({
-                    'wc_consumer_key': 'Consumer key is required. Get it from WooCommerce > Settings > REST API.'
+                    'wc_consumer_key': _('Consumer key is required. Get it from WooCommerce > Settings > REST API.')
                 })
             if not wc_consumer_secret:
                 raise serializers.ValidationError({
-                    'wc_consumer_secret': 'Consumer secret is required. Get it from WooCommerce > Settings > REST API.'
+                    'wc_consumer_secret': _('Consumer secret is required. Get it from WooCommerce > Settings > REST API.')
                 })
 
         return super().validate(attrs)
@@ -339,9 +362,12 @@ class CashSessionCloseSerializer(serializers.Serializer):
     closing_note = serializers.CharField(required=False, allow_blank=True, max_length=1000)
 
 
-class CashMovementSerializer(serializers.ModelSerializer):
+class CashMovementSerializer(TenantScopedFieldsMixin, serializers.ModelSerializer):
     """One serializer for both sides of the till — expenses (cash out) and
     alimentations / deposits (cash in), discriminated by ``movement_type``."""
+    # An edit must not move a movement onto another register's till.
+    tenant_scoped_fields = {'sales_channel': (SALES_CHANNEL, 'id')}
+
     movement_type_display = serializers.CharField(source='get_movement_type_display', read_only=True)
     category_display = serializers.SerializerMethodField()
     sales_channel_name = serializers.CharField(source='sales_channel.name', read_only=True)
@@ -366,7 +392,7 @@ class CashMovementSerializer(serializers.ModelSerializer):
         ]
 
     def get_category_display(self, obj) -> str:
-        return CATEGORY_LABELS.get(obj.category, obj.category)
+        return str(CATEGORY_LABELS.get(obj.category, obj.category))
 
     def validate(self, attrs):
         from django.utils import timezone
@@ -374,24 +400,26 @@ class CashMovementSerializer(serializers.ModelSerializer):
             attrs['occurred_at'] = timezone.now()
         sc = attrs.get('sales_channel', getattr(self.instance, 'sales_channel', None))
         if sc is None:
-            raise serializers.ValidationError({'sales_channel': 'Required.'})
+            raise serializers.ValidationError({'sales_channel': _('This field is required.')})
         amount = attrs.get('amount', getattr(self.instance, 'amount', None))
         if amount is None or amount <= 0:
-            raise serializers.ValidationError({'amount': 'Amount must be greater than zero.'})
+            raise serializers.ValidationError({'amount': _('Amount must be greater than zero.')})
 
         movement_type = attrs.get(
             'movement_type', getattr(self.instance, 'movement_type', None),
         )
         if movement_type not in (CashMovement.Type.EXPENSE, CashMovement.Type.DEPOSIT):
             raise serializers.ValidationError(
-                {'movement_type': 'Must be "expense" or "deposit".'}
+                {'movement_type': _('Must be "expense" or "deposit".')}
             )
         # Category must belong to the chosen side of the till.
         valid = EXPENSE_CATEGORIES if movement_type == CashMovement.Type.EXPENSE else DEPOSIT_CATEGORIES
         category = attrs.get('category', getattr(self.instance, 'category', None) or 'OTHER')
         if category not in valid:
             raise serializers.ValidationError(
-                {'category': f'Invalid category for a {movement_type}. Allowed: {", ".join(valid)}.'}
+                {'category': _('Invalid category for a %(movement_type)s. Allowed: %(allowed)s.') % {
+                    'movement_type': movement_type, 'allowed': ', '.join(valid),
+                }}
             )
         attrs['category'] = category
         return attrs

@@ -10,6 +10,7 @@ from decimal import Decimal, ROUND_CEILING
 
 from django.db import transaction
 from django.utils import timezone
+from django.utils.translation import gettext as _
 from rest_framework.exceptions import ValidationError
 
 from apps.inventory.models import (
@@ -49,11 +50,11 @@ class ProductionService:
         notes: str = '',
     ) -> ProductionBatch:
         if planned_quantity <= 0:
-            raise ValidationError({'planned_quantity': 'Planned quantity must be greater than zero.'})
+            raise ValidationError({'planned_quantity': _('Planned quantity must be greater than zero.')})
 
         if finished_product.brand_id and sales_channel.brand_id != finished_product.brand_id:
             raise ValidationError({
-                'finished_product': 'Finished product must belong to the same brand as the sales channel.'
+                'finished_product': _('Finished product must belong to the same brand as the sales channel.')
             })
 
         try:
@@ -64,11 +65,11 @@ class ProductionService:
                 .get(finished_product=finished_product, is_active=True)
             )
         except BillOfMaterials.DoesNotExist:
-            raise ValidationError({'finished_product': 'This product has no active bill of materials.'})
+            raise ValidationError({'finished_product': _('This product has no active bill of materials.')})
 
         bom_items = list(bom.items.select_related('component'))
         if not bom_items:
-            raise ValidationError({'bom': 'The active BOM has no components.'})
+            raise ValidationError({'bom': _('The active BOM has no components.')})
 
         required = []
         for item in bom_items:
@@ -78,10 +79,12 @@ class ProductionService:
                 planned_quantity,
             )
             if required_qty <= 0:
-                raise ValidationError({'bom': f'Invalid required quantity for {item.component.name}.'})
+                raise ValidationError({'bom': _('Invalid required quantity for %(component)s.') % {
+                    'component': item.component.name,
+                }})
             required.append((item.component, required_qty))
 
-        component_ids = [component.id for component, _ in required]
+        component_ids = [component.id for component, _qty in required]
         inventory_by_product = {
             inv.product_id: inv
             for inv in (
@@ -128,7 +131,13 @@ class ProductionService:
                 quantity_before=inventory.quantity,
                 quantity_after=inventory.quantity - required_qty,
                 external_reference=batch.batch_number,
-                notes=f"Sent to Factory for {planned_quantity} x {finished_product.name}. {notes}".strip(),
+                notes=(
+                    _('Sent to Factory for %(quantity)s x %(product)s.') % {
+                        'quantity': planned_quantity,
+                        'product': finished_product.name,
+                    }
+                    + f' {notes}'
+                ).strip(),
                 created_by=created_by,
                 completed_at=timezone.now(),
             )
@@ -163,18 +172,20 @@ class ProductionService:
             ProductionBatch.Status.SENT_TO_FACTORY,
             ProductionBatch.Status.PARTIALLY_RECEIVED,
         ):
-            raise ValidationError({'batch': 'Only sent or partially received batches can be received.'})
+            raise ValidationError({'batch': _('Only sent or partially received batches can be received.')})
 
         if received_quantity <= 0:
-            raise ValidationError({'received_quantity': 'Received quantity must be greater than zero.'})
+            raise ValidationError({'received_quantity': _('Received quantity must be greater than zero.')})
 
         remaining = batch.planned_quantity - batch.received_quantity
         if received_quantity > remaining:
             raise ValidationError({
-                'received_quantity': f'Received quantity cannot exceed remaining production quantity ({remaining}).'
+                'received_quantity': _(
+                    'Received quantity cannot exceed remaining production quantity (%(remaining)s).'
+                ) % {'remaining': remaining}
             })
 
-        finished_inventory, _ = (
+        finished_inventory, _created = (
             SalesChannelInventory.objects
             .select_for_update()
             .get_or_create(
@@ -195,7 +206,10 @@ class ProductionService:
             quantity_before=quantity_before,
             quantity_after=quantity_before + received_quantity,
             external_reference=batch.batch_number,
-            notes=f"{reason or 'Production order returned from factory'}. {notes}".strip(),
+            notes=(
+                f"{reason or _('Production order returned from factory')}."
+                + f' {notes}'
+            ).strip(),
             created_by=created_by,
             completed_at=timezone.now(),
         )
@@ -245,13 +259,16 @@ class ProductionService:
             return batch
         if batch.received_quantity > 0:
             raise ValidationError({
-                'batch': 'Production orders with received finished products cannot be deleted. Keep the audit history.'
+                'batch': _(
+                    'Production orders with received finished products cannot be deleted. '
+                    'Keep the audit history.'
+                )
             })
         if batch.status not in (
             ProductionBatch.Status.SENT_TO_FACTORY,
             ProductionBatch.Status.PARTIALLY_RECEIVED,
         ):
-            raise ValidationError({'batch': 'Only active production orders can be cancelled.'})
+            raise ValidationError({'batch': _('Only active production orders can be cancelled.')})
 
         for component_line in (
             ProductionBatchComponent.objects
@@ -263,7 +280,7 @@ class ProductionService:
             if return_qty <= 0:
                 continue
 
-            inventory, _ = (
+            inventory, _created = (
                 SalesChannelInventory.objects
                 .select_for_update()
                 .get_or_create(
@@ -281,7 +298,10 @@ class ProductionService:
                 quantity_before=inventory.quantity,
                 quantity_after=inventory.quantity + return_qty,
                 external_reference=batch.batch_number,
-                notes=f"Returned components from cancelled production order. {notes}".strip(),
+                notes=(
+                    _('Returned components from cancelled production order.')
+                    + f' {notes}'
+                ).strip(),
                 created_by=created_by,
                 completed_at=timezone.now(),
             )
@@ -291,6 +311,8 @@ class ProductionService:
         batch.status = ProductionBatch.Status.CANCELLED
         batch.completed_at = timezone.now()
         if notes:
-            batch.notes = f"{batch.notes}\nCancelled: {notes}".strip()
+            batch.notes = (
+                f"{batch.notes}\n" + _('Cancelled: %(notes)s') % {'notes': notes}
+            ).strip()
         batch.save(update_fields=['status', 'completed_at', 'notes', 'updated_at'])
         return batch

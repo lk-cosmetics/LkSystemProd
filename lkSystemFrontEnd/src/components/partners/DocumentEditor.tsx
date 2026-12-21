@@ -6,6 +6,8 @@
  * moves); validating numbers it and moves the stock.
  */
 import { useEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Trans } from '@/i18n/Trans';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, Loader2, PackageSearch, Plus, Settings2, X } from 'lucide-react';
 import { toast } from 'sonner';
@@ -30,6 +32,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import i18n from '@/i18n';
 import { cn } from '@/lib/utils';
 import { productService } from '@/services/product.service';
 import {
@@ -46,7 +49,7 @@ import {
 import { useAuthStore } from '@/store/authStore';
 import type { ProductListItem } from '@/types';
 import { Attachments, QueuedFiles, uploadFiles } from './Attachments';
-import { DOCUMENT_COPY, validationNotice } from './documentCopy';
+import { DOCUMENT_COPY, copyKind, validationNotice } from './documentCopy';
 import { amountLabel, dateLabel, num, rateLabel, round3, rsRuleLabel, suggestedRsRate, today } from './format';
 import { AmountRow, Field, Section } from './partner-ui';
 import { TVA_RATES } from './TaxSettingsSheet';
@@ -170,14 +173,14 @@ const isUsed = (line: LineDraft) => line.product !== null || line.description.tr
 export function lineProblem(lines: LineDraft[], validating: boolean): string | null {
   const used = lines.filter(isUsed);
   if (lines.some(line => !isUsed(line) && num(line.unit_price_ht) > 0)) {
-    return 'A line has a price but no product: choose a product or describe the line.';
+    return i18n.t('partners:lineProblem.priceNoProduct');
   }
-  if (used.length === 0) return 'Add at least one product or a described line.';
+  if (used.length === 0) return i18n.t('partners:lineProblem.noLine');
   for (const line of used) {
     const name = line.productLabel || line.description.trim();
     const quantity = num(line.quantity);
-    if (!Number.isInteger(quantity) || quantity < 1) return `${name}: the quantity must be a whole number, at least 1.`;
-    if (validating && line.unit_price_ht.trim() === '') return `${name}: enter the price (0 if it is free).`;
+    if (!Number.isInteger(quantity) || quantity < 1) return i18n.t('partners:lineProblem.quantity', { name });
+    if (validating && line.unit_price_ht.trim() === '') return i18n.t('partners:lineProblem.price', { name });
   }
   return null;
 }
@@ -209,7 +212,9 @@ export function DocumentEditor({
   onClose: () => void;
   onSaved: (doc: PartnerDocumentDetail) => void;
 }) {
+  const { t } = useTranslation(['partners', 'common']);
   const copy = DOCUMENT_COPY[docType];
+  const kind = copyKind(docType);
   const isPurchase = docType === 'PURCHASE';
   const userId = useAuthStore(state => state.user?.id);
   const storageKey = unsavedKey(userId, docType, initial.id);
@@ -268,9 +273,9 @@ export function DocumentEditor({
   /** Says what is missing and brings it into view; true when nothing is. */
   const check = (validating: boolean) => {
     const nextErrors: typeof errors = {};
-    if (!editor.partner) nextErrors.partner = `Choose the ${copy.partner.toLowerCase()}.`;
+    if (!editor.partner) nextErrors.partner = t(`copy.${kind}.choosePartner`);
     if (!editor.sales_channel && hasProducts) {
-      nextErrors.channel = 'Choose whose stock this moves, or “No stock movement”.';
+      nextErrors.channel = t('editor.chooseChannel');
     }
     const lines = lineProblem(editor.lines, validating);
     if (lines) nextErrors.lines = lines;
@@ -317,17 +322,19 @@ export function DocumentEditor({
       if (thenValidate) {
         try {
           doc = await partnerService.validateDocument(doc.id);
-          toast.success(`${doc.number} validated.${doc.sales_channel ? ' Stock updated.' : ''}`);
+          toast.success(doc.sales_channel
+            ? t(`copy.${kind}.numberValidatedStock`, { number: doc.number })
+            : t(`copy.${kind}.numberValidated`, { number: doc.number }));
         } catch (error) {
-          toast.error(partnerApiError(error, 'Saved as a draft, but it could not be validated.'));
+          toast.error(partnerApiError(error, t('editor.validateFailed')));
         }
       } else {
-        toast.success('Draft saved. No stock has moved yet.');
+        toast.success(t('editor.draftSaved'));
       }
       clearUnsaved(storageKey);
       onSaved(doc);
     } catch (error) {
-      toast.error(partnerApiError(error, 'Could not save this document.'));
+      toast.error(partnerApiError(error, t('editor.saveFailed')));
     } finally {
       setSaving(null);
     }
@@ -341,11 +348,11 @@ export function DocumentEditor({
     <>
       <Button variant="outline" onClick={() => void save(false)} disabled={saving !== null}>
         {saving === 'draft' && <Loader2 className="mr-2 size-4 animate-spin" />}
-        Save draft
+        {t('editor.saveDraft')}
       </Button>
       <Button onClick={() => check(true) && setConfirmValidate(true)} disabled={saving !== null} className="gap-2">
         {saving === 'validate' ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />}
-        Validate
+        {t('ui.validate')}
       </Button>
     </>
   );
@@ -354,13 +361,13 @@ export function DocumentEditor({
     <div data-sticky-page className="flex w-full flex-1 flex-col gap-4 px-4 pb-20 sm:gap-6 sm:p-6 lg:px-8">
       <header className="flex items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
-          <Button variant="ghost" size="icon" className="-ml-2 size-10 shrink-0 sm:ml-0 sm:size-9" onClick={leave} aria-label={`Back to ${copy.title}`}>
+          <Button variant="ghost" size="icon" className="-ml-2 size-10 shrink-0 sm:ml-0 sm:size-9" onClick={leave} aria-label={t(`copy.${kind}.backTo`)}>
             <ArrowLeft className="size-4" />
           </Button>
           <div className="min-w-0">
             <p className="text-xs text-muted-foreground">{copy.title}</p>
             <h1 className="truncate text-xl font-semibold tracking-tight">
-              {editor.id ? `Draft ${copy.single}` : copy.newLabel}
+              {editor.id ? t(`copy.${kind}.draftTitle`) : copy.newLabel}
               {partner ? <span className="font-normal text-muted-foreground"> · {partner.name}</span> : null}
             </h1>
           </div>
@@ -371,10 +378,10 @@ export function DocumentEditor({
       {restored && (
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-lg bg-sky-500/10 px-4 py-2.5 text-sm text-sky-900 dark:text-sky-200" role="status">
           <p>
-            We kept what you typed before leaving.
-            {restored.files > 0 && ' Add its files again: they could not be kept.'}
+            {t('editor.restored')}
+            {restored.files > 0 && ` ${t('editor.restoredFiles')}`}
           </p>
-          <button type="button" onClick={startOver} className="py-1 font-medium underline underline-offset-4">Start over</button>
+          <button type="button" onClick={startOver} className="py-1 font-medium underline underline-offset-4">{t('editor.startOver')}</button>
         </div>
       )}
 
@@ -389,31 +396,44 @@ export function DocumentEditor({
                 hint={errors.partner
                   ? <span className="text-destructive">{errors.partner}</span>
                   : partner
-                    ? `${partner.payment_terms_days ? `${partner.payment_terms_days}-day terms` : 'Paid on receipt'} · retenue ${partner.rs_rate == null ? 'automatic' : rateLabel(partner.rs_rate)}`
+                    ? [
+                      partner.payment_terms_days
+                        ? t('editor.termsDays', { count: partner.payment_terms_days })
+                        : t('editor.paidOnReceipt'),
+                      partner.rs_rate == null
+                        ? t('editor.retenueAutomatic')
+                        : t('editor.retenueRate', { rate: rateLabel(partner.rs_rate) }),
+                    ].join(' · ')
                     : partners.length === 0
-                      ? <>No {copy.partnerKind} yet. <Link to="/dashboard/partners" className="underline underline-offset-4">Add one in Partners</Link>.</>
+                      ? (
+                        <Trans
+                          t={t}
+                          i18nKey={`copy.${kind}.noPartnerYet`}
+                          components={{ partners: <Link to="/dashboard/partners" className="underline underline-offset-4" /> }}
+                        />
+                      )
                       : undefined}
               >
                 <SearchSelect
                   value={editor.partner}
                   onChange={value => patch({ partner: value })}
                   options={partners.map(p => ({ label: p.city ? `${p.name} · ${p.city}` : p.name, value: String(p.id) }))}
-                  placeholder={`Choose a ${copy.partner.toLowerCase()}`}
+                  placeholder={t(`copy.${kind}.choosePartnerPlaceholder`)}
                   className={cn(errors.partner && 'ring-2 ring-destructive/40')}
                 />
               </Field>
               <Field
                 id="document-channel"
-                label="Warehouse"
+                label={t('common:fields.warehouse')}
                 hint={errors.channel
                   ? <span className="text-destructive">{errors.channel}</span>
                   : editor.sales_channel && editor.sales_channel !== 'none'
-                    ? `Validating ${copy.stockEffect} this warehouse.`
-                    : editor.sales_channel === 'none' ? 'Nothing moves in the stock (services, fees).' : undefined}
+                    ? t(`copy.${kind}.validatingMoves`)
+                    : editor.sales_channel === 'none' ? t('editor.nothingMoves') : undefined}
               >
                 <Select value={editor.sales_channel} onValueChange={value => { patch({ sales_channel: value }); setErrors(e => ({ ...e, channel: undefined })); }}>
                   <SelectTrigger className={cn('w-full', errors.channel && 'ring-2 ring-destructive/40')}>
-                    <SelectValue placeholder="Choose a warehouse" />
+                    <SelectValue placeholder={t('editor.chooseWarehouse')} />
                   </SelectTrigger>
                   <SelectContent>
                     {channels.map(channel => (
@@ -421,18 +441,20 @@ export function DocumentEditor({
                         {channel.name}{channel.brand_name ? ` · ${channel.brand_name}` : ''}
                       </SelectItem>
                     ))}
-                    <SelectItem value="none">No stock movement</SelectItem>
+                    <SelectItem value="none">{t('ui.noStockMovement')}</SelectItem>
                   </SelectContent>
                 </Select>
               </Field>
               <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-                <Field label="Date" htmlFor="doc-date">
+                <Field label={t('common:fields.date')} htmlFor="doc-date">
                   <Input id="doc-date" type="date" value={editor.date} onChange={event => patch({ date: event.target.value })} />
                 </Field>
                 <Field
-                  label="Due date"
+                  label={t('editor.dueDate')}
                   htmlFor="doc-due"
-                  hint={automaticDue ? `Automatic: ${dateLabel(automaticDue)}` : editor.due_date ? undefined : 'Empty = date + payment terms'}
+                  hint={automaticDue
+                    ? t('editor.automaticValue', { value: dateLabel(automaticDue) })
+                    : editor.due_date ? undefined : t('editor.dueDateHint')}
                 >
                   <Input id="doc-due" type="date" value={editor.due_date} onChange={event => patch({ due_date: event.target.value })} />
                 </Field>
@@ -446,17 +468,17 @@ export function DocumentEditor({
           <section id="document-lines" className="@container overflow-visible! rounded-xl border bg-card">
             <div className="flex items-end justify-between gap-3 px-4 pb-3 pt-4 sm:px-6 sm:pt-5">
               <div>
-                <h2 className="text-sm font-semibold">Lines</h2>
+                <h2 className="text-sm font-semibold">{t('editor.lines')}</h2>
                 <p className={cn('mt-0.5 text-xs', errors.lines ? 'text-destructive' : 'text-muted-foreground')}>
-                  {errors.lines ?? 'Prices are HT. Packs cannot be added: add the products they contain.'}
+                  {errors.lines ?? t('editor.linesHint')}
                 </p>
               </div>
             </div>
             <div className="hidden grid-cols-[minmax(0,1fr)_76px_112px_76px_92px_112px_32px] gap-2 border-y bg-muted/40 px-6 py-2 text-xs font-medium text-muted-foreground @4xl:grid">
-              <span>Product</span>
-              <span>Qty</span>
-              <span>PU HT</span>
-              <span>Remise %</span>
+              <span>{t('editor.product')}</span>
+              <span>{t('editor.qty')}</span>
+              <span>{t('editor.unitPrice')}</span>
+              <span>{t('editor.discount')}</span>
               <span>TVA</span>
               <span className="text-right">Total HT</span>
               <span />
@@ -486,16 +508,16 @@ export function DocumentEditor({
                       <Input
                         value={line.description}
                         onChange={event => updateLine(line.key, { description: event.target.value })}
-                        placeholder="…or describe it (transport, service)"
-                        aria-label="Description"
+                        placeholder={t('editor.describePlaceholder')}
+                        aria-label={t('common:fields.description')}
                       />
                     )}
                   </div>
-                  <LineInput label="Qty" type="number" inputMode="numeric" min={1} value={line.quantity}
+                  <LineInput label={t('editor.qty')} type="number" inputMode="numeric" min={1} value={line.quantity}
                     onChange={value => updateLine(line.key, { quantity: value })} />
-                  <LineInput label="PU HT" type="number" inputMode="decimal" min={0} step="0.001" value={line.unit_price_ht}
+                  <LineInput label={t('editor.unitPrice')} type="number" inputMode="decimal" min={0} step="0.001" value={line.unit_price_ht}
                     onChange={value => updateLine(line.key, { unit_price_ht: value })} />
-                  <LineInput label="Remise %" type="number" inputMode="decimal" min={0} max={100} step="0.01" value={line.discount_percent}
+                  <LineInput label={t('editor.discount')} type="number" inputMode="decimal" min={0} max={100} step="0.01" value={line.discount_percent}
                     onChange={value => updateLine(line.key, { discount_percent: value })} />
                   <div className="grid gap-1">
                     <span className="text-xs text-muted-foreground @4xl:sr-only">TVA</span>
@@ -515,7 +537,7 @@ export function DocumentEditor({
                       size="icon"
                       variant="ghost"
                       className="size-9 text-muted-foreground hover:text-destructive"
-                      aria-label="Remove line"
+                      aria-label={t('editor.removeLine')}
                       disabled={editor.lines.length === 1}
                       onClick={() => patch({ lines: editor.lines.filter(l => l.key !== line.key) })}
                     >
@@ -528,13 +550,13 @@ export function DocumentEditor({
             <div className="border-t px-4 py-3 sm:px-5">
               <Button variant="ghost" size="sm" className="gap-1.5" onClick={addLine}>
                 <Plus className="size-4" />
-                Add a line
+                {t('editor.addLine')}
               </Button>
             </div>
           </section>
 
           <section className="grid grid-cols-1 gap-6 rounded-xl border bg-card p-4 sm:p-6 2xl:grid-cols-2">
-            <Section title="Justificatifs" description="Kept with the document. Photos are compressed automatically.">
+            <Section title={t('ui.justificatifs')} description={t('editor.justificatifsHint')}>
               {editor.id ? (
                 <Attachments
                   target={{ kind: 'document', id: editor.id }}
@@ -546,13 +568,13 @@ export function DocumentEditor({
                 <QueuedFiles files={queued} onChange={setQueued} label={copy.attachHint} />
               )}
             </Section>
-            <Section title="Notes" description="Internal. Not printed.">
+            <Section title={t('common:fields.notes')} description={t('editor.notesHint')}>
               <Textarea
                 value={editor.notes}
                 onChange={event => patch({ notes: event.target.value })}
                 rows={4}
-                placeholder="Anything worth remembering about this document"
-                aria-label="Notes"
+                placeholder={t('editor.notesPlaceholder')}
+                aria-label={t('common:fields.notes')}
               />
             </Section>
           </section>
@@ -574,12 +596,12 @@ export function DocumentEditor({
             </div>
             <div className="grid gap-4 border-t px-5 py-4">
               <div className="flex items-center justify-between">
-                <p className="text-xs font-semibold">Taxes</p>
+                <p className="text-xs font-semibold">{t('editor.taxes')}</p>
                 {onOpenSettings && (
                   <button type="button" onClick={onOpenSettings}
                     className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
                     <Settings2 className="size-3.5" />
-                    Defaults
+                    {t('editor.defaults')}
                   </button>
                 )}
               </div>
@@ -598,18 +620,21 @@ export function DocumentEditor({
                 htmlFor="doc-rs"
                 hint={totals.automatic
                   ? partner?.rs_rate != null
-                    ? `Automatic: this ${copy.partnerKind}'s rate, ${rateLabel(partner.rs_rate)}, from ${amountLabel(isPurchase ? settings.purchase_rs_threshold : settings.sale_rs_threshold)} TTC.`
-                    : `Automatic: ${rsRuleLabel(settings, isPurchase)}`
-                  : 'Typed by hand. Empty it to go back to automatic.'}
+                    ? t(`copy.${kind}.partnerRateHint`, {
+                      rate: rateLabel(partner.rs_rate),
+                      threshold: amountLabel(isPurchase ? settings.purchase_rs_threshold : settings.sale_rs_threshold),
+                    })
+                    : t('editor.automaticValue', { value: rsRuleLabel(settings, isPurchase) })
+                  : t('editor.rsTyped')}
               >
                 <Input id="doc-rs" className="h-8" type="number" inputMode="decimal" min={0} max={100} step="0.01"
-                  value={editor.rs_rate} placeholder={`Automatic · ${rateLabel(totals.rsRate)}`}
+                  value={editor.rs_rate} placeholder={t('editor.rsPlaceholder', { rate: rateLabel(totals.rsRate) })}
                   onChange={event => patch({ rs_rate: event.target.value })} />
               </Field>
             </div>
           </div>
           <p className="px-1 text-xs leading-relaxed text-muted-foreground">
-            A draft moves no stock. Validating gives it its number and {copy.stockEffect} the chosen warehouse.
+            {t(`copy.${kind}.draftNote`)}
           </p>
         </aside>
       </div>
@@ -626,7 +651,7 @@ export function DocumentEditor({
       <AlertDialog open={confirmValidate} onOpenChange={setConfirmValidate}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Validate this {copy.single}?</AlertDialogTitle>
+            <AlertDialogTitle>{t(`copy.${kind}.validateTitle`)}</AlertDialogTitle>
             <AlertDialogDescription>
               {validationNotice(docType, {
                 warehouse: channels.find(channel => String(channel.id) === editor.sales_channel)?.name ?? null,
@@ -636,8 +661,8 @@ export function DocumentEditor({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Not yet</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void save(true)}>Validate</AlertDialogAction>
+            <AlertDialogCancel>{t('ui.notYet')}</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void save(true)}>{t('ui.validate')}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -645,12 +670,12 @@ export function DocumentEditor({
       <AlertDialog open={confirmLeave} onOpenChange={setConfirmLeave}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Leave without saving?</AlertDialogTitle>
-            <AlertDialogDescription>Your changes to this {copy.single} will be lost.</AlertDialogDescription>
+            <AlertDialogTitle>{t('editor.leaveTitle')}</AlertDialogTitle>
+            <AlertDialogDescription>{t(`copy.${kind}.leaveDescription`)}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Keep editing</AlertDialogCancel>
-            <AlertDialogAction onClick={giveUp}>Leave</AlertDialogAction>
+            <AlertDialogCancel>{t('editor.keepEditing')}</AlertDialogCancel>
+            <AlertDialogAction onClick={giveUp}>{t('editor.leave')}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -679,6 +704,7 @@ function ProductPicker({ label, isPurchase, autoFocus, onPick }: {
   autoFocus?: boolean;
   onPick: (product: ProductListItem | null) => void;
 }) {
+  const { t } = useTranslation(['partners', 'common']);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<ProductListItem[]>([]);
   /** The search the results belong to: anything else typed is still being searched. */
@@ -720,7 +746,7 @@ function ProductPicker({ label, isPurchase, autoFocus, onPick }: {
         // Packs hold no stock of their own: their items are added instead.
         found = page.results.filter(product => product.product_type !== 'pack');
       } catch {
-        if (!stale) toast.error('The product search failed. Check the connection.');
+        if (!stale) toast.error(i18n.t('partners:editor.productSearchFailed'));
       }
       if (stale) return;
       setResults(found);
@@ -765,7 +791,7 @@ function ProductPicker({ label, isPurchase, autoFocus, onPick }: {
         <button
           type="button"
           className="rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          aria-label={`Change ${label}`}
+          aria-label={t('editor.changeProduct', { name: label })}
           onClick={() => onPick(null)}
         >
           <X className="size-4" />
@@ -783,16 +809,16 @@ function ProductPicker({ label, isPurchase, autoFocus, onPick }: {
         onFocus={() => setOpen(true)}
         onChange={event => { setQuery(event.target.value); setOpen(true); }}
         onKeyDown={onKeyDown}
-        placeholder="Search a product: name or barcode"
+        placeholder={t('editor.productSearchPlaceholder')}
         className="h-9 pl-9"
         role="combobox"
         aria-expanded={open && term.length >= 2}
-        aria-label="Product"
+        aria-label={t('editor.product')}
       />
       {open && term.length >= 2 && (
         <div className="absolute z-50 mt-1 max-h-72 w-full overflow-y-auto sm:min-w-72 rounded-lg border bg-popover p-1 shadow-[0_8px_24px_-6px_rgba(0,0,0,0.18)]" role="listbox">
-          {searching && <p className="px-3 py-2.5 text-sm text-muted-foreground">Searching…</p>}
-          {!searching && results.length === 0 && <p className="px-3 py-2.5 text-sm text-muted-foreground">No product found.</p>}
+          {searching && <p className="px-3 py-2.5 text-sm text-muted-foreground">{t('editor.searching')}</p>}
+          {!searching && results.length === 0 && <p className="px-3 py-2.5 text-sm text-muted-foreground">{t('editor.noProduct')}</p>}
           {!searching && results.map((product, index) => (
             <button
               key={product.id}
@@ -811,7 +837,9 @@ function ProductPicker({ label, isPurchase, autoFocus, onPick }: {
                 {product.barcode && <span className="block text-xs text-muted-foreground tabular-nums">{product.barcode}</span>}
               </span>
               <span className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
-                {isPurchase ? `bought ${formatDt(product.purchase_price)}` : `${product.stock_total ?? 0} in stock`}
+                {isPurchase
+                  ? t('editor.boughtAt', { price: formatDt(product.purchase_price) })
+                  : t('editor.inStock', { count: product.stock_total ?? 0 })}
               </span>
             </button>
           ))}

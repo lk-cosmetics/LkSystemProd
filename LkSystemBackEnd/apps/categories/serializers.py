@@ -4,6 +4,9 @@ DRF Serializers for Category model.
 """
 
 from rest_framework import serializers
+
+from apps.products.images import validate_uploaded_image
+from apps.rbac.scoping import SALES_CHANNEL, TenantScopedFieldsMixin
 from .models import Category
 
 
@@ -31,16 +34,27 @@ class CategoryProductCountsMixin(serializers.Serializer):
         return obj.products.filter(product_type=Product.ProductType.RESELL_PRODUCT).count()
 
 
-class CategorySerializer(CategoryProductCountsMixin, serializers.ModelSerializer):
+class CategorySerializer(
+    TenantScopedFieldsMixin, CategoryProductCountsMixin, serializers.ModelSerializer,
+):
     """
     Full serializer for Category model.
     Used for detailed views and create/update operations.
     """
-    
+
+    # The channel and the parent category must be ones the caller can reach.
+    tenant_scoped_fields = {
+        'sales_channel': (SALES_CHANNEL, 'id'),
+        'parent': (SALES_CHANNEL, 'sales_channel_id'),
+    }
+
     brand_name = serializers.CharField(source='brand.name', read_only=True)
     parent_name = serializers.CharField(source='parent.name', read_only=True)
     children_count = serializers.SerializerMethodField()
-    image = serializers.ImageField(required=False, allow_null=True, use_url=True)
+    image = serializers.ImageField(
+        required=False, allow_null=True, use_url=True,
+        validators=[validate_uploaded_image],
+    )
 
     class Meta:
         model = Category

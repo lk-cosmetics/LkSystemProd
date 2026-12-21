@@ -21,6 +21,7 @@ import {
   X,
   Eye,
   Store,
+  Languages,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -58,6 +59,9 @@ import type {
   UpdateUserFullRequest,
 } from '@/types';
 import { toast } from 'sonner';
+import { useTranslation } from 'react-i18next';
+import i18n, { DEFAULT_LANGUAGE, LANGUAGES, LANGUAGE_NAMES, isLanguage } from '@/i18n';
+import { useAuthStore } from '@/store/authStore';
 
 // Tunisia cities constant
 const TUNISIA_CITIES = [
@@ -87,14 +91,21 @@ const TUNISIA_CITIES = [
   'Kebili',
 ];
 
+// Messages are functions so they are read in the interface language at
+// validation time, not frozen when the module loads.
 const editUserSchema = z.object({
   // Basic user info
-  email: z.string().email('Invalid email address'),
-  first_name: z.string().min(2, 'First name must be at least 2 characters'),
-  last_name: z.string().min(2, 'Last name must be at least 2 characters'),
+  email: z.string().email({ error: () => i18n.t('users:form.errors.invalidEmail') }),
+  first_name: z
+    .string()
+    .min(2, { error: () => i18n.t('users:form.errors.firstNameMin') }),
+  last_name: z
+    .string()
+    .min(2, { error: () => i18n.t('users:form.errors.lastNameMin') }),
   current_company: z.number().nullable().optional(),
   can_switch_brands: z.boolean(),
   is_active: z.boolean(),
+  language: z.enum(LANGUAGES),
   // Profile fields
   phone: z.string().optional(),
   birth_date: z.string().optional(),
@@ -110,6 +121,7 @@ type EditUserFormData = z.infer<typeof editUserSchema>;
 export default function EditUserPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { t } = useTranslation(['users', 'common']);
 
   const [user, setUser] = useState<UserDetails | null>(null);
   const [companies, setCompanies] = useState<CompanyListItem[]>([]);
@@ -151,6 +163,7 @@ export default function EditUserPage() {
     defaultValues: {
       is_active: true,
       can_switch_brands: false,
+      language: DEFAULT_LANGUAGE,
     },
   });
 
@@ -243,6 +256,7 @@ export default function EditUserPage() {
           current_company: userData.current_company,
           can_switch_brands: userData.can_switch_brands,
           is_active: userData.is_active,
+          language: isLanguage(userData.language) ? userData.language : DEFAULT_LANGUAGE,
           // Profile fields
           phone: userData.profile?.phone || '',
           birth_date: userData.profile?.birth_date || '',
@@ -254,7 +268,7 @@ export default function EditUserPage() {
         });
       } catch (error) {
         console.error('Failed to fetch data:', error);
-        toast.error('Failed to load user data');
+        toast.error(t('edit.loadFailed'));
         navigate('/dashboard/users');
       } finally {
         setIsLoading(false);
@@ -357,8 +371,8 @@ export default function EditUserPage() {
     if (requiresSalesPoint && !selectedSalesChannelId) {
       toast.error(
         salesChannels.length === 0
-          ? 'This role works at a single sales point — give the user brand access, then pick a sales point.'
-          : 'This role works at a single sales point — pick a sales point.'
+          ? t('form.salesPointNeedsBrands')
+          : t('form.salesPointRequired')
       );
       return;
     }
@@ -377,6 +391,7 @@ export default function EditUserPage() {
         allowed_brands: selectedBrands,
         can_switch_brands: data.can_switch_brands,
         is_active: data.is_active,
+        language: data.language,
       };
       if (requiresSalesPoint && selectedSalesChannelId) {
         payload.assigned_sales_channel = Number(selectedSalesChannelId);
@@ -428,13 +443,24 @@ export default function EditUserPage() {
         setInitialRoleId(selectedRoleId);
       }
 
-      toast.success('User updated successfully');
+      // Editing one's own account: reload the signed-in identity so a new
+      // interface language applies now (the auth store drives the language).
+      const signedIn = useAuthStore.getState().user;
+      if (
+        signedIn &&
+        String(signedIn.id) === String(user.id) &&
+        signedIn.language !== data.language
+      ) {
+        void useAuthStore.getState().refreshUser();
+      }
+
+      toast.success(t('edit.updated'));
       navigate(`/dashboard/users/${user.id}`);
     } catch (error) {
       console.error('Failed to update user:', error);
       const detail = (error as { response?: { data?: { detail?: string } } })
         ?.response?.data?.detail;
-      toast.error(typeof detail === 'string' ? detail : 'Failed to update user');
+      toast.error(typeof detail === 'string' ? detail : t('edit.updateFailed'));
     } finally {
       setIsSaving(false);
     }
@@ -454,7 +480,7 @@ export default function EditUserPage() {
       <div className="flex flex-1 items-center justify-center p-6">
         <div className="flex items-center gap-2">
           <Loader2 className="size-6 animate-spin" />
-          <span>Loading user data...</span>
+          <span>{t('edit.loading')}</span>
         </div>
       </div>
     );
@@ -464,12 +490,12 @@ export default function EditUserPage() {
     return (
       <div className="flex flex-1 items-center justify-center p-6">
         <div className="text-center">
-          <h2 className="text-xl font-semibold">User not found</h2>
+          <h2 className="text-xl font-semibold">{t('shared.notFoundTitle')}</h2>
           <p className="text-muted-foreground mt-2">
-            The user you're looking for doesn't exist.
+            {t('shared.notFoundHint')}
           </p>
           <Button asChild className="mt-4">
-            <Link to="/dashboard/users">Back to Users</Link>
+            <Link to="/dashboard/users">{t('shared.backToUsers')}</Link>
           </Button>
         </div>
       </div>
@@ -490,16 +516,16 @@ export default function EditUserPage() {
               <AvatarFallback>{getInitials(user.full_name)}</AvatarFallback>
             </Avatar>
             <div>
-              <h1 className="text-2xl font-bold tracking-tight">Edit User</h1>
+              <h1 className="text-2xl font-bold tracking-tight">{t('edit.title')}</h1>
               <div className="flex items-center gap-2 mt-1">
                 <span className="text-muted-foreground">{user.full_name}</span>
                 <Badge variant="outline">{user.matricule}</Badge>
                 {user.is_active ? (
                   <Badge className="bg-green-500/10 text-green-600">
-                    Active
+                    {t('common:states.active')}
                   </Badge>
                 ) : (
-                  <Badge variant="destructive">Inactive</Badge>
+                  <Badge variant="destructive">{t('common:states.inactive')}</Badge>
                 )}
               </div>
             </div>
@@ -510,9 +536,9 @@ export default function EditUserPage() {
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
         <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
           <TabsList className="grid w-full max-w-md grid-cols-3">
-            <TabsTrigger value="basic">Basic Info</TabsTrigger>
-            <TabsTrigger value="profile">Profile</TabsTrigger>
-            <TabsTrigger value="access">Access</TabsTrigger>
+            <TabsTrigger value="basic">{t('edit.tabs.basic')}</TabsTrigger>
+            <TabsTrigger value="profile">{t('edit.tabs.profile')}</TabsTrigger>
+            <TabsTrigger value="access">{t('edit.tabs.access')}</TabsTrigger>
           </TabsList>
 
           {/* Basic Information Tab */}
@@ -523,10 +549,10 @@ export default function EditUserPage() {
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2">
                     <Camera className="size-5" />
-                    Profile Picture
+                    {t('edit.picture.title')}
                   </CardTitle>
                   <CardDescription>
-                    Upload a profile picture for this user
+                    {t('edit.picture.description')}
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="flex flex-col items-center gap-4">
@@ -563,7 +589,7 @@ export default function EditUserPage() {
                     className="gap-2"
                   >
                     <Upload className="size-4" />
-                    {avatarPreview ? 'Change Picture' : 'Upload Picture'}
+                    {avatarPreview ? t('edit.picture.change') : t('edit.picture.upload')}
                   </Button>
                 </CardContent>
               </Card>
@@ -573,18 +599,18 @@ export default function EditUserPage() {
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2">
                     <User className="size-5" />
-                    Basic Information
+                    {t('edit.basic.title')}
                   </CardTitle>
-                  <CardDescription>User account details</CardDescription>
+                  <CardDescription>{t('edit.basic.description')}</CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <div className="grid gap-4 sm:grid-cols-2">
                     <div className="space-y-2">
-                      <Label htmlFor="first_name">First Name *</Label>
+                      <Label htmlFor="first_name">{t('fields.firstName')} *</Label>
                       <Input
                         id="first_name"
                         {...register('first_name')}
-                        placeholder="First name"
+                        placeholder={t('placeholders.firstNameShort')}
                       />
                       {errors.first_name && (
                         <p className="text-sm text-red-500">
@@ -593,11 +619,11 @@ export default function EditUserPage() {
                       )}
                     </div>
                     <div className="space-y-2">
-                      <Label htmlFor="last_name">Last Name *</Label>
+                      <Label htmlFor="last_name">{t('fields.lastName')} *</Label>
                       <Input
                         id="last_name"
                         {...register('last_name')}
-                        placeholder="Last name"
+                        placeholder={t('placeholders.lastNameShort')}
                       />
                       {errors.last_name && (
                         <p className="text-sm text-red-500">
@@ -608,12 +634,12 @@ export default function EditUserPage() {
                   </div>
 
                   <div className="space-y-2">
-                    <Label htmlFor="email">Email *</Label>
+                    <Label htmlFor="email">{t('common:fields.email')} *</Label>
                     <Input
                       id="email"
                       type="email"
                       {...register('email')}
-                      placeholder="Email address"
+                      placeholder={t('placeholders.emailAddress')}
                     />
                     {errors.email && (
                       <p className="text-sm text-red-500">
@@ -623,14 +649,41 @@ export default function EditUserPage() {
                   </div>
 
                   <div className="space-y-2">
-                    <Label>Matricule</Label>
+                    <Label>{t('fields.matricule')}</Label>
                     <Input
                       value={user.matricule}
                       disabled
                       className="bg-muted"
                     />
                     <p className="text-xs text-muted-foreground">
-                      Matricule cannot be changed
+                      {t('edit.basic.matriculeLocked')}
+                    </p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="language">{t('common:language.label')}</Label>
+                    <div className="relative">
+                      <Languages className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground z-10" />
+                      <Select
+                        value={watch('language')}
+                        onValueChange={value => {
+                          if (isLanguage(value)) setValue('language', value);
+                        }}
+                      >
+                        <SelectTrigger id="language" className="pl-10">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {LANGUAGES.map(code => (
+                            <SelectItem key={code} value={code} lang={code}>
+                              {LANGUAGE_NAMES[code]}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      {t('form.languageHint')}
                     </p>
                   </div>
 
@@ -638,11 +691,11 @@ export default function EditUserPage() {
 
                   <div className="flex items-center justify-between">
                     <div className="space-y-0.5">
-                      <Label>Account Status</Label>
+                      <Label>{t('fields.accountStatus')}</Label>
                       <p className="text-sm text-muted-foreground">
                         {watch('is_active')
-                          ? 'User can access the system'
-                          : 'User is deactivated'}
+                          ? t('edit.basic.active')
+                          : t('edit.basic.inactive')}
                       </p>
                     </div>
                     <Switch
@@ -665,15 +718,15 @@ export default function EditUserPage() {
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2">
                     <User className="size-5" />
-                    Personal Information
+                    {t('edit.personal.title')}
                   </CardTitle>
                   <CardDescription>
-                    Contact and personal details
+                    {t('edit.personal.description')}
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <div className="space-y-2">
-                    <Label htmlFor="phone">Phone Number</Label>
+                    <Label htmlFor="phone">{t('fields.phoneNumber')}</Label>
                     <div className="relative">
                       <Phone className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
                       <Input
@@ -687,7 +740,7 @@ export default function EditUserPage() {
 
                   <div className="grid gap-4 sm:grid-cols-2">
                     <div className="space-y-2">
-                      <Label htmlFor="birth_date">Birth Date</Label>
+                      <Label htmlFor="birth_date">{t('fields.birthDate')}</Label>
                       <div className="relative">
                         <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
                         <Input
@@ -700,7 +753,7 @@ export default function EditUserPage() {
                     </div>
 
                     <div className="space-y-2">
-                      <Label htmlFor="gender">Gender</Label>
+                      <Label htmlFor="gender">{t('fields.gender')}</Label>
                       <Select
                         value={watch('gender') || ''}
                         onValueChange={value =>
@@ -708,32 +761,32 @@ export default function EditUserPage() {
                         }
                       >
                         <SelectTrigger>
-                          <SelectValue placeholder="Select gender" />
+                          <SelectValue placeholder={t('placeholders.selectGender')} />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="M">Male</SelectItem>
-                          <SelectItem value="F">Female</SelectItem>
-                          <SelectItem value="O">Other</SelectItem>
+                          <SelectItem value="M">{t('genders.male')}</SelectItem>
+                          <SelectItem value="F">{t('genders.female')}</SelectItem>
+                          <SelectItem value="O">{t('genders.other')}</SelectItem>
                         </SelectContent>
                       </Select>
                     </div>
                   </div>
 
                   <div className="space-y-2">
-                    <Label htmlFor="nationality">Nationality</Label>
+                    <Label htmlFor="nationality">{t('fields.nationality')}</Label>
                     <div className="relative">
                       <Globe className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
                       <Input
                         id="nationality"
                         {...register('nationality')}
-                        placeholder="Tunisian"
+                        placeholder={t('placeholders.nationalityShort')}
                         className="pl-10"
                       />
                     </div>
                   </div>
 
                   <div className="space-y-2">
-                    <Label htmlFor="city">City</Label>
+                    <Label htmlFor="city">{t('common:fields.city')}</Label>
                     <div className="relative">
                       <MapPin className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground z-10" />
                       <Select
@@ -741,7 +794,7 @@ export default function EditUserPage() {
                         onValueChange={value => setValue('city', value)}
                       >
                         <SelectTrigger className="pl-10">
-                          <SelectValue placeholder="Select city" />
+                          <SelectValue placeholder={t('placeholders.selectCity')} />
                         </SelectTrigger>
                         <SelectContent>
                           {TUNISIA_CITIES.map(city => (
@@ -755,11 +808,11 @@ export default function EditUserPage() {
                   </div>
 
                   <div className="space-y-2">
-                    <Label htmlFor="address">Address</Label>
+                    <Label htmlFor="address">{t('common:fields.address')}</Label>
                     <Input
                       id="address"
                       {...register('address')}
-                      placeholder="Street address"
+                      placeholder={t('placeholders.streetAddress')}
                     />
                   </div>
                 </CardContent>
@@ -770,15 +823,15 @@ export default function EditUserPage() {
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2">
                     <CreditCard className="size-5" />
-                    Identity Documents
+                    {t('edit.documents.title')}
                   </CardTitle>
                   <CardDescription>
-                    CIN and identification documents
+                    {t('edit.documents.description')}
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <div className="space-y-2">
-                    <Label htmlFor="cin_number">CIN Number</Label>
+                    <Label htmlFor="cin_number">{t('fields.cinNumber')}</Label>
                     <div className="relative">
                       <CreditCard className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
                       <Input
@@ -792,7 +845,7 @@ export default function EditUserPage() {
 
                   {/* CIN Front */}
                   <div className="space-y-2">
-                    <Label>CIN Front</Label>
+                    <Label>{t('edit.documents.cinFront')}</Label>
                     <input
                       ref={cinFrontInputRef}
                       type="file"
@@ -807,7 +860,7 @@ export default function EditUserPage() {
                           cinFrontPreview.startsWith('data:image') ? (
                             <img
                               src={cinFrontPreview}
-                              alt="CIN Front"
+                              alt={t('edit.documents.cinFront')}
                               className="size-16 object-cover rounded"
                             />
                           ) : (
@@ -817,12 +870,12 @@ export default function EditUserPage() {
                           )}
                           <div className="flex-1">
                             <p className="text-sm font-medium">
-                              CIN Front Document
+                              {t('edit.documents.cinFrontDocument')}
                             </p>
                             <p className="text-xs text-muted-foreground">
                               {cinFrontFile
                                 ? cinFrontFile.name
-                                : 'Existing document'}
+                                : t('edit.documents.existing')}
                             </p>
                           </div>
                           <div className="flex gap-2">
@@ -857,14 +910,14 @@ export default function EditUserPage() {
                         onClick={() => cinFrontInputRef.current?.click()}
                       >
                         <Upload className="size-5" />
-                        Upload CIN Front
+                        {t('edit.documents.uploadCinFront')}
                       </Button>
                     )}
                   </div>
 
                   {/* CIN Back */}
                   <div className="space-y-2">
-                    <Label>CIN Back</Label>
+                    <Label>{t('edit.documents.cinBack')}</Label>
                     <input
                       ref={cinBackInputRef}
                       type="file"
@@ -879,7 +932,7 @@ export default function EditUserPage() {
                           cinBackPreview.startsWith('data:image') ? (
                             <img
                               src={cinBackPreview}
-                              alt="CIN Back"
+                              alt={t('edit.documents.cinBack')}
                               className="size-16 object-cover rounded"
                             />
                           ) : (
@@ -889,12 +942,12 @@ export default function EditUserPage() {
                           )}
                           <div className="flex-1">
                             <p className="text-sm font-medium">
-                              CIN Back Document
+                              {t('edit.documents.cinBackDocument')}
                             </p>
                             <p className="text-xs text-muted-foreground">
                               {cinBackFile
                                 ? cinBackFile.name
-                                : 'Existing document'}
+                                : t('edit.documents.existing')}
                             </p>
                           </div>
                           <div className="flex gap-2">
@@ -929,7 +982,7 @@ export default function EditUserPage() {
                         onClick={() => cinBackInputRef.current?.click()}
                       >
                         <Upload className="size-5" />
-                        Upload CIN Back
+                        {t('edit.documents.uploadCinBack')}
                       </Button>
                     )}
                   </div>
@@ -946,15 +999,15 @@ export default function EditUserPage() {
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2">
                     <Shield className="size-5" />
-                    Role & Access
+                    {t('edit.access.title')}
                   </CardTitle>
                   <CardDescription>
-                    Permissions and access level
+                    {t('edit.access.description')}
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <div className="space-y-2">
-                    <Label htmlFor="role">Role</Label>
+                    <Label htmlFor="role">{t('fields.role')}</Label>
                     <Select
                       value={selectedRoleId}
                       onValueChange={setSelectedRoleId}
@@ -964,7 +1017,9 @@ export default function EditUserPage() {
                         <Shield className="size-4 mr-2" />
                         <SelectValue
                           placeholder={
-                            selectedCompany ? 'Select a role' : 'Select a company first'
+                            selectedCompany
+                              ? t('placeholders.selectRole')
+                              : t('placeholders.selectCompanyFirst')
                           }
                         />
                       </SelectTrigger>
@@ -977,15 +1032,14 @@ export default function EditUserPage() {
                       </SelectContent>
                     </Select>
                     <p className="text-xs text-l-text-3 dark:text-d-text-3">
-                      Only roles you are allowed to assign are shown. The role is
-                      applied at the scope it implies (company / brand / sales point).
+                      {t('edit.access.roleHint')}
                     </p>
                   </div>
 
                   {/* Sales point — required for operational roles (Employee / Cashier) */}
                   {requiresSalesPoint && (
                     <div className="space-y-2">
-                      <Label htmlFor="sales-point">Sales Point *</Label>
+                      <Label htmlFor="sales-point">{t('fields.salesPoint')} *</Label>
                       <Select
                         value={selectedSalesChannelId}
                         onValueChange={setSelectedSalesChannelId}
@@ -996,8 +1050,8 @@ export default function EditUserPage() {
                           <SelectValue
                             placeholder={
                               salesChannels.length === 0
-                                ? 'Give the user brand access first'
-                                : 'Select a sales point'
+                                ? t('placeholders.needBrandAccessFirst')
+                                : t('placeholders.selectSalesPoint')
                             }
                           />
                         </SelectTrigger>
@@ -1010,14 +1064,13 @@ export default function EditUserPage() {
                         </SelectContent>
                       </Select>
                       <p className="text-xs text-l-text-3 dark:text-d-text-3">
-                        {selectedRole?.name} works at a single sales point — their
-                        orders and POS are confined to it.
+                        {t('edit.access.salesPointHint', { role: selectedRole?.name ?? '' })}
                       </p>
                     </div>
                   )}
 
                   <div className="space-y-2">
-                    <Label htmlFor="company">Company</Label>
+                    <Label htmlFor="company">{t('common:fields.company')}</Label>
                     <Select
                       value={watch('current_company')?.toString() || 'none'}
                       onValueChange={value =>
@@ -1029,10 +1082,10 @@ export default function EditUserPage() {
                     >
                       <SelectTrigger>
                         <Building2 className="size-4 mr-2" />
-                        <SelectValue placeholder="Select a company" />
+                        <SelectValue placeholder={t('placeholders.selectCompany')} />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="none">No Company</SelectItem>
+                        <SelectItem value="none">{t('shared.noCompany')}</SelectItem>
                         {companies.map(company => (
                           <SelectItem
                             key={company.id}
@@ -1049,11 +1102,11 @@ export default function EditUserPage() {
 
                   <div className="flex items-center justify-between">
                     <div className="space-y-0.5">
-                      <Label>Can Switch Brands</Label>
+                      <Label>{t('fields.canSwitchBrands')}</Label>
                       <p className="text-sm text-muted-foreground">
                         {watch('can_switch_brands')
-                          ? 'User can switch between assigned brands'
-                          : 'User cannot switch brands'}
+                          ? t('edit.access.canSwitch')
+                          : t('edit.access.cannotSwitch')}
                       </p>
                     </div>
                     <Switch
@@ -1071,19 +1124,20 @@ export default function EditUserPage() {
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2">
                     <Building2 className="size-5" />
-                    Brand Access
+                    {t('fields.brandAccess')}
                   </CardTitle>
                   <CardDescription>
-                    Select which brands this user can access
-                    {selectedCompany && ' (filtered by selected company)'}
+                    {selectedCompany
+                      ? t('edit.brands.descriptionFiltered')
+                      : t('edit.brands.description')}
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
                   {filteredBrands.length === 0 ? (
                     <p className="text-sm text-muted-foreground">
                       {selectedCompany
-                        ? 'No brands available for the selected company'
-                        : 'No brands available'}
+                        ? t('edit.brands.noneForCompany')
+                        : t('edit.brands.none')}
                     </p>
                   ) : (
                     <div className="grid gap-3 sm:grid-cols-2">
@@ -1139,18 +1193,18 @@ export default function EditUserPage() {
         {/* Action Buttons */}
         <div className="flex gap-3 justify-end sticky bottom-4 bg-background py-4 border-t">
           <Button type="button" variant="outline" onClick={() => navigate(-1)}>
-            Cancel
+            {t('common:actions.cancel')}
           </Button>
           <Button type="submit" disabled={isSaving}>
             {isSaving ? (
               <>
                 <Loader2 className="size-4 mr-2 animate-spin" />
-                Saving...
+                {t('common:states.saving')}
               </>
             ) : (
               <>
                 <Save className="size-4 mr-2" />
-                Save Changes
+                {t('common:actions.saveChanges')}
               </>
             )}
           </Button>

@@ -6,6 +6,7 @@ Multi-Channel Inventory Management with automatic stock calculation.
 from django.db import models
 from django.conf import settings
 from django.core.validators import MinValueValidator
+from django.utils.translation import gettext as _, pgettext_lazy
 from decimal import Decimal
 from uuid import uuid4
 
@@ -360,14 +361,14 @@ class BillOfMaterials(models.Model):
         super().clean()
         if self.finished_product and self.finished_product.is_pack:
             raise ValidationError({
-                'finished_product': 'Pack products cannot also use a manufacturing BOM.'
+                'finished_product': _('Pack products cannot also use a manufacturing BOM.')
             })
         if (
             self.finished_product_id
             and self.finished_product.product_type != Product.ProductType.RESELL_PRODUCT
         ):
             raise ValidationError({
-                'finished_product': 'A BOM can only produce a resell_product (the sellable finished good).'
+                'finished_product': _('A BOM can only produce a resell_product (the sellable finished good).')
             })
 
 
@@ -437,26 +438,29 @@ class BillOfMaterialsItem(models.Model):
         super().clean()
         if self.component_id and self.component.product_type != Product.ProductType.COMPONENT:
             raise ValidationError({
-                'component': 'Only component-type products can be used in a Bill of Materials.'
+                'component': _('Only component-type products can be used in a Bill of Materials.')
             })
         if self.bom_id and self.component_id:
             if self.component_id == self.bom.finished_product_id:
-                raise ValidationError({'component': 'A product cannot be a component of itself.'})
+                raise ValidationError({'component': _('A product cannot be a component of itself.')})
             bom_company = self.bom.company
             component_company = self.component.company
             if bom_company and component_company and bom_company.id != component_company.id:
-                raise ValidationError({'component': 'Component must belong to the same company as the finished product.'})
+                raise ValidationError({'component': _('Component must belong to the same company as the finished product.')})
 
 
 class ProductionBatch(models.Model):
     """A manufacturing request sent to the factory for one finished product."""
 
     class Status(models.TextChoices):
-        DRAFT = 'DRAFT', 'Draft'
-        SENT_TO_FACTORY = 'SENT_TO_FACTORY', 'Sent to Factory'
-        PARTIALLY_RECEIVED = 'PARTIALLY_RECEIVED', 'Partially Received'
-        COMPLETED = 'COMPLETED', 'Completed'
-        CANCELLED = 'CANCELLED', 'Cancelled'
+        # Labels are returned as ``status_display`` and shown on the
+        # Manufacturing page; the context keeps them apart from other apps'
+        # "Draft" / "Cancelled" (a production order is masculine in French).
+        DRAFT = 'DRAFT', pgettext_lazy('production order status', 'Draft')
+        SENT_TO_FACTORY = 'SENT_TO_FACTORY', pgettext_lazy('production order status', 'Sent to Factory')
+        PARTIALLY_RECEIVED = 'PARTIALLY_RECEIVED', pgettext_lazy('production order status', 'Partially Received')
+        COMPLETED = 'COMPLETED', pgettext_lazy('production order status', 'Completed')
+        CANCELLED = 'CANCELLED', pgettext_lazy('production order status', 'Cancelled')
 
     batch_number = models.CharField(max_length=50, unique=True)
     sales_channel = models.ForeignKey(
@@ -547,10 +551,10 @@ class ProductionBatch(models.Model):
         if self.sales_channel_id and self.finished_product_id:
             if self.finished_product.brand_id and self.sales_channel.brand_id != self.finished_product.brand_id:
                 raise ValidationError({
-                    'finished_product': 'Finished product must belong to the same brand as the sales channel.'
+                    'finished_product': _('Finished product must belong to the same brand as the sales channel.')
                 })
         if self.bom_id and self.finished_product_id and self.bom.finished_product_id != self.finished_product_id:
-            raise ValidationError({'bom': 'BOM must belong to the selected finished product.'})
+            raise ValidationError({'bom': _('BOM must belong to the selected finished product.')})
 
 
 class ProductionBatchComponent(models.Model):

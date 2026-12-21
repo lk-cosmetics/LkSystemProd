@@ -78,6 +78,10 @@ import {
 import { productService } from '@/services/product.service';
 import { POSCameraScanner } from '@/pages/pos/POSCameraScanner';
 import { salesChannelService } from '@/services/salesChannel.service';
+import { useTranslation } from 'react-i18next';
+import { Trans } from '@/i18n/Trans';
+import i18n from '@/i18n';
+import { formatDate as formatLocalizedDate } from '@/i18n/format';
 import type {
   BillOfMaterials,
   InFactorySummary,
@@ -133,7 +137,7 @@ const EMPTY_PACKAGING_FORM: QuickPackagingFormState = {
 };
 
 const extractErrorMessage = (error: unknown): string => {
-  const fallback = 'Something went wrong. Please try again.';
+  const fallback = i18n.t('common:errors.generic');
   if (!error || typeof error !== 'object') return fallback;
   const err = error as { response?: { data?: unknown }; message?: string };
   const data = err.response?.data;
@@ -156,18 +160,51 @@ const extractErrorMessage = (error: unknown): string => {
 };
 
 const formatDate = (value?: string | null) => {
-  if (!value) return 'Not set';
+  if (!value) return i18n.t('manufacturing:notSet');
   const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return 'Not set';
-  return new Intl.DateTimeFormat('en-GB', {
+  if (Number.isNaN(date.getTime())) return i18n.t('manufacturing:notSet');
+  return formatLocalizedDate(date, {
     day: '2-digit',
     month: 'short',
     year: 'numeric',
-  }).format(date);
+  });
 };
 
 const formatQty = (value: number) =>
   new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(value);
+
+// Translation keys for codes shown on screen (translated when rendered, so
+// they follow a language switch). Unknown codes fall back to the raw value.
+const PRODUCTION_STATUS_LABEL_KEYS = {
+  SENT_TO_FACTORY: 'manufacturing:productionStatus.SENT_TO_FACTORY',
+  PARTIALLY_RECEIVED: 'manufacturing:productionStatus.PARTIALLY_RECEIVED',
+  COMPLETED: 'manufacturing:productionStatus.COMPLETED',
+  CANCELLED: 'manufacturing:productionStatus.CANCELLED',
+  DRAFT: 'manufacturing:productionStatus.DRAFT',
+} as const;
+
+const PRODUCT_TYPE_LABEL_KEYS = {
+  resell_product: 'manufacturing:productTypes.resell_product',
+  pack: 'manufacturing:productTypes.pack',
+  component: 'manufacturing:productTypes.component',
+  packaging_item: 'manufacturing:productTypes.packaging_item',
+} as const;
+
+function productionStatusLabel(status: string): string {
+  if (Object.prototype.hasOwnProperty.call(PRODUCTION_STATUS_LABEL_KEYS, status)) {
+    return i18n.t(
+      PRODUCTION_STATUS_LABEL_KEYS[status as keyof typeof PRODUCTION_STATUS_LABEL_KEYS]
+    );
+  }
+  return status.split('_').join(' ');
+}
+
+function productTypeLabel(type: string): string {
+  if (Object.prototype.hasOwnProperty.call(PRODUCT_TYPE_LABEL_KEYS, type)) {
+    return i18n.t(PRODUCT_TYPE_LABEL_KEYS[type as keyof typeof PRODUCT_TYPE_LABEL_KEYS]);
+  }
+  return type;
+}
 
 function productionStatusBadge(status: string, label?: string) {
   const statusConfig: Record<string, string> = {
@@ -189,7 +226,7 @@ function productionStatusBadge(status: string, label?: string) {
       className={`w-fit gap-1 ${statusConfig[status] ?? 'border-muted bg-muted/40'}`}
     >
       {icon}
-      {label || status.split('_').join(' ')}
+      {label || productionStatusLabel(status)}
     </Badge>
   );
 }
@@ -225,12 +262,13 @@ function PaginationBar({
   totalRows: number;
   onPageChange: (page: number) => void;
 }) {
+  const { t } = useTranslation(['manufacturing', 'common']);
   return (
     <div className="flex flex-col gap-3 border-t px-3 py-3 text-sm text-muted-foreground sm:gap-2 sm:px-4 sm:flex-row sm:items-center sm:justify-between">
       <span className="text-xs sm:text-sm">
         {totalRows === 0
-          ? 'No rows'
-          : `Page ${page} of ${totalPages} • ${totalRows} rows`}
+          ? t('pagination.noRows')
+          : t('pagination.summary', { page, pages: totalPages, count: totalRows })}
       </span>
       <div className="flex items-center gap-2">
         <Button
@@ -242,7 +280,7 @@ function PaginationBar({
           className="text-xs sm:text-sm"
         >
           <ChevronLeft className="h-4 w-4" />
-          <span className="hidden sm:inline">Previous</span>
+          <span className="hidden sm:inline">{t('common:actions.previous')}</span>
         </Button>
         <span className="px-2 text-xs font-medium">
           {page}/{totalPages}
@@ -255,7 +293,7 @@ function PaginationBar({
           disabled={page >= totalPages}
           className="text-xs sm:text-sm"
         >
-          <span className="hidden sm:inline">Next</span>
+          <span className="hidden sm:inline">{t('common:actions.next')}</span>
           <ChevronRight className="h-4 w-4" />
         </Button>
       </div>
@@ -333,7 +371,7 @@ function ProductSearchSelect({
   onChange,
   placeholder,
   disabled = false,
-  emptyMessage = 'No product found',
+  emptyMessage,
 }: {
   products: ProductListItem[];
   value: string;
@@ -342,6 +380,7 @@ function ProductSearchSelect({
   disabled?: boolean;
   emptyMessage?: string;
 }) {
+  const { t } = useTranslation('manufacturing');
   const [query, setQuery] = useState('');
   const [scanOpen, setScanOpen] = useState(false);
   const [scanFeedback, setScanFeedback] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
@@ -371,13 +410,19 @@ function ProductSearchSelect({
     const match = products.find(product => (product.barcode || '').toLowerCase() === code);
     if (match) {
       selectProduct(match);
-      setScanFeedback({ message: `Selected: ${match.name}`, type: 'success' });
+      setScanFeedback({
+        message: t('productSelect.selectedFeedback', { name: match.name }),
+        type: 'success',
+      });
       window.setTimeout(() => {
         setScanOpen(false);
         setScanFeedback(null);
       }, 800);
     } else {
-      setScanFeedback({ message: `No product matches barcode "${raw.trim()}"`, type: 'error' });
+      setScanFeedback({
+        message: t('productSelect.noMatch', { barcode: raw.trim() }),
+        type: 'error',
+      });
     }
   };
 
@@ -409,10 +454,10 @@ function ProductSearchSelect({
           disabled={disabled}
           onClick={() => { setScanFeedback(null); setScanOpen(true); }}
           className="shrink-0 gap-1.5"
-          title="Scan a barcode with the camera"
+          title={t('productSelect.scanTitle')}
         >
           <ScanLine className="size-4" />
-          <span className="hidden sm:inline">Scan</span>
+          <span className="hidden sm:inline">{t('productSelect.scan')}</span>
         </Button>
       </div>
 
@@ -421,7 +466,7 @@ function ProductSearchSelect({
           <div className="min-w-0">
             <p className="truncate text-sm font-medium">{selected.name}</p>
             <p className="truncate text-xs text-muted-foreground">
-              {selected.barcode || 'No barcode'}
+              {selected.barcode || t('noBarcode')}
               {selected.brand_name ? ` - ${selected.brand_name}` : ''}
             </p>
           </div>
@@ -435,7 +480,7 @@ function ProductSearchSelect({
               setQuery('');
             }}
           >
-            Change
+            {t('productSelect.change')}
           </Button>
         </div>
       )}
@@ -444,7 +489,7 @@ function ProductSearchSelect({
         <div className="max-h-48 overflow-y-auto rounded-md border bg-background">
           {filtered.length === 0 ? (
             <div className="px-3 py-6 text-center text-sm text-muted-foreground">
-              {emptyMessage}
+              {emptyMessage ?? t('productSelect.empty')}
             </div>
           ) : (
             filtered.map(product => (
@@ -457,12 +502,12 @@ function ProductSearchSelect({
                 <span className="min-w-0">
                   <span className="block truncate text-sm font-medium">{product.name}</span>
                   <span className="block truncate text-xs text-muted-foreground">
-                    {product.barcode || 'No barcode'}
+                    {product.barcode || t('noBarcode')}
                     {product.brand_name ? ` - ${product.brand_name}` : ''}
                   </span>
                 </span>
                 <Badge variant="outline" className="shrink-0 text-xs">
-                  {product.product_type}
+                  {productTypeLabel(product.product_type)}
                 </Badge>
               </button>
             ))
@@ -485,6 +530,7 @@ function ProductSearchSelect({
 }
 
 export default function ManufacturingPage() {
+  const { t } = useTranslation(['manufacturing', 'common']);
   const [activeTab, setActiveTab] = useState<ManufacturingTab>('boms');
   const [boms, setBoms] = useState<BillOfMaterials[]>([]);
   const [factoryStock, setFactoryStock] = useState<InFactorySummary[]>([]);
@@ -773,7 +819,7 @@ export default function ManufacturingPage() {
       if (existingBom) await billOfMaterialsService.update(existingBom.id, payload);
       else await billOfMaterialsService.create(payload);
       setBomDialogOpen(false);
-      showSuccess(existingBom ? 'Bill of Materials updated.' : 'Bill of Materials created.');
+      showSuccess(existingBom ? t('bomForm.updated') : t('bomForm.created'));
       await fetchData();
     } catch (err) {
       showError(extractErrorMessage(err));
@@ -787,11 +833,11 @@ export default function ManufacturingPage() {
     const openingStock = Number(quickPackagingForm.initial_stock || 0);
     if (!name) return;
     if (Number.isNaN(openingStock) || openingStock < 0) {
-      showError('Opening stock must be a positive number.');
+      showError(t('quickComponent.openingStockPositive'));
       return;
     }
     if (openingStock > 0 && !quickPackagingForm.sales_channel) {
-      showError('Choose a sales point before adding opening stock.');
+      showError(t('quickComponent.chooseSalesPoint'));
       return;
     }
     setQuickPackagingLoading(true);
@@ -895,7 +941,7 @@ export default function ManufacturingPage() {
         notes: sendForm.notes,
       });
       setSendDialogOpen(false);
-      showSuccess(`Production order ${batch.batch_number} created and components sent.`);
+      showSuccess(t('send.success', { number: batch.batch_number }));
       await fetchData();
       setActiveTab('production-orders');
     } catch (err) {
@@ -947,7 +993,7 @@ export default function ManufacturingPage() {
         notes: receiveForm.notes,
       });
       setReceiveDialogOpen(false);
-      showSuccess(`Finished products received for ${batch.batch_number}.`);
+      showSuccess(t('receive.success', { number: batch.batch_number }));
       await fetchData();
     } catch (err) {
       showError(extractErrorMessage(err));
@@ -964,7 +1010,7 @@ export default function ManufacturingPage() {
         notes: viewProductionOrder.notes,
       });
       setViewProductionOrder(updated);
-      showSuccess('Production order notes updated.');
+      showSuccess(t('detail.notesUpdated'));
       await fetchData();
     } catch (err) {
       showError(extractErrorMessage(err));
@@ -980,7 +1026,7 @@ export default function ManufacturingPage() {
       await productionBatchService.cancel(cancelTarget.id, { notes: cancelNotes });
       setCancelTarget(null);
       setCancelNotes('');
-      showSuccess('Production order cancelled and remaining components returned.');
+      showSuccess(t('cancel.success'));
       await fetchData();
     } catch (err) {
       showError(extractErrorMessage(err));
@@ -1010,14 +1056,14 @@ export default function ManufacturingPage() {
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-destructive">
               <AlertTriangle className="h-5 w-5" />
-              Manufacturing data unavailable
+              {t('errorState.title')}
             </CardTitle>
             <CardDescription>{error}</CardDescription>
           </CardHeader>
           <CardContent>
             <Button onClick={() => void fetchData()}>
               <RefreshCw className="mr-2 h-4 w-4" />
-              Retry
+              {t('common:actions.retry')}
             </Button>
           </CardContent>
         </Card>
@@ -1033,53 +1079,53 @@ export default function ManufacturingPage() {
             <div className="rounded-md border bg-muted/40 p-2">
               <Factory className="h-5 w-5 text-primary" />
             </div>
-            <Badge variant="outline">Manufacturing</Badge>
+            <Badge variant="outline">{t('header.badge')}</Badge>
           </div>
-          <h1 className="text-xl font-bold tracking-tight sm:text-2xl">Manufacturing</h1>
+          <h1 className="text-xl font-bold tracking-tight sm:text-2xl">{t('header.title')}</h1>
           <p className="mt-1 max-w-2xl text-sm leading-6 text-muted-foreground">
-            Manage product recipes, component balances at the factory, and production orders from one clean workspace.
+            {t('header.subtitle')}
           </p>
         </div>
         <div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-3 lg:w-auto lg:min-w-[520px]">
           <Button variant="outline" onClick={() => void fetchData()} className="w-full justify-center">
             <RefreshCw className="mr-2 h-4 w-4" />
-            Refresh
+            {t('common:actions.refresh')}
           </Button>
           <Button variant="outline" onClick={() => void openBomDialog()} className="w-full justify-center">
             <PackagePlus className="mr-2 h-4 w-4" />
-            New BOM
+            {t('header.newBom')}
           </Button>
           <Button onClick={() => openSendDialog()} className="w-full justify-center">
             <Send className="mr-2 h-4 w-4" />
-            New Production Order
+            {t('header.newProductionOrder')}
           </Button>
         </div>
       </header>
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <MetricCard
-          title="Bills of Materials"
+          title={t('metrics.boms')}
           value={boms.length}
           icon={<Boxes className="h-5 w-5 text-sky-600" />}
-          detail={`${activeBoms.length} active recipes`}
+          detail={t('metrics.activeRecipes', { count: activeBoms.length })}
         />
         <MetricCard
-          title="In Progress"
+          title={t('metrics.inProgress')}
           value={inProgressCount}
           icon={<CalendarClock className="h-5 w-5 text-amber-600" />}
-          detail="Orders currently at factory"
+          detail={t('metrics.inProgressDetail')}
         />
         <MetricCard
-          title="Factory Components"
+          title={t('metrics.factoryComponents')}
           value={formatQty(factoryStock.reduce((sum, row) => sum + row.in_factory_quantity, 0))}
           icon={<Factory className="h-5 w-5 text-violet-600" />}
-          detail={`${factoryStock.length} component balances`}
+          detail={t('metrics.componentBalances', { count: factoryStock.length })}
         />
         <MetricCard
-          title="Completed Orders"
+          title={t('metrics.completedOrders')}
           value={productionOrders.filter(order => order.status === 'COMPLETED').length}
           icon={<CheckCircle2 className="h-5 w-5 text-emerald-600" />}
-          detail="Finished products received"
+          detail={t('metrics.completedDetail')}
         />
       </div>
 
@@ -1089,13 +1135,13 @@ export default function ManufacturingPage() {
             <Tabs value={activeTab} onValueChange={value => setActiveTab(value as ManufacturingTab)} className="w-full xl:w-auto">
               <TabsList className="flex h-auto w-full justify-start gap-1 overflow-x-auto p-1 xl:w-auto">
                 <TabsTrigger value="boms" className="h-9 min-w-max flex-1 whitespace-nowrap px-3 text-xs sm:flex-none sm:text-sm">
-                  Bills of Materials
+                  {t('tabs.boms')}
                 </TabsTrigger>
                 <TabsTrigger value="factory-stock" className="h-9 min-w-max flex-1 whitespace-nowrap px-3 text-xs sm:flex-none sm:text-sm">
-                  In Factory Stock
+                  {t('tabs.factoryStock')}
                 </TabsTrigger>
                 <TabsTrigger value="production-orders" className="h-9 min-w-max flex-1 whitespace-nowrap px-3 text-xs sm:flex-none sm:text-sm">
-                  Production Orders
+                  {t('tabs.productionOrders')}
                 </TabsTrigger>
               </TabsList>
             </Tabs>
@@ -1113,20 +1159,20 @@ export default function ManufacturingPage() {
                   className="pl-9"
                   value={searchQuery}
                   onChange={event => setSearchQuery(event.target.value)}
-                  placeholder="Search product, SKU, order..."
+                  placeholder={t('filters.searchPlaceholder')}
                 />
               </div>
               {activeTab === 'production-orders' && (
                 <Select value={productionStatusFilter} onValueChange={setProductionStatusFilter}>
                   <SelectTrigger className="w-full">
-                    <SelectValue placeholder="Status" />
+                    <SelectValue placeholder={t('common:fields.status')} />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="all">All statuses</SelectItem>
-                    <SelectItem value="SENT_TO_FACTORY">Sent to factory</SelectItem>
-                    <SelectItem value="PARTIALLY_RECEIVED">Partially received</SelectItem>
-                    <SelectItem value="COMPLETED">Completed</SelectItem>
-                    <SelectItem value="CANCELLED">Cancelled</SelectItem>
+                    <SelectItem value="all">{t('filters.allStatuses')}</SelectItem>
+                    <SelectItem value="SENT_TO_FACTORY">{t('productionStatus.SENT_TO_FACTORY')}</SelectItem>
+                    <SelectItem value="PARTIALLY_RECEIVED">{t('productionStatus.PARTIALLY_RECEIVED')}</SelectItem>
+                    <SelectItem value="COMPLETED">{t('productionStatus.COMPLETED')}</SelectItem>
+                    <SelectItem value="CANCELLED">{t('productionStatus.CANCELLED')}</SelectItem>
                   </SelectContent>
                 </Select>
               )}
@@ -1142,8 +1188,8 @@ export default function ManufacturingPage() {
                   <Card className="rounded-lg border-dashed py-8">
                     <CardContent className="flex flex-col items-center gap-2 text-center text-muted-foreground">
                       <Package className="h-9 w-9 opacity-30" />
-                      <p className="text-sm font-medium text-foreground">No Bills of Materials</p>
-                      <p className="text-xs">Create a BOM to define which components are required for a finished product.</p>
+                      <p className="text-sm font-medium text-foreground">{t('boms.emptyTitle')}</p>
+                      <p className="text-xs">{t('boms.emptyDescription')}</p>
                     </CardContent>
                   </Card>
                 ) : (
@@ -1153,33 +1199,36 @@ export default function ManufacturingPage() {
                         <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0">
                             <p className="break-words text-sm font-semibold">{bom.finished_product_name}</p>
-                            <p className="mt-0.5 text-xs text-muted-foreground">{bom.name || 'Default BOM'}</p>
+                            <p className="mt-0.5 text-xs text-muted-foreground">{bom.name || t('boms.defaultName')}</p>
                           </div>
                           <Badge variant={bom.is_active ? 'default' : 'secondary'} className="shrink-0">
-                            {bom.is_active ? 'Active' : 'Inactive'}
+                            {bom.is_active ? t('boms.active') : t('boms.inactive')}
                           </Badge>
                         </div>
                         <div className="grid grid-cols-2 gap-2">
-                          <MobileInfoRow label="SKU" value={bom.finished_product_barcode || 'No SKU'} />
-                          <MobileInfoRow label="Components" value={`${bom.items_count} components`} />
-                          <MobileInfoRow label="Updated" value={formatDate(bom.updated_at)} />
+                          <MobileInfoRow label={t('fields.sku')} value={bom.finished_product_barcode || t('noSku')} />
                           <MobileInfoRow
-                            label="Actions"
+                            label={t('fields.components')}
+                            value={t('boms.componentsCount', { count: bom.items_count })}
+                          />
+                          <MobileInfoRow label={t('common:fields.updatedAt')} value={formatDate(bom.updated_at)} />
+                          <MobileInfoRow
+                            label={t('common:fields.actions')}
                             value={
                               <DropdownMenu>
                                 <DropdownMenuTrigger asChild>
                                   <Button variant="outline" size="sm" className="h-8 w-full justify-center">
-                                    Manage
+                                    {t('boms.manage')}
                                   </Button>
                                 </DropdownMenuTrigger>
                                 <DropdownMenuContent align="end">
                                   <DropdownMenuItem onClick={() => void openBomDialog(bom)}>
                                     <Pencil className="mr-2 h-4 w-4" />
-                                    Edit BOM
+                                    {t('boms.edit')}
                                   </DropdownMenuItem>
                                   <DropdownMenuItem onClick={() => openSendDialog(bom)}>
                                     <Send className="mr-2 h-4 w-4" />
-                                    Create production order
+                                    {t('boms.createProductionOrder')}
                                   </DropdownMenuItem>
                                 </DropdownMenuContent>
                               </DropdownMenu>
@@ -1196,20 +1245,20 @@ export default function ManufacturingPage() {
                 <Table className="min-w-[760px]">
                   <TableHeader>
                     <TableRow>
-                      <TableHead>BOM Name</TableHead>
-                      <TableHead className="hidden sm:table-cell">Product</TableHead>
-                      <TableHead className="hidden md:table-cell">Components</TableHead>
-                      <TableHead className="hidden md:table-cell">Status</TableHead>
-                      <TableHead className="hidden lg:table-cell">Created</TableHead>
-                      <TableHead className="text-right">Actions</TableHead>
+                      <TableHead>{t('boms.name')}</TableHead>
+                      <TableHead className="hidden sm:table-cell">{t('fields.product')}</TableHead>
+                      <TableHead className="hidden md:table-cell">{t('fields.components')}</TableHead>
+                      <TableHead className="hidden md:table-cell">{t('common:fields.status')}</TableHead>
+                      <TableHead className="hidden lg:table-cell">{t('common:fields.createdAt')}</TableHead>
+                      <TableHead className="text-right">{t('common:fields.actions')}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {bomPages.pageRows.length === 0 ? (
                       <EmptyTableRow
                         colSpan={6}
-                        title="No Bills of Materials"
-                        description="Create a BOM to define which components are required for a finished product."
+                        title={t('boms.emptyTitle')}
+                        description={t('boms.emptyDescription')}
                       />
                     ) : (
                       bomPages.pageRows.map(bom => (
@@ -1217,18 +1266,18 @@ export default function ManufacturingPage() {
                           <TableCell>
                             <div className="font-medium">{bom.finished_product_name}</div>
                             <div className="text-xs text-muted-foreground">
-                              {bom.name || 'Default BOM'}
+                              {bom.name || t('boms.defaultName')}
                             </div>
                           </TableCell>
                           <TableCell className="hidden sm:table-cell">
-                            <div className="text-sm">{bom.finished_product_barcode || 'No SKU'}</div>
+                            <div className="text-sm">{bom.finished_product_barcode || t('noSku')}</div>
                           </TableCell>
                           <TableCell className="hidden md:table-cell">
-                            <Badge variant="secondary" className="whitespace-nowrap">{bom.items_count} components</Badge>
+                            <Badge variant="secondary" className="whitespace-nowrap">{t('boms.componentsCount', { count: bom.items_count })}</Badge>
                           </TableCell>
                           <TableCell className="hidden md:table-cell">
                             <Badge variant={bom.is_active ? 'default' : 'secondary'}>
-                              {bom.is_active ? 'Active' : 'Inactive'}
+                              {bom.is_active ? t('boms.active') : t('boms.inactive')}
                             </Badge>
                           </TableCell>
                           <TableCell className="hidden lg:table-cell text-sm text-muted-foreground">{formatDate(bom.updated_at)}</TableCell>
@@ -1240,15 +1289,15 @@ export default function ManufacturingPage() {
                                 </Button>
                               </DropdownMenuTrigger>
                               <DropdownMenuContent align="end">
-                                <DropdownMenuLabel>BOM actions</DropdownMenuLabel>
+                                <DropdownMenuLabel>{t('boms.actionsLabel')}</DropdownMenuLabel>
                                 <DropdownMenuSeparator />
                                 <DropdownMenuItem onClick={() => void openBomDialog(bom)}>
                                   <Pencil className="mr-2 h-4 w-4" />
-                                  Edit BOM
+                                  {t('boms.edit')}
                                 </DropdownMenuItem>
                                 <DropdownMenuItem onClick={() => openSendDialog(bom)}>
                                   <Send className="mr-2 h-4 w-4" />
-                                  Create production order
+                                  {t('boms.createProductionOrder')}
                                 </DropdownMenuItem>
                               </DropdownMenuContent>
                             </DropdownMenu>
@@ -1275,8 +1324,8 @@ export default function ManufacturingPage() {
                   <Card className="rounded-lg border-dashed py-8">
                     <CardContent className="flex flex-col items-center gap-2 text-center text-muted-foreground">
                       <Package className="h-9 w-9 opacity-30" />
-                      <p className="text-sm font-medium text-foreground">No factory stock</p>
-                      <p className="text-xs">Components sent to the factory will appear here until finished products are received.</p>
+                      <p className="text-sm font-medium text-foreground">{t('factory.emptyTitle')}</p>
+                      <p className="text-xs">{t('factory.emptyDescription')}</p>
                     </CardContent>
                   </Card>
                 ) : (
@@ -1286,14 +1335,14 @@ export default function ManufacturingPage() {
                         <div className="min-w-0">
                           <p className="break-words text-sm font-semibold">{row.component_name}</p>
                           <p className="mt-0.5 font-mono text-xs text-muted-foreground">
-                            {row.component_barcode || 'No SKU'}
+                            {row.component_barcode || t('noSku')}
                           </p>
                         </div>
                         <div className="grid grid-cols-2 gap-2">
-                          <MobileInfoRow label="At factory" value={formatQty(row.in_factory_quantity)} />
-                          <MobileInfoRow label="Reserved" value="0" />
-                          <MobileInfoRow label="Sent" value={formatQty(row.quantity_sent)} />
-                          <MobileInfoRow label="Consumed" value={formatQty(row.quantity_consumed)} />
+                          <MobileInfoRow label={t('fields.atFactory')} value={formatQty(row.in_factory_quantity)} />
+                          <MobileInfoRow label={t('fields.reserved')} value="0" />
+                          <MobileInfoRow label={t('fields.sent')} value={formatQty(row.quantity_sent)} />
+                          <MobileInfoRow label={t('fields.consumed')} value={formatQty(row.quantity_consumed)} />
                         </div>
                         <Button
                           size="sm"
@@ -1301,7 +1350,7 @@ export default function ManufacturingPage() {
                           onClick={() => setActiveTab('production-orders')}
                           className="w-full"
                         >
-                          View production orders
+                          {t('factory.viewProductionOrders')}
                         </Button>
                       </CardContent>
                     </Card>
@@ -1313,21 +1362,21 @@ export default function ManufacturingPage() {
                 <Table className="min-w-[820px]">
                   <TableHeader>
                     <TableRow>
-                      <TableHead>Item</TableHead>
-                      <TableHead className="hidden sm:table-cell">SKU</TableHead>
-                      <TableHead className="text-right">Available Qty</TableHead>
-                      <TableHead className="hidden md:table-cell text-right">Reserved Qty</TableHead>
-                      <TableHead className="hidden lg:table-cell">Unit</TableHead>
-                      <TableHead className="hidden lg:table-cell">Location</TableHead>
-                      <TableHead className="text-right">Actions</TableHead>
+                      <TableHead>{t('factory.item')}</TableHead>
+                      <TableHead className="hidden sm:table-cell">{t('fields.sku')}</TableHead>
+                      <TableHead className="text-right">{t('factory.availableQty')}</TableHead>
+                      <TableHead className="hidden md:table-cell text-right">{t('factory.reservedQty')}</TableHead>
+                      <TableHead className="hidden lg:table-cell">{t('factory.unit')}</TableHead>
+                      <TableHead className="hidden lg:table-cell">{t('factory.location')}</TableHead>
+                      <TableHead className="text-right">{t('common:fields.actions')}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {factoryPages.pageRows.length === 0 ? (
                       <EmptyTableRow
                         colSpan={7}
-                        title="No factory stock"
-                        description="Components sent to the factory will appear here until finished products are received."
+                        title={t('factory.emptyTitle')}
+                        description={t('factory.emptyDescription')}
                       />
                     ) : (
                       factoryPages.pageRows.map(row => (
@@ -1335,20 +1384,24 @@ export default function ManufacturingPage() {
                           <TableCell>
                             <div className="font-medium">{row.component_name}</div>
                             <div className="text-xs text-muted-foreground">
-                              <span className="block sm:inline">Sent {formatQty(row.quantity_sent)}</span>
+                              <span className="block sm:inline">
+                                {t('factory.sentQty', { qty: formatQty(row.quantity_sent) })}
+                              </span>
                               <span className="hidden sm:inline"> • </span>
-                              <span className="block sm:inline">Consumed {formatQty(row.quantity_consumed)}</span>
+                              <span className="block sm:inline">
+                                {t('factory.consumedQty', { qty: formatQty(row.quantity_consumed) })}
+                              </span>
                             </div>
                           </TableCell>
                           <TableCell className="hidden sm:table-cell font-mono text-xs">
-                            {row.component_barcode || 'No SKU'}
+                            {row.component_barcode || t('noSku')}
                           </TableCell>
                           <TableCell className="text-right font-semibold">
                             {formatQty(row.in_factory_quantity)}
                           </TableCell>
                           <TableCell className="hidden md:table-cell text-right text-muted-foreground">0</TableCell>
-                          <TableCell className="hidden lg:table-cell text-sm">pcs</TableCell>
-                          <TableCell className="hidden lg:table-cell text-sm">Factory / Lab</TableCell>
+                          <TableCell className="hidden lg:table-cell text-sm">{t('pcs')}</TableCell>
+                          <TableCell className="hidden lg:table-cell text-sm">{t('factory.locationFactory')}</TableCell>
                           <TableCell className="text-right">
                             <Button
                               size="sm"
@@ -1356,7 +1409,7 @@ export default function ManufacturingPage() {
                               onClick={() => setActiveTab('production-orders')}
                               className="whitespace-nowrap"
                             >
-                              View Orders
+                              {t('factory.viewOrders')}
                             </Button>
                           </TableCell>
                         </TableRow>
@@ -1381,8 +1434,8 @@ export default function ManufacturingPage() {
                   <Card className="rounded-lg border-dashed py-8">
                     <CardContent className="flex flex-col items-center gap-2 text-center text-muted-foreground">
                       <Package className="h-9 w-9 opacity-30" />
-                      <p className="text-sm font-medium text-foreground">No production orders</p>
-                      <p className="text-xs">Create a production order to send BOM components to your factory or laboratory.</p>
+                      <p className="text-sm font-medium text-foreground">{t('orders.emptyTitle')}</p>
+                      <p className="text-xs">{t('orders.emptyDescription')}</p>
                     </CardContent>
                   </Card>
                 ) : (
@@ -1410,15 +1463,15 @@ export default function ManufacturingPage() {
                           </div>
 
                           <div className="grid grid-cols-2 gap-2">
-                            <MobileInfoRow label="Planned" value={formatQty(order.planned_quantity)} />
-                            <MobileInfoRow label="Received" value={formatQty(order.received_quantity)} />
-                            <MobileInfoRow label="Start date" value={formatDate(order.sent_at || order.created_at)} />
-                            <MobileInfoRow label="At factory" value={formatQty(order.in_factory_quantity)} />
+                            <MobileInfoRow label={t('fields.planned')} value={formatQty(order.planned_quantity)} />
+                            <MobileInfoRow label={t('fields.received')} value={formatQty(order.received_quantity)} />
+                            <MobileInfoRow label={t('orders.startDate')} value={formatDate(order.sent_at || order.created_at)} />
+                            <MobileInfoRow label={t('fields.atFactory')} value={formatQty(order.in_factory_quantity)} />
                           </div>
 
                           <div className="rounded-md bg-muted/35 px-3 py-2">
                             <div className="mb-1 flex items-center justify-between text-xs">
-                              <span className="font-medium text-muted-foreground">Received progress</span>
+                              <span className="font-medium text-muted-foreground">{t('orders.receivedProgress')}</span>
                               <span className="font-mono font-semibold">{receivedPercent}%</span>
                             </div>
                             <div className="h-2 overflow-hidden rounded-full bg-background">
@@ -1442,7 +1495,7 @@ export default function ManufacturingPage() {
                               onClick={() => void openProductionDetail(order)}
                             >
                               <Eye className="mr-2 h-4 w-4" />
-                              View
+                              {t('common:actions.view')}
                             </Button>
                             {order.in_factory_quantity > 0 && (
                               <Button
@@ -1451,7 +1504,7 @@ export default function ManufacturingPage() {
                                 onClick={() => void openReceiveDialog(order)}
                               >
                                 <PackageCheck className="mr-2 h-4 w-4 text-emerald-600" />
-                                Receive
+                                {t('orders.receive')}
                               </Button>
                             )}
                             {order.received_quantity === 0 && order.status !== 'CANCELLED' && (
@@ -1465,7 +1518,7 @@ export default function ManufacturingPage() {
                                 }}
                               >
                                 <Trash2 className="mr-2 h-4 w-4" />
-                                Cancel
+                                {t('common:actions.cancel')}
                               </Button>
                             )}
                           </div>
@@ -1480,21 +1533,21 @@ export default function ManufacturingPage() {
                 <Table className="min-w-[980px]">
                   <TableHeader>
                     <TableRow>
-                      <TableHead>Order Number</TableHead>
-                      <TableHead className="hidden sm:table-cell">Product</TableHead>
-                      <TableHead className="text-right">Quantity</TableHead>
-                      <TableHead className="hidden md:table-cell">Status</TableHead>
-                      <TableHead className="hidden lg:table-cell">Start Date</TableHead>
-                      <TableHead className="text-right">Received %</TableHead>
-                      <TableHead className="text-right">Actions</TableHead>
+                      <TableHead>{t('orders.orderNumber')}</TableHead>
+                      <TableHead className="hidden sm:table-cell">{t('fields.product')}</TableHead>
+                      <TableHead className="text-right">{t('common:fields.quantity')}</TableHead>
+                      <TableHead className="hidden md:table-cell">{t('common:fields.status')}</TableHead>
+                      <TableHead className="hidden lg:table-cell">{t('orders.startDateTitle')}</TableHead>
+                      <TableHead className="text-right">{t('orders.receivedPercent')}</TableHead>
+                      <TableHead className="text-right">{t('common:fields.actions')}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {productionPages.pageRows.length === 0 ? (
                       <EmptyTableRow
                         colSpan={7}
-                        title="No production orders"
-                        description="Create a production order to send BOM components to your factory or laboratory."
+                        title={t('orders.emptyTitle')}
+                        description={t('orders.emptyDescription')}
                       />
                     ) : (
                       productionPages.pageRows.map(order => {
@@ -1520,7 +1573,7 @@ export default function ManufacturingPage() {
                             <TableCell className="text-right">
                               <div className="font-semibold">{formatQty(order.planned_quantity)}</div>
                               <div className="text-xs text-muted-foreground">
-                                {formatQty(order.received_quantity)} received
+                                {t('orders.receivedQty', { qty: formatQty(order.received_quantity) })}
                               </div>
                             </TableCell>
                             <TableCell className="hidden md:table-cell">
@@ -1553,7 +1606,7 @@ export default function ManufacturingPage() {
                                 <Button
                                   variant="ghost"
                                   size="icon"
-                                  title="View details"
+                                  title={t('orders.viewDetails')}
                                   onClick={() => void openProductionDetail(order)}
                                 >
                                   <Eye className="h-4 w-4" />
@@ -1562,7 +1615,7 @@ export default function ManufacturingPage() {
                                   <Button
                                     variant="ghost"
                                     size="icon"
-                                    title="Receive finished products"
+                                    title={t('orders.receiveFinished')}
                                     onClick={() => void openReceiveDialog(order)}
                                   >
                                     <PackageCheck className="h-4 w-4 text-emerald-600" />
@@ -1572,7 +1625,7 @@ export default function ManufacturingPage() {
                                   <Button
                                     variant="ghost"
                                     size="icon"
-                                    title="Cancel order"
+                                    title={t('orders.cancelOrder')}
                                     onClick={() => {
                                       setCancelTarget(order);
                                       setCancelNotes('');
@@ -1606,13 +1659,13 @@ export default function ManufacturingPage() {
       <ResponsiveSheet
         open={bomDialogOpen}
         onOpenChange={setBomDialogOpen}
-        title={editingBomId ? 'Edit Bill of Materials' : 'Create Bill of Materials'}
-        description="Link a finished product (resell product) to the components needed to produce one unit."
+        title={editingBomId ? t('bomForm.titleEdit') : t('bomForm.titleCreate')}
+        description={t('bomForm.description')}
         wide={true}
         footer={
           <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
             <Button variant="outline" onClick={() => setBomDialogOpen(false)}>
-              Cancel
+              {t('common:actions.cancel')}
             </Button>
             <Button
               onClick={handleSaveBom}
@@ -1623,7 +1676,7 @@ export default function ManufacturingPage() {
               }
             >
               {actionLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              {editingBomId ? 'Update BOM' : 'Create BOM'}
+              {editingBomId ? t('bomForm.update') : t('bomForm.create')}
             </Button>
           </div>
         }
@@ -1631,62 +1684,62 @@ export default function ManufacturingPage() {
         <div className="space-y-5">
           <div className="grid gap-4 grid-cols-1 md:grid-cols-[1.3fr_0.9fr]">
               <div>
-                <Label>Finished product</Label>
+                <Label>{t('bomForm.finishedProduct')}</Label>
                 <div className="mt-1">
                   <ProductSearchSelect
                     products={finishedProducts}
                     value={bomForm.finished_product}
                     onChange={value => void handleBomFinishedProductChange(value)}
-                    placeholder="Search or scan finished product..."
-                    emptyMessage="No finished product found"
+                    placeholder={t('bomForm.finishedPlaceholder')}
+                    emptyMessage={t('bomForm.finishedEmpty')}
                   />
                 </div>
               </div>
               <div>
-                <Label>BOM name</Label>
+                <Label>{t('bomForm.name')}</Label>
                 <Input
                   className="mt-1"
                   value={bomForm.name}
                   onChange={event => setBomForm({ ...bomForm, name: event.target.value })}
-                  placeholder="Optional display name"
+                  placeholder={t('bomForm.namePlaceholder')}
                 />
               </div>
             </div>
 
             <div className="rounded-lg border bg-muted/20 p-4">
               <div className="mb-3">
-                <h3 className="text-sm font-semibold">Create missing component product</h3>
+                <h3 className="text-sm font-semibold">{t('quickComponent.title')}</h3>
                 <p className="text-xs text-muted-foreground">
-                  Add a bottle, cap, label, liquid, or other component, with optional opening stock.
+                  {t('quickComponent.description')}
                 </p>
               </div>
               <div className="grid gap-3 grid-cols-1 md:grid-cols-[1fr_0.7fr]">
                 <div>
-                  <Label>Component name</Label>
+                  <Label>{t('quickComponent.name')}</Label>
                   <Input
                     className="mt-1"
                     value={quickPackagingForm.name}
                     onChange={event =>
                       setQuickPackagingForm({ ...quickPackagingForm, name: event.target.value })
                     }
-                    placeholder="Bottle 100ml, cap, label..."
+                    placeholder={t('quickComponent.namePlaceholder')}
                   />
                 </div>
                 <div>
-                  <Label>Barcode</Label>
+                  <Label>{t('quickComponent.barcode')}</Label>
                   <Input
                     className="mt-1"
                     value={quickPackagingForm.barcode}
                     onChange={event =>
                       setQuickPackagingForm({ ...quickPackagingForm, barcode: event.target.value })
                     }
-                    placeholder="Optional barcode"
+                    placeholder={t('quickComponent.barcodePlaceholder')}
                   />
                 </div>
               </div>
               <div className="mt-3 grid gap-3 grid-cols-1 sm:grid-cols-2 md:grid-cols-[1fr_150px_1fr_auto] md:items-end">
                 <div>
-                  <Label>Sales point</Label>
+                  <Label>{t('quickComponent.salesPoint')}</Label>
                   <Select
                     value={quickPackagingForm.sales_channel}
                     onValueChange={value =>
@@ -1694,7 +1747,7 @@ export default function ManufacturingPage() {
                     }
                   >
                     <SelectTrigger className="mt-1">
-                      <SelectValue placeholder="Optional stock location" />
+                      <SelectValue placeholder={t('quickComponent.salesPointPlaceholder')} />
                     </SelectTrigger>
                     <SelectContent>
                       {channels
@@ -1708,7 +1761,7 @@ export default function ManufacturingPage() {
                   </Select>
                 </div>
                 <div>
-                  <Label>Opening stock</Label>
+                  <Label>{t('quickComponent.openingStock')}</Label>
                   <Input
                     type="number"
                     min="0"
@@ -1724,7 +1777,7 @@ export default function ManufacturingPage() {
                   />
                 </div>
                 <div>
-                  <Label>Bin / shelf</Label>
+                  <Label>{t('quickComponent.bin')}</Label>
                   <Input
                     className="mt-1"
                     value={quickPackagingForm.bin_location}
@@ -1734,7 +1787,7 @@ export default function ManufacturingPage() {
                         bin_location: event.target.value,
                       })
                     }
-                    placeholder="Optional"
+                    placeholder={t('common:states.optional')}
                   />
                 </div>
                 <Button
@@ -1753,7 +1806,7 @@ export default function ManufacturingPage() {
                   ) : (
                     <PackagePlus className="mr-2 h-4 w-4" />
                   )}
-                  Add
+                  {t('common:actions.add')}
                 </Button>
               </div>
             </div>
@@ -1761,12 +1814,11 @@ export default function ManufacturingPage() {
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <div>
-                  <h3 className="text-sm font-semibold">Components</h3>
-                  <p className="text-xs text-muted-foreground">Quantities are required for one finished product.</p>
+                  <h3 className="text-sm font-semibold">{t('fields.components')}</h3>
+                  <p className="text-xs text-muted-foreground">{t('bomForm.componentsHint')}</p>
                 </div>
                 <span className="text-xs text-muted-foreground">
-                  {bomForm.items.length}{' '}
-                  {bomForm.items.length === 1 ? 'component' : 'components'}
+                  {t('boms.componentsCount', { count: bomForm.items.length })}
                 </span>
               </div>
 
@@ -1777,19 +1829,19 @@ export default function ManufacturingPage() {
                   className="grid gap-3 rounded-lg border p-3 grid-cols-1 sm:grid-cols-2 md:grid-cols-[1.4fr_150px_1fr_auto] md:items-start"
                 >
                   <div>
-                    <Label className="text-xs">Component</Label>
+                    <Label className="text-xs">{t('fields.component')}</Label>
                     <ProductSearchSelect
                       products={componentProducts.filter(
                         product => String(product.id) !== bomForm.finished_product
                       )}
                       value={item.component}
                       onChange={value => updateBomItem(index, 'component', value)}
-                      placeholder="Search or scan component..."
-                      emptyMessage="No component found"
+                      placeholder={t('bomForm.componentPlaceholder')}
+                      emptyMessage={t('bomForm.componentEmpty')}
                     />
                   </div>
                   <div>
-                    <Label className="text-xs">Qty / unit</Label>
+                    <Label className="text-xs">{t('bomForm.qtyPerUnit')}</Label>
                     <Input
                       type="number"
                       min="0"
@@ -1802,12 +1854,12 @@ export default function ManufacturingPage() {
                     />
                   </div>
                   <div>
-                    <Label className="text-xs">Notes</Label>
+                    <Label className="text-xs">{t('common:fields.notes')}</Label>
                     <Input
                       className="mt-1"
                       value={item.notes}
                       onChange={event => updateBomItem(index, 'notes', event.target.value)}
-                      placeholder="Optional"
+                      placeholder={t('common:states.optional')}
                     />
                   </div>
                   <Button
@@ -1844,17 +1896,17 @@ export default function ManufacturingPage() {
                 }
               >
                 <PackagePlus className="mr-2 h-4 w-4" />
-                Add component
+                {t('bomForm.addComponent')}
               </Button>
             </div>
 
             <div>
-              <Label>Notes</Label>
+              <Label>{t('common:fields.notes')}</Label>
               <Textarea
                 className="mt-1 min-h-20"
                 value={bomForm.notes}
                 onChange={event => setBomForm({ ...bomForm, notes: event.target.value })}
-                placeholder="Internal instructions or component notes..."
+                placeholder={t('bomForm.notesPlaceholder')}
               />
             </div>
           </div>
@@ -1863,13 +1915,13 @@ export default function ManufacturingPage() {
       <ResponsiveSheet
         open={sendDialogOpen}
         onOpenChange={setSendDialogOpen}
-        title="New Production Order"
-        description="Send required BOM components to the factory and track the balance until finished products return."
+        title={t('send.title')}
+        description={t('send.description')}
         wide={true}
         footer={
           <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
             <Button variant="outline" onClick={() => setSendDialogOpen(false)}>
-              Cancel
+              {t('common:actions.cancel')}
             </Button>
             <Button
               onClick={handleSendToFactory}
@@ -1882,7 +1934,7 @@ export default function ManufacturingPage() {
               }
             >
               {actionLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Send to Factory
+              {t('send.submit')}
             </Button>
           </div>
         }
@@ -1890,13 +1942,13 @@ export default function ManufacturingPage() {
         <div className="space-y-4">
           <div className="grid gap-4 grid-cols-1 md:grid-cols-2">
               <div>
-                <Label>Source sales point</Label>
+                <Label>{t('send.source')}</Label>
                 <Select
                   value={sendForm.sales_channel}
                   onValueChange={value => setSendForm({ ...sendForm, sales_channel: value })}
                 >
                   <SelectTrigger className="mt-1">
-                    <SelectValue placeholder="Choose stock source" />
+                    <SelectValue placeholder={t('send.sourcePlaceholder')} />
                   </SelectTrigger>
                   <SelectContent>
                     {channels
@@ -1910,7 +1962,7 @@ export default function ManufacturingPage() {
                 </Select>
               </div>
               <div>
-                <Label>Planned quantity</Label>
+                <Label>{t('send.plannedQuantity')}</Label>
                 <Input
                   type="number"
                   min="1"
@@ -1922,28 +1974,28 @@ export default function ManufacturingPage() {
               </div>
             </div>
             <div>
-              <Label>Finished product with active BOM</Label>
+              <Label>{t('send.finishedWithBom')}</Label>
               <div className="mt-1">
                 <ProductSearchSelect
                   products={activeBomProducts}
                   value={sendForm.finished_product}
                   onChange={value => void handleSendProductChange(value)}
-                  placeholder="Search or scan a finished product…"
-                  emptyMessage="No product with an active BOM"
+                  placeholder={t('send.productPlaceholder')}
+                  emptyMessage={t('send.productEmpty')}
                 />
               </div>
             </div>
             {sendBomLoading && (
               <div className="rounded-lg border p-4 text-sm text-muted-foreground">
-                Loading component preview...
+                {t('send.loadingPreview')}
               </div>
             )}
             {!sendBomLoading && sendForm.finished_product && (
               <div className="rounded-lg border bg-muted/20 p-4">
-                <h3 className="text-sm font-semibold">Components to send</h3>
+                <h3 className="text-sm font-semibold">{t('send.componentsToSend')}</h3>
                 {sendPreview.length === 0 ? (
                   <p className="mt-2 text-sm text-muted-foreground">
-                    Add a planned quantity to preview component requirements.
+                    {t('send.previewHint')}
                   </p>
                 ) : (
                   <div className="mt-3 space-y-2">
@@ -1952,10 +2004,10 @@ export default function ManufacturingPage() {
                         <span className="min-w-0 truncate">
                           {component.name}
                           <span className="ml-2 text-xs text-muted-foreground">
-                            {component.barcode || 'No SKU'}
+                            {component.barcode || t('noSku')}
                           </span>
                         </span>
-                        <Badge variant="outline">{formatQty(component.required)} pcs</Badge>
+                        <Badge variant="outline">{t('qtyPcs', { qty: formatQty(component.required) })}</Badge>
                       </div>
                     ))}
                   </div>
@@ -1963,12 +2015,12 @@ export default function ManufacturingPage() {
               </div>
             )}
             <div>
-              <Label>Notes</Label>
+              <Label>{t('common:fields.notes')}</Label>
               <Textarea
                 className="mt-1"
                 value={sendForm.notes}
                 onChange={event => setSendForm({ ...sendForm, notes: event.target.value })}
-                placeholder="Factory/lab instructions..."
+                placeholder={t('send.notesPlaceholder')}
               />
             </div>
           </div>
@@ -1977,13 +2029,13 @@ export default function ManufacturingPage() {
       <ResponsiveSheet
         open={receiveDialogOpen}
         onOpenChange={setReceiveDialogOpen}
-        title="Receive Finished Products"
-        description="Finished stock will increase and factory component balance will be consumed."
+        title={t('receive.title')}
+        description={t('receive.description')}
         wide={false}
         footer={
           <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
             <Button variant="outline" onClick={() => setReceiveDialogOpen(false)}>
-              Cancel
+              {t('common:actions.cancel')}
             </Button>
             <Button
               onClick={handleReceiveFromFactory}
@@ -1995,7 +2047,7 @@ export default function ManufacturingPage() {
               }
             >
               {actionLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Receive Stock
+              {t('receive.submit')}
             </Button>
           </div>
         }
@@ -2004,15 +2056,15 @@ export default function ManufacturingPage() {
           <div className="space-y-4">
             <div className="grid gap-3 rounded-lg border bg-muted/20 p-4 grid-cols-1 sm:grid-cols-3">
                 <div>
-                  <p className="text-xs text-muted-foreground">Order</p>
+                  <p className="text-xs text-muted-foreground">{t('receive.order')}</p>
                   <p className="font-mono text-sm font-semibold">{receiveTarget.batch_number}</p>
                 </div>
                 <div>
-                  <p className="text-xs text-muted-foreground">Product</p>
+                  <p className="text-xs text-muted-foreground">{t('fields.product')}</p>
                   <p className="text-sm font-semibold">{receiveTarget.finished_product_name}</p>
                 </div>
                 <div>
-                  <p className="text-xs text-muted-foreground">Still at factory</p>
+                  <p className="text-xs text-muted-foreground">{t('fields.stillAtFactory')}</p>
                   <p className="text-sm font-semibold text-amber-700">
                     {formatQty(receiveTarget.in_factory_quantity)}
                   </p>
@@ -2020,7 +2072,7 @@ export default function ManufacturingPage() {
               </div>
               <div className="grid gap-4 grid-cols-1 md:grid-cols-2">
                 <div>
-                  <Label>Received quantity</Label>
+                  <Label>{t('receive.receivedQuantity')}</Label>
                   <Input
                     type="number"
                     min="1"
@@ -2030,11 +2082,11 @@ export default function ManufacturingPage() {
                     onChange={event =>
                       setReceiveForm({ ...receiveForm, received_quantity: event.target.value })
                     }
-                    placeholder={`Max ${receiveTarget.in_factory_quantity}`}
+                    placeholder={t('receive.max', { qty: receiveTarget.in_factory_quantity })}
                   />
                 </div>
                 <div>
-                  <Label>Reason</Label>
+                  <Label>{t('receive.reason')}</Label>
                   <Select
                     value={receiveForm.reason}
                     onValueChange={value =>
@@ -2048,29 +2100,36 @@ export default function ManufacturingPage() {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="PRODUCTION_RETURNED">Production returned</SelectItem>
-                      <SelectItem value="LAB_RECEIVED">Received from laboratory</SelectItem>
-                      <SelectItem value="PARTIAL_PRODUCTION_RETURNED">Partial return</SelectItem>
-                      <SelectItem value="OTHER">Other</SelectItem>
+                      <SelectItem value="PRODUCTION_RETURNED">{t('receive.reasons.PRODUCTION_RETURNED')}</SelectItem>
+                      <SelectItem value="LAB_RECEIVED">{t('receive.reasons.LAB_RECEIVED')}</SelectItem>
+                      <SelectItem value="PARTIAL_PRODUCTION_RETURNED">{t('receive.reasons.PARTIAL_PRODUCTION_RETURNED')}</SelectItem>
+                      <SelectItem value="OTHER">{t('receive.reasons.OTHER')}</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
               </div>
               {receivePreview.length > 0 && (
                 <div className="rounded-lg border bg-emerald-50/60 p-4">
-                  <h3 className="text-sm font-semibold text-emerald-900">Component impact</h3>
+                  <h3 className="text-sm font-semibold text-emerald-900">{t('receive.impact')}</h3>
                   <div className="mt-3 space-y-2">
                     {receivePreview.map(component => (
                       <div key={`${component.name}-${component.barcode}`} className="flex items-center justify-between gap-3 text-sm">
                         <span className="min-w-0 truncate">
                           {component.name}
                           <span className="ml-2 text-xs text-muted-foreground">
-                            {component.barcode || 'No SKU'}
+                            {component.barcode || t('noSku')}
                           </span>
                         </span>
                         <span className="text-right text-xs">
-                          consume <b>{formatQty(component.willConsume)}</b> - remain{' '}
-                          <b>{formatQty(component.willRemain)}</b>
+                          <Trans
+                            t={t}
+                            i18nKey="receive.consumeRemain"
+                            values={{
+                              consume: formatQty(component.willConsume),
+                              remain: formatQty(component.willRemain),
+                            }}
+                            components={{ b: <b /> }}
+                          />
                         </span>
                       </div>
                     ))}
@@ -2078,12 +2137,12 @@ export default function ManufacturingPage() {
                 </div>
               )}
               <div>
-                <Label>Notes</Label>
+                <Label>{t('common:fields.notes')}</Label>
                 <Textarea
                   className="mt-1"
                   value={receiveForm.notes}
                   onChange={event => setReceiveForm({ ...receiveForm, notes: event.target.value })}
-                  placeholder="Receipt notes..."
+                  placeholder={t('receive.notesPlaceholder')}
                 />
               </div>
             </div>
@@ -2093,13 +2152,13 @@ export default function ManufacturingPage() {
       <ResponsiveSheet
         open={!!viewProductionOrder}
         onOpenChange={() => setViewProductionOrder(null)}
-        title="Production Order Detail"
+        title={t('detail.title')}
         description={viewProductionOrder?.batch_number}
         wide={true}
         footer={
           <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
             <Button variant="outline" onClick={() => setViewProductionOrder(null)}>
-              Close
+              {t('common:actions.close')}
             </Button>
             {viewProductionOrder?.in_factory_quantity ? (
               <Button
@@ -2111,12 +2170,12 @@ export default function ManufacturingPage() {
                 }}
               >
                 <PackageCheck className="mr-2 h-4 w-4" />
-                Receive
+                {t('orders.receive')}
               </Button>
             ) : null}
             <Button onClick={handleUpdateProductionNotes} disabled={actionLoading || !viewProductionOrder}>
               {actionLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Save Notes
+              {t('detail.saveNotes')}
             </Button>
           </div>
         }
@@ -2126,25 +2185,25 @@ export default function ManufacturingPage() {
             <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 md:grid-cols-4">
                 <Card className="rounded-lg py-4">
                   <CardContent className="px-4">
-                    <p className="text-xs text-muted-foreground">Status</p>
+                    <p className="text-xs text-muted-foreground">{t('common:fields.status')}</p>
                     <div className="mt-2">{productionStatusBadge(viewProductionOrder.status, viewProductionOrder.status_display)}</div>
                   </CardContent>
                 </Card>
                 <Card className="rounded-lg py-4">
                   <CardContent className="px-4">
-                    <p className="text-xs text-muted-foreground">Planned</p>
+                    <p className="text-xs text-muted-foreground">{t('fields.planned')}</p>
                     <p className="mt-1 text-xl font-semibold">{formatQty(viewProductionOrder.planned_quantity)}</p>
                   </CardContent>
                 </Card>
                 <Card className="rounded-lg py-4">
                   <CardContent className="px-4">
-                    <p className="text-xs text-muted-foreground">Received</p>
+                    <p className="text-xs text-muted-foreground">{t('fields.received')}</p>
                     <p className="mt-1 text-xl font-semibold text-emerald-700">{formatQty(viewProductionOrder.received_quantity)}</p>
                   </CardContent>
                 </Card>
                 <Card className="rounded-lg py-4">
                   <CardContent className="px-4">
-                    <p className="text-xs text-muted-foreground">Still at factory</p>
+                    <p className="text-xs text-muted-foreground">{t('fields.stillAtFactory')}</p>
                     <p className="mt-1 text-xl font-semibold text-amber-700">{formatQty(viewProductionOrder.in_factory_quantity)}</p>
                   </CardContent>
                 </Card>
@@ -2155,18 +2214,18 @@ export default function ManufacturingPage() {
                   <Table>
                     <TableHeader>
                       <TableRow>
-                        <TableHead>Component</TableHead>
-                        <TableHead className="text-right">Sent</TableHead>
-                        <TableHead className="hidden sm:table-cell text-right">Consumed</TableHead>
-                        <TableHead className="text-right">At Factory</TableHead>
+                        <TableHead>{t('fields.component')}</TableHead>
+                        <TableHead className="text-right">{t('fields.sent')}</TableHead>
+                        <TableHead className="hidden sm:table-cell text-right">{t('fields.consumed')}</TableHead>
+                        <TableHead className="text-right">{t('fields.atFactoryTitle')}</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
                       {(viewProductionOrder.components ?? []).length === 0 ? (
                         <EmptyTableRow
                           colSpan={4}
-                          title="No component tracking"
-                          description="This order has no component balance rows."
+                          title={t('detail.noTracking')}
+                          description={t('detail.noTrackingDescription')}
                         />
                       ) : (
                         (viewProductionOrder.components ?? []).map(component => (
@@ -2174,7 +2233,7 @@ export default function ManufacturingPage() {
                             <TableCell>
                               <div className="font-medium">{component.component_name}</div>
                               <div className="text-xs text-muted-foreground">
-                                {component.component_barcode || 'No SKU'}
+                                {component.component_barcode || t('noSku')}
                               </div>
                             </TableCell>
                             <TableCell className="text-right">{formatQty(component.quantity_sent)}</TableCell>
@@ -2191,7 +2250,7 @@ export default function ManufacturingPage() {
               </Card>
 
               <div>
-                <Label>Notes</Label>
+                <Label>{t('common:fields.notes')}</Label>
                 <Textarea
                   className="mt-1"
                   value={viewProductionOrder.notes}
@@ -2210,20 +2269,20 @@ export default function ManufacturingPage() {
       <AlertDialog open={!!cancelTarget} onOpenChange={open => !open && setCancelTarget(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Cancel production order?</AlertDialogTitle>
+            <AlertDialogTitle>{t('cancel.title')}</AlertDialogTitle>
             <AlertDialogDescription>
-              Remaining components for {cancelTarget?.batch_number} will be returned from factory balance.
+              {t('cancel.description', { number: cancelTarget?.batch_number ?? '' })}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <Textarea
             value={cancelNotes}
             onChange={event => setCancelNotes(event.target.value)}
-            placeholder="Reason or note..."
+            placeholder={t('cancel.placeholder')}
           />
           <AlertDialogFooter>
-            <AlertDialogCancel>Keep order</AlertDialogCancel>
+            <AlertDialogCancel>{t('cancel.keep')}</AlertDialogCancel>
             <AlertDialogAction onClick={handleCancelProductionOrder}>
-              Cancel order
+              {t('cancel.confirm')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -2234,12 +2293,12 @@ export default function ManufacturingPage() {
           <AlertDialogHeader>
             <AlertDialogTitle className="flex items-center gap-2">
               <CheckCircle2 className="h-5 w-5 text-emerald-600" />
-              Done
+              {t('common:actions.done')}
             </AlertDialogTitle>
             <AlertDialogDescription>{successMessage}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogAction>OK</AlertDialogAction>
+            <AlertDialogAction>{t('feedback.ok')}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -2249,14 +2308,14 @@ export default function ManufacturingPage() {
           <AlertDialogHeader>
             <AlertDialogTitle className="flex items-center gap-2 text-destructive">
               <AlertTriangle className="h-5 w-5" />
-              Error
+              {t('feedback.error')}
             </AlertDialogTitle>
             <AlertDialogDescription className="whitespace-pre-line">
               {errorMessage}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogAction>OK</AlertDialogAction>
+            <AlertDialogAction>{t('feedback.ok')}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

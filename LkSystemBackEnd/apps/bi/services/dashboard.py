@@ -8,6 +8,7 @@ COUNT DISTINCT semantic across the whole period stays correct).
 
 from __future__ import annotations
 
+from django.utils.translation import gettext as _
 from dataclasses import dataclass
 from datetime import date as date_cls, datetime, timedelta
 from decimal import Decimal
@@ -249,10 +250,16 @@ def summary(*, company_id, brand_id, period: str, start_date=None, end_date=None
 
     warnings = []
     if concentration >= 80 and total_channels > 0:
-        leading = 'Website' if website_revenue >= pos_revenue else 'POS'
+        # ``code`` is what the frontend keys off; ``message`` is the readable
+        # fallback, in the request language (the BI cache key carries it).
+        percent = {'percent': f'{concentration:.0f}'}
+        if website_revenue >= pos_revenue:
+            message = _('Website accounts for %(percent)s%% of revenue.') % percent
+        else:
+            message = _('POS accounts for %(percent)s%% of revenue.') % percent
         warnings.append({
             'code': 'channel_concentration',
-            'message': f'{leading} accounts for {concentration:.0f}% of revenue.',
+            'message': message,
             'severity': 'warning',
         })
 

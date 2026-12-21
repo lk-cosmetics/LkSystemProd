@@ -3,6 +3,7 @@ LkSystem Clients App - Models
 Client entity auto-registered from WooCommerce orders or POS transactions.
 """
 
+from django.utils.translation import gettext, gettext_lazy
 from django.conf import settings
 from django.db import models
 from django.utils import timezone
@@ -20,7 +21,7 @@ class Client(models.Model):
     # A client is auto-blocked once they reach this many returned orders.
     RETURN_BLOCK_THRESHOLD = 4
     # Reason stamped on a client that crosses the return threshold.
-    AUTO_BLOCK_REASON = 'Max returned orders reached.'
+    AUTO_BLOCK_REASON = gettext_lazy('Max returned orders reached.')
 
     class Source(models.TextChoices):
         WOOCOMMERCE = 'WOOCOMMERCE', 'WooCommerce'
@@ -266,7 +267,7 @@ class Client(models.Model):
         block survives metric recalculations. Returns True if it just blocked."""
         if self.number_of_returns >= self.RETURN_BLOCK_THRESHOLD and not self.is_blocked:
             self.is_blocked = True
-            self.blocked_reason = self.blocked_reason or self.AUTO_BLOCK_REASON
+            self.blocked_reason = self.blocked_reason or str(self.AUTO_BLOCK_REASON)
             self.blocked_at = self.blocked_at or timezone.now()
             return True
         return False
@@ -274,7 +275,7 @@ class Client(models.Model):
     def block(self, *, reason: str = '', by=None):
         """Manually block the client with a reason + audit stamp."""
         self.is_blocked = True
-        self.blocked_reason = (reason or '').strip() or 'Blocked manually.'
+        self.blocked_reason = (reason or '').strip() or gettext('Blocked manually.')
         self.blocked_at = timezone.now()
         self.blocked_by = by
 

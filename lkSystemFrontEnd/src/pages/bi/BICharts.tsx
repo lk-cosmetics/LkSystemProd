@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Area,
   AreaChart,
@@ -50,14 +51,6 @@ import { fmtMoney, fmtMoneyCompact, fmtNumber, fmtShortDate } from './utils';
  * list returned by the API, cycling through --chart-1..5.
  */
 
-const revenueConfig = {
-  revenue: { label: 'Revenue', color: 'var(--chart-1)' },
-} satisfies ChartConfig;
-
-const ordersConfig = {
-  orders: { label: 'Orders', color: 'var(--chart-2)' },
-} satisfies ChartConfig;
-
 const PALETTE = [
   'var(--chart-1)',
   'var(--chart-2)',
@@ -97,9 +90,10 @@ function ChartSkeleton({ title }: { title: string }) {
 }
 
 function EmptyChart() {
+  const { t } = useTranslation('dashboard');
   return (
     <div className="flex h-[280px] w-full items-center justify-center rounded-md border border-dashed text-sm text-muted-foreground">
-      No data for the selected period.
+      {t('charts.empty')}
     </div>
   );
 }
@@ -112,11 +106,24 @@ interface Props {
 }
 
 export function BICharts({ chart, channelChart, channelRevenue, isLoading }: Props) {
+  const { t } = useTranslation('dashboard');
+
+  // Series labels follow the language (``t`` changes on a switch).
+  const revenueConfig = useMemo(
+    () => ({ revenue: { label: t('charts.revenue'), color: 'var(--chart-1)' } }) satisfies ChartConfig,
+    [t],
+  );
+  const ordersConfig = useMemo(
+    () => ({ orders: { label: t('charts.orders'), color: 'var(--chart-2)' } }) satisfies ChartConfig,
+    [t],
+  );
+
+  // Dates stay raw here and are formatted at render (axis ticks, tooltips), so
+  // a language switch re-labels them without rebuilding the series.
   const series = useMemo(
     () =>
       (chart?.series ?? []).map(p => ({
         date: p.date,
-        dateLabel: fmtShortDate(p.date),
         revenue: Number(p.revenue),
         orders: p.orders_count,
       })),
@@ -132,12 +139,7 @@ export function BICharts({ chart, channelChart, channelRevenue, isLoading }: Pro
     return cfg;
   }, [channelChart]);
 
-  const channelSeries = useMemo(() => {
-    return (channelChart?.series ?? []).map(row => ({
-      ...row,
-      dateLabel: fmtShortDate(String(row.date)),
-    }));
-  }, [channelChart]);
+  const channelSeries = useMemo(() => channelChart?.series ?? [], [channelChart]);
 
   // Donut data: derived from the per-channel revenue endpoint (already
   // sorted by revenue desc on the backend).
@@ -174,10 +176,10 @@ export function BICharts({ chart, channelChart, channelRevenue, isLoading }: Pro
   if (!chart && isLoading) {
     return (
       <div className="grid grid-cols-1 gap-4 px-4 lg:px-6">
-        <ChartSkeleton title="Revenue trend" />
-        <ChartSkeleton title="Orders trend" />
-        <ChartSkeleton title="Revenue by sales channel" />
-        <ChartSkeleton title="Sales channel comparison" />
+        <ChartSkeleton title={t('charts.revenueTrend')} />
+        <ChartSkeleton title={t('charts.ordersTrend')} />
+        <ChartSkeleton title={t('charts.revenueByChannel')} />
+        <ChartSkeleton title={t('charts.channelComparison')} />
       </div>
     );
   }
@@ -185,7 +187,7 @@ export function BICharts({ chart, channelChart, channelRevenue, isLoading }: Pro
   return (
     <div className="grid grid-cols-1 gap-4 px-4 lg:px-6">
       {/* ── Revenue trend ── */}
-      <ChartSection title="Revenue trend" description="Daily revenue over the period">
+      <ChartSection title={t('charts.revenueTrend')} description={t('charts.revenueTrendHint')}>
         {noDailyData ? (
           <EmptyChart />
         ) : (
@@ -198,8 +200,8 @@ export function BICharts({ chart, channelChart, channelRevenue, isLoading }: Pro
                 </linearGradient>
               </defs>
               <CartesianGrid vertical={false} strokeDasharray="3 3" />
-              <XAxis dataKey="dateLabel" tickLine={false} axisLine={false}
-                     tickMargin={8} minTickGap={32} />
+              <XAxis dataKey="date" tickLine={false} axisLine={false}
+                     tickMargin={8} minTickGap={32} tickFormatter={v => fmtShortDate(String(v))} />
               <YAxis tickLine={false} axisLine={false} width={56}
                      tickFormatter={v => fmtMoneyCompact(v as number)} />
               <ChartTooltip
@@ -230,15 +232,15 @@ export function BICharts({ chart, channelChart, channelRevenue, isLoading }: Pro
       </ChartSection>
 
       {/* ── Orders trend ── */}
-      <ChartSection title="Orders trend" description="Number of orders per day">
+      <ChartSection title={t('charts.ordersTrend')} description={t('charts.ordersTrendHint')}>
         {noDailyData ? (
           <EmptyChart />
         ) : (
           <ChartContainer config={ordersConfig} className="aspect-auto h-[280px] w-full">
             <BarChart data={series} margin={{ left: 4, right: 8, top: 8, bottom: 0 }}>
               <CartesianGrid vertical={false} strokeDasharray="3 3" />
-              <XAxis dataKey="dateLabel" tickLine={false} axisLine={false}
-                     tickMargin={8} minTickGap={32} />
+              <XAxis dataKey="date" tickLine={false} axisLine={false}
+                     tickMargin={8} minTickGap={32} tickFormatter={v => fmtShortDate(String(v))} />
               <YAxis tickLine={false} axisLine={false} width={40} allowDecimals={false} />
               <ChartTooltip
                 cursor={{ fill: 'var(--muted)', opacity: 0.4 }}
@@ -250,7 +252,12 @@ export function BICharts({ chart, channelChart, channelRevenue, isLoading }: Pro
                       return iso ? fmtShortDate(iso) : '';
                     }}
                     formatter={value => (
-                      <span className="tabular-nums">{fmtNumber(value as number)} orders</span>
+                      <span className="tabular-nums">
+                        {t('charts.ordersValue', {
+                          count: value as number,
+                          value: fmtNumber(value as number),
+                        })}
+                      </span>
                     )}
                   />
                 }
@@ -263,8 +270,8 @@ export function BICharts({ chart, channelChart, channelRevenue, isLoading }: Pro
 
       {/* ── Revenue by sales channel (per-channel stacked area) ── */}
       <ChartSection
-        title="Revenue by sales channel"
-        description="Daily revenue split across every individual sales channel"
+        title={t('charts.revenueByChannel')}
+        description={t('charts.revenueByChannelHint')}
       >
         {noChannelChannelData ? (
           <EmptyChart />
@@ -280,8 +287,8 @@ export function BICharts({ chart, channelChart, channelRevenue, isLoading }: Pro
                 ))}
               </defs>
               <CartesianGrid vertical={false} strokeDasharray="3 3" />
-              <XAxis dataKey="dateLabel" tickLine={false} axisLine={false}
-                     tickMargin={8} minTickGap={32} />
+              <XAxis dataKey="date" tickLine={false} axisLine={false}
+                     tickMargin={8} minTickGap={32} tickFormatter={v => fmtShortDate(String(v))} />
               <YAxis tickLine={false} axisLine={false} width={56}
                      tickFormatter={v => fmtMoneyCompact(v as number)} />
               <ChartTooltip
@@ -317,8 +324,8 @@ export function BICharts({ chart, channelChart, channelRevenue, isLoading }: Pro
 
       {/* ── Channel donut ── */}
       <ChartSection
-        title="Sales channel comparison"
-        description="Share of total revenue across every individual sales channel"
+        title={t('charts.channelComparison')}
+        description={t('charts.channelComparisonHint')}
       >
         {noChannelDonutData ? (
           <EmptyChart />
@@ -374,7 +381,7 @@ export function BICharts({ chart, channelChart, channelRevenue, isLoading }: Pro
                           y={(viewBox.cy as number) + 14}
                           className="fill-muted-foreground text-[11px]"
                         >
-                          Total
+                          {t('charts.total')}
                         </tspan>
                       </text>
                     );

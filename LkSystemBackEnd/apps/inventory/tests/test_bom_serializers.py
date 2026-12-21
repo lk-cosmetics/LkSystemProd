@@ -8,6 +8,7 @@ from apps.company.models import Company
 from apps.inventory.models import BillOfMaterials
 from apps.inventory.serializers import BillOfMaterialsDetailSerializer
 from apps.products.models import Product
+from apps.rbac.models import Role, UserRole
 
 
 class BillOfMaterialsSerializerTests(TestCase):
@@ -18,7 +19,11 @@ class BillOfMaterialsSerializerTests(TestCase):
             email='bom-user@example.com',
             matricule='BOM001',
             password='pass',
+            current_company=self.company,
         )
+        # The finished product must be in the user's reach (a company role).
+        role = Role.objects.create(name='BOM Manager', company=self.company, scope_type='company')
+        UserRole.objects.create(user=self.user, role=role, company=self.company)
         self.finished_product = Product.objects.create(
             brand=self.brand,
             name='Finished Perfume',

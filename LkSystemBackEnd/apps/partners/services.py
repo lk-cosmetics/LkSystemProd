@@ -17,6 +17,7 @@ Business rules for partner documents and payments.
 
 from __future__ import annotations
 
+from django.utils.translation import gettext as _
 from collections import OrderedDict
 from datetime import date as date_cls, timedelta
 from decimal import Decimal
@@ -55,7 +56,7 @@ def _dec(value, default=ZERO) -> Decimal:
     try:
         return Decimal(str(value))
     except Exception:
-        raise PartnerError(f'Invalid number: {value!r}.')
+        raise PartnerError(_('Invalid number: %(value)s.') % {'value': repr(value)})
 
 
 class PartnerDocumentService:
@@ -70,13 +71,13 @@ class PartnerDocumentService:
         if document is not None:
             document = PartnerDocument.objects.select_for_update().get(pk=document.pk)
             if document.status != PartnerDocument.Status.DRAFT:
-                raise PartnerError('Only a draft can be edited. Cancel it and create a new one instead.')
+                raise PartnerError(_('Only a draft can be edited. Cancel it and create a new one instead.'))
             company = document.company
         else:
             document = PartnerDocument(company=company, created_by=actor)
             document.doc_type = data.get('doc_type')
             if document.doc_type not in PartnerDocument.DocType.values:
-                raise PartnerError('Choose a purchase or a wholesale sale.', 'doc_type')
+                raise PartnerError(_('Choose a purchase or a wholesale sale.'), 'doc_type')
 
         defaults = PartnerSettings.get_for(company)
         if document.pk is None:
@@ -91,7 +92,7 @@ class PartnerDocumentService:
 
         channel = data.get('sales_channel', document.sales_channel)
         if channel is not None and channel.brand.company_id != company.id:
-            raise PartnerError('This warehouse belongs to another company.', 'sales_channel')
+            raise PartnerError(_('This warehouse belongs to another company.'), 'sales_channel')
         document.sales_channel = channel
 
         for field in ('partner_reference', 'notes'):
@@ -107,7 +108,7 @@ class PartnerDocumentService:
         if 'timbre' in data:
             document.timbre = money(_dec(data['timbre']))
             if document.timbre < ZERO:
-                raise PartnerError('The timbre cannot be negative.', 'timbre')
+                raise PartnerError(_('The timbre cannot be negative.'), 'timbre')
         if 'rs_rate' in data:
             document.rs_rate = None if data['rs_rate'] in (None, '') else cls._rate(data['rs_rate'], 'rs_rate')
 
@@ -125,21 +126,21 @@ class PartnerDocumentService:
     def _rate(value, field) -> Decimal:
         rate = _dec(value)
         if rate < ZERO or rate > Decimal('100'):
-            raise PartnerError('A rate must be between 0 and 100 %.', field)
+            raise PartnerError(_('A rate must be between 0 and 100 %.'), field)
         return rate
 
     @staticmethod
     def _check_partner(partner, company, doc_type):
         if partner is None:
-            raise PartnerError('Choose a partner.', 'partner')
+            raise PartnerError(_('Choose a partner.'), 'partner')
         if partner.company_id != company.id:
-            raise PartnerError('This partner belongs to another company.', 'partner')
+            raise PartnerError(_('This partner belongs to another company.'), 'partner')
         if not partner.is_active:
-            raise PartnerError('This partner is deactivated.', 'partner')
+            raise PartnerError(_('This partner is deactivated.'), 'partner')
         if doc_type == PartnerDocument.DocType.PURCHASE and not partner.is_supplier:
-            raise PartnerError('This partner is not a supplier.', 'partner')
+            raise PartnerError(_('This partner is not a supplier.'), 'partner')
         if doc_type == PartnerDocument.DocType.SALE and not partner.is_customer:
-            raise PartnerError('This partner is not a wholesale customer.', 'partner')
+            raise PartnerError(_('This partner is not a wholesale customer.'), 'partner')
 
     @classmethod
     def _build_lines(
@@ -149,11 +150,12 @@ class PartnerDocumentService:
         for index, raw in enumerate(lines or []):
             product = raw.get('product')
             if product is not None and getattr(product.brand, 'company_id', None) != company.id:
-                raise PartnerError(f'Line {index + 1}: this product belongs to another company.', 'lines')
+                raise PartnerError(_('Line %(line)s: this product belongs to another company.') % {'line': index + 1}, 'lines')
             if product is not None and product.product_type == 'pack':
                 # A pack's stock is computed from its items, never stored.
                 raise PartnerError(
-                    f'Line {index + 1}: {product.name} is a pack. Add the products it contains instead.',
+                    _('Line %(line)s: %(product)s is a pack. Add the products it contains instead.')
+                    % {'line': index + 1, 'product': product.name},
                     'lines',
                 )
             try:
@@ -161,13 +163,13 @@ class PartnerDocumentService:
             except (TypeError, ValueError):
                 quantity = 0
             if quantity < 1:
-                raise PartnerError(f'Line {index + 1}: the quantity must be at least 1.', 'lines')
+                raise PartnerError(_('Line %(line)s: the quantity must be at least 1.') % {'line': index + 1}, 'lines')
             price = money(_dec(raw.get('unit_price_ht')))
             if price < ZERO:
-                raise PartnerError(f'Line {index + 1}: the price cannot be negative.', 'lines')
+                raise PartnerError(_('Line %(line)s: the price cannot be negative.') % {'line': index + 1}, 'lines')
             description = (raw.get('description') or '').strip() or (product.name if product else '')
             if not description:
-                raise PartnerError(f'Line {index + 1}: choose a product or write a description.', 'lines')
+                raise PartnerError(_('Line %(line)s: choose a product or write a description.') % {'line': index + 1}, 'lines')
             built.append(PartnerDocumentLine(
                 product=product,
                 description=description[:255],
@@ -223,12 +225,12 @@ class PartnerDocumentService:
     def validate(cls, document: PartnerDocument, *, actor) -> PartnerDocument:
         document = PartnerDocument.objects.select_for_update().select_related('partner').get(pk=document.pk)
         if document.status != PartnerDocument.Status.DRAFT:
-            raise PartnerError('This document is already validated or cancelled.')
+            raise PartnerError(_('This document is already validated or cancelled.'))
         lines = list(document.lines.select_related('product'))
         if not lines:
-            raise PartnerError('Add at least one line before validating.', 'lines')
+            raise PartnerError(_('Add at least one line before validating.'), 'lines')
         if any(line.product_id for line in lines) and document.sales_channel_id is None:
-            raise PartnerError('Choose the warehouse whose stock this document moves.', 'sales_channel')
+            raise PartnerError(_('Choose the warehouse whose stock this document moves.'), 'sales_channel')
         cls._check_partner(document.partner, document.company, document.doc_type)
 
         # Totals again from the stored lines: the partner's retenue rate may
@@ -239,10 +241,12 @@ class PartnerDocumentService:
         document.number = cls._next_number(document)
         if document.doc_type == PartnerDocument.DocType.PURCHASE:
             cls._move_stock(document, lines, stock_in=True, movement='PURCHASE', actor=actor,
-                            note=f'Purchase {document.number} from {document.partner.name}')
+                            note=_('Purchase %(number)s from %(partner)s')
+                            % {'number': document.number, 'partner': document.partner.name})
         else:
             cls._move_stock(document, lines, stock_in=False, movement='SALE', actor=actor,
-                            note=f'Wholesale sale {document.number} to {document.partner.name}')
+                            note=_('Wholesale sale %(number)s to %(partner)s')
+                            % {'number': document.number, 'partner': document.partner.name})
         document.status = PartnerDocument.Status.VALIDATED
         document.validated_by = actor
         document.validated_at = timezone.now()
@@ -254,18 +258,18 @@ class PartnerDocumentService:
     def cancel(cls, document: PartnerDocument, *, actor, reason: str = '') -> PartnerDocument:
         document = PartnerDocument.objects.select_for_update().select_related('partner').get(pk=document.pk)
         if document.status == PartnerDocument.Status.CANCELLED:
-            raise PartnerError('This document is already cancelled.')
+            raise PartnerError(_('This document is already cancelled.'))
         if document.status == PartnerDocument.Status.VALIDATED:
             if document.payments.filter(status=PartnerPayment.Status.VALID).exists():
-                raise PartnerError('This document still has payments. Cancel its payments first.')
+                raise PartnerError(_('This document still has payments. Cancel its payments first.'))
             if not document.is_opening:
                 lines = list(document.lines.select_related('product'))
                 if document.doc_type == PartnerDocument.DocType.PURCHASE:
                     cls._move_stock(document, lines, stock_in=False, movement='RETURN_OUT', actor=actor,
-                                    note=f'Purchase {document.number} cancelled')
+                                    note=_('Purchase %(number)s cancelled') % {'number': document.number})
                 else:
                     cls._move_stock(document, lines, stock_in=True, movement='RETURN_IN', actor=actor,
-                                    note=f'Wholesale sale {document.number} cancelled')
+                                    note=_('Wholesale sale %(number)s cancelled') % {'number': document.number})
         document.status = PartnerDocument.Status.CANCELLED
         document.cancel_reason = (reason or '').strip()
         document.cancelled_by = actor
@@ -280,9 +284,9 @@ class PartnerDocumentService:
         with no lines, tax or stock, that payments can then settle."""
         amount = money(_dec(amount))
         if amount <= ZERO:
-            raise PartnerError('The amount must be greater than zero.', 'amount')
+            raise PartnerError(_('The amount must be greater than zero.'), 'amount')
         if doc_type not in PartnerDocument.DocType.values:
-            raise PartnerError('Choose what we owe (purchase) or what they owe (sale).', 'doc_type')
+            raise PartnerError(_('Choose what we owe (purchase) or what they owe (sale).'), 'doc_type')
         cls._check_partner(partner, partner.company, doc_type)
         document = PartnerDocument(
             company=partner.company, partner=partner, doc_type=doc_type, is_opening=True,
@@ -340,10 +344,13 @@ class PartnerDocumentService:
                 row = rows.get(product_id)
                 available = row.available_quantity if row else 0
                 if available < entry['quantity']:
-                    short.append(f"{entry['product'].name}: {available} available, {entry['quantity']} needed")
+                    short.append(_('%(product)s: %(available)s available, %(needed)s needed') % {
+                        'product': entry['product'].name, 'available': available, 'needed': entry['quantity'],
+                    })
             if short:
                 raise PartnerError(
-                    'Not enough stock in ' + document.sales_channel.name + ': ' + '; '.join(short) + '.',
+                    _('Not enough stock in %(warehouse)s: %(details)s.')
+                    % {'warehouse': document.sales_channel.name, 'details': '; '.join(short)},
                     'lines',
                 )
 
@@ -378,16 +385,16 @@ class PartnerPaymentService:
     def record(cls, document: PartnerDocument, *, data: dict, actor) -> PartnerPayment:
         document = PartnerDocument.objects.select_for_update().get(pk=document.pk)
         if document.status != PartnerDocument.Status.VALIDATED:
-            raise PartnerError('Only a validated document can be paid.', 'document')
+            raise PartnerError(_('Only a validated document can be paid.'), 'document')
         amount = money(_dec(data.get('amount')))
         if amount <= ZERO:
-            raise PartnerError('The amount must be greater than zero.', 'amount')
+            raise PartnerError(_('The amount must be greater than zero.'), 'amount')
         remaining = document.net_to_pay - document.amount_paid
         if amount > remaining:
-            raise PartnerError(f'Only {remaining} DT is left to pay on {document.number}.', 'amount')
+            raise PartnerError(_('Only %(remaining)s DT is left to pay on %(number)s.') % {'remaining': remaining, 'number': document.number}, 'amount')
         method = data.get('method')
         if method not in PartnerPayment.Method.values:
-            raise PartnerError('Choose a payment method.', 'method')
+            raise PartnerError(_('Choose a payment method.'), 'method')
         on_date = data.get('date') or _today()
         due_date = data.get('due_date')
         if method in (PartnerPayment.Method.CHEQUE, PartnerPayment.Method.TRAITE) and not due_date:
@@ -407,7 +414,7 @@ class PartnerPaymentService:
         document = PartnerDocument.objects.select_for_update().get(pk=payment.document_id)
         payment = PartnerPayment.objects.select_for_update().get(pk=payment.pk)
         if payment.status == PartnerPayment.Status.CANCELLED:
-            raise PartnerError('This payment is already cancelled.')
+            raise PartnerError(_('This payment is already cancelled.'))
         payment.status = PartnerPayment.Status.CANCELLED
         payment.cancel_reason = (reason or '').strip()
         payment.cancelled_by = actor

@@ -8,6 +8,8 @@ CEO roles have ``view_bi_dashboard``). Tenant scoping is enforced by
 
 from __future__ import annotations
 
+from django.utils.translation import gettext as _
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -78,7 +80,7 @@ class BrandsListView(APIView):
     def get(self, request):
         user = request.user
         requested_company = _query_param(request, 'company_id')
-        company_id, _ = scope_request_to_user(user, requested_company, None)
+        company_id, _brand_id = scope_request_to_user(user, requested_company, None)
 
         qs = Brand.objects.select_related('company').order_by('name')
 
@@ -116,6 +118,10 @@ class _BaseBIView(APIView):
             _query_param(request, 'company_id'),
             _query_param(request, 'brand_id'),
         )
+        if company_id is None and not is_platform_admin(request.user):
+            # No company means "every company" to the services: only platform
+            # admins get that global view, anyone else must pick their company.
+            raise PermissionDenied(_('Select a company first.'))
         # Only honoured when period == 'custom'; ignored otherwise. ``YYYY-MM-DD``.
         start_date = _query_param(request, 'start_date')
         end_date = _query_param(request, 'end_date')

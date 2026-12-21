@@ -3,6 +3,7 @@ LkSystem Company App - Models
 Company entity representing the parent organization in the ERP.
 """
 
+from django.utils.translation import gettext_lazy as _
 from django.db import models
 from django.core.validators import RegexValidator, MinLengthValidator
 
@@ -109,7 +110,7 @@ class Company(models.Model):
         validators=[
             RegexValidator(
                 regex=r'^\d{0,20}$',
-                message='RIB must contain up to 20 digits only'
+                message=_('RIB must contain up to 20 digits only')
             )
         ]
     )

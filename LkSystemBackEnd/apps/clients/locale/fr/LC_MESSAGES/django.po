@@ -1,0 +1,41 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: LkSystem\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-20 20:51+0000\n"
+"PO-Revision-Date: 2026-12-20 22:00+0100\n"
+"Last-Translator: LK System\n"
+"Language-Team: French\n"
+"Language: fr\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+#: models.py
+msgid "Max returned orders reached."
+msgstr "Nombre maximal de commandes retournées atteint."
+
+#: models.py
+msgid "Blocked manually."
+msgstr "Bloqué manuellement."
+
+#: serializers.py
+msgid "A client with this phone already exists."
+msgstr "Un client avec ce numéro de téléphone existe déjà."
+
+#: serializers.py views.py
+msgid "A client with this email already exists."
+msgstr "Un client avec cette adresse e-mail existe déjà."
+
+#: serializers.py
+msgid "Sales channel is required to create a client from POS."
+msgstr "Le canal de vente est obligatoire pour créer un client depuis la caisse."
+
+#: serializers.py
+msgid "Sales channel must have a brand assigned. Please configure the channel in admin."
+msgstr "Le canal de vente doit être rattaché à une marque. Veuillez configurer le canal dans l'administration."
+
+#: views.py
+msgid "A client with this email or phone number already exists."
+msgstr "Un client avec cette adresse e-mail ou ce numéro de téléphone existe déjà."

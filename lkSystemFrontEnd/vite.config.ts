@@ -50,6 +50,12 @@ export default defineConfig({
       workbox: {
         // Precache the shell + all build assets → offline cold start works.
         globPatterns: ['**/*.{js,css,html,svg,woff,woff2,ico,png}'],
+        // …except the plugin-legacy bundles: a modern browser never runs them,
+        // yet they were half of the precache, and Workbox downloads it one
+        // file at a time — on 3G that kept the link busy for minutes after the
+        // first visit. Old browsers cache the legacy files they actually use
+        // through the runtime rule below instead.
+        globIgnores: ['**/node_modules/**/*', '**/*-legacy-*.js'],
         // SPA: serve the cached index.html for navigations when offline, but
         // never shadow the API / admin / media / websocket / image-proxy paths.
         navigateFallback: '/index.html',
@@ -66,6 +72,21 @@ export default defineConfig({
         skipWaiting: true,
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
         runtimeCaching: [
+          {
+            // Legacy bundles (old browsers only), kept once fetched so those
+            // devices can still reopen the screens they used while offline.
+            // Hashed file names: never stale.
+            urlPattern: ({ url, request }) =>
+              request.method === 'GET' &&
+              url.pathname.startsWith('/assets/') &&
+              url.pathname.includes('-legacy-'),
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'lk-legacy-bundles',
+              expiration: { maxEntries: 400, maxAgeSeconds: 60 * 24 * 60 * 60 },
+              cacheableResponse: { statuses: [0, 200] },
+            },
+          },
           {
             // Public customer vitrine: first successful online load is kept so
             // tablets can reopen / browse the catalogue during a network drop.
@@ -132,6 +153,12 @@ export default defineConfig({
     chunkSizeWarningLimit: 900,
     rollupOptions: {
       output: {
+        // Fold tiny side-effect-free chunks (single icons, small helpers —
+        // ~90 files under 2 KB) into the chunks that load them. Each file is
+        // one more round trip on a slow link (route changes and the
+        // one-file-at-a-time precache). Rollup only merges chunks without
+        // side effects, so execution order cannot change.
+        experimentalMinChunkSize: 10_000,
         // Only split React itself into its own long-cacheable chunk.
         // react / react-dom / scheduler are pure "sink" modules — nothing
         // else in node_modules imports them back — so this cannot create a

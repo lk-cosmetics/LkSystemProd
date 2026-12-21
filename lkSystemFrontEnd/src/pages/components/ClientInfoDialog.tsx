@@ -12,6 +12,7 @@
  * ClientDetailDialog instead — this one is intentionally view-only.
  */
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { LucideIcon } from 'lucide-react';
 import {
   Award, Calendar, Loader2, Mail, MapPin, Phone, RotateCcw,
@@ -23,6 +24,7 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
 import { Separator } from '@/components/ui/separator';
+import { formatDate } from '@/i18n/format';
 import { clientService } from '@/services/client.service';
 import type { Client } from '@/types';
 
@@ -78,6 +80,7 @@ function Row({ icon: Icon, label, value, href }: {
 }
 
 export function ClientInfoDialog({ clientId, open, onOpenChange, fallback }: Readonly<ClientInfoDialogProps>) {
+  const { t } = useTranslation(['orderDialogs', 'common']);
   const [client, setClient] = useState<Client | null>(null);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -99,7 +102,7 @@ export function ClientInfoDialog({ clientId, open, onOpenChange, fallback }: Rea
     if (!open) { setClient(null); setFailed(false); setLoading(false); }
   }, [open]);
 
-  const name = client?.full_name?.trim() || fallback?.name || fallback?.email || 'Client';
+  const name = client?.full_name?.trim() || fallback?.name || fallback?.email || t('clientInfo.fallbackName');
   const blocked = client?.is_blocked ?? fallback?.isBlocked ?? false;
   const phone = client?.phone || fallback?.phone || '';
   const email = client?.email || fallback?.email || '';
@@ -111,7 +114,7 @@ export function ClientInfoDialog({ clientId, open, onOpenChange, fallback }: Rea
         .map(s => (s || '').trim()).filter(Boolean).join(', ')
     : '';
   const memberSince = client?.created_at
-    ? new Date(client.created_at).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' })
+    ? formatDate(client.created_at, { day: '2-digit', month: 'short', year: 'numeric' })
     : '';
 
   return (
@@ -127,13 +130,13 @@ export function ClientInfoDialog({ clientId, open, onOpenChange, fallback }: Rea
               <div className="mt-1 flex flex-wrap items-center gap-1.5">
                 {client?.client_type && (
                   <Badge variant="secondary" className="text-[10px]">
-                    {client.client_type === 'COMPANY' ? 'Entreprise' : 'Particulier'}
+                    {client.client_type === 'COMPANY' ? t('clientInfo.company') : t('clientInfo.individual')}
                   </Badge>
                 )}
                 {client?.source && <Badge variant="outline" className="text-[10px]">{client.source}</Badge>}
                 {blocked && (
                   <Badge variant="destructive" className="gap-1 text-[10px]">
-                    <ShieldAlert className="size-3" /> Bloqué
+                    <ShieldAlert className="size-3" /> {t('customer.blocked')}
                   </Badge>
                 )}
               </div>
@@ -145,34 +148,34 @@ export function ClientInfoDialog({ clientId, open, onOpenChange, fallback }: Rea
           {blocked && (
             <div className="mb-4 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700">
               <ShieldAlert className="mt-0.5 size-4 shrink-0" />
-              <span>Client bloqué — {returns} retour{returns === 1 ? '' : 's'} enregistré{returns === 1 ? '' : 's'}.</span>
+              <span>{t('clientInfo.blockedReturns', { count: returns })}</span>
             </div>
           )}
 
           <div className="grid grid-cols-3 gap-2">
-            <Stat icon={Award} label="Points" value={points} tone="indigo" />
-            <Stat icon={ShoppingBag} label="Commandes" value={ordersCount ?? '—'} />
-            <Stat icon={RotateCcw} label="Retours" value={returns} tone={returns > 0 ? 'red' : undefined} />
+            <Stat icon={Award} label={t('customer.statPoints')} value={points} tone="indigo" />
+            <Stat icon={ShoppingBag} label={t('customer.statOrders')} value={ordersCount ?? '—'} />
+            <Stat icon={RotateCcw} label={t('customer.statReturns')} value={returns} tone={returns > 0 ? 'red' : undefined} />
           </div>
 
           <Separator className="my-4" />
 
           <div className="space-y-3">
-            <Row icon={Phone} label="Téléphone" value={phone || '—'} href={phone ? `tel:${phone}` : undefined} />
-            <Row icon={Mail} label="Email" value={email || '—'} href={email ? `mailto:${email}` : undefined} />
-            <Row icon={MapPin} label="Adresse" value={address || '—'} />
-            {client?.sales_channel_name && <Row icon={Store} label="Canal d'origine" value={client.sales_channel_name} />}
-            {memberSince && <Row icon={Calendar} label="Client depuis" value={memberSince} />}
+            <Row icon={Phone} label={t('common:fields.phone')} value={phone || '—'} href={phone ? `tel:${phone}` : undefined} />
+            <Row icon={Mail} label={t('common:fields.email')} value={email || '—'} href={email ? `mailto:${email}` : undefined} />
+            <Row icon={MapPin} label={t('common:fields.address')} value={address || '—'} />
+            {client?.sales_channel_name && <Row icon={Store} label={t('clientInfo.originChannel')} value={client.sales_channel_name} />}
+            {memberSince && <Row icon={Calendar} label={t('clientInfo.clientSince')} value={memberSince} />}
           </div>
 
           {loading && !client && (
             <p className="mt-4 flex items-center gap-2 text-xs text-muted-foreground">
-              <Loader2 className="size-3.5 animate-spin" /> Chargement des détails…
+              <Loader2 className="size-3.5 animate-spin" /> {t('clientInfo.loadingDetails')}
             </p>
           )}
           {failed && !client && (
             <p className="mt-4 text-xs text-amber-600">
-              Détails complets indisponibles — informations limitées affichées.
+              {t('clientInfo.limitedInfo')}
             </p>
           )}
         </div>

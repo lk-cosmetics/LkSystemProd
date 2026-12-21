@@ -3,6 +3,7 @@ LkSystem Sales Channels App - Models
 SalesChannel entity for managing different sales points.
 """
 
+from django.utils.translation import gettext_lazy as _, pgettext_lazy
 import secrets
 from django.db import models
 
@@ -15,9 +16,9 @@ class SalesChannel(models.Model):
     """
     
     class ChannelType(models.TextChoices):
-        WOOCOMMERCE = 'WOOCOMMERCE', 'WooCommerce'
-        POS = 'POS', 'Point of Sale'
-        WEB = 'WEB', 'Web'
+        WOOCOMMERCE = 'WOOCOMMERCE', pgettext_lazy('channel type', 'WooCommerce')
+        POS = 'POS', pgettext_lazy('channel type', 'Point of Sale')
+        WEB = 'WEB', pgettext_lazy('channel type', 'Web')
 
     class StoreType(models.TextChoices):
         """Physical store type when a channel represents a location."""
@@ -199,8 +200,8 @@ class CashSession(models.Model):
     """
 
     class Status(models.TextChoices):
-        OPEN = "OPEN", "Open"
-        CLOSED = "CLOSED", "Closed"
+        OPEN = "OPEN", pgettext_lazy("cash session", "Open")
+        CLOSED = "CLOSED", pgettext_lazy("cash session", "Closed")
 
     company = models.ForeignKey(
         "company.Company",
@@ -292,19 +293,21 @@ class CashSession(models.Model):
 # Sub-categories, scoped by movement type. ``OTHER`` is shared. The model keeps
 # ``category`` as a plain CharField (valid values depend on ``movement_type``),
 # so validation + display labels live in code rather than a single DB enum.
+# The labels are translated lazily: the historic English text (kept as the
+# msgid) is bilingual, the French catalogue shows the French half only.
 EXPENSE_CATEGORIES: dict[str, str] = {
-    "SUPPLIES":    "Supplies / Fournitures",
-    "UTILITY":     "Utility / Facture",
-    "TRANSPORT":   "Transport / Livraison",
-    "SALARY":      "Salary / Salaire",
-    "MAINTENANCE": "Maintenance / Réparation",
-    "REFUND":      "Refund / Remboursement client",
-    "OTHER":       "Other / Autre",
+    "SUPPLIES":    _("Supplies / Fournitures"),
+    "UTILITY":     _("Utility / Facture"),
+    "TRANSPORT":   _("Transport / Livraison"),
+    "SALARY":      _("Salary / Salaire"),
+    "MAINTENANCE": _("Maintenance / Réparation"),
+    "REFUND":      _("Refund / Remboursement client"),
+    "OTHER":       _("Other / Autre"),
 }
 DEPOSIT_CATEGORIES: dict[str, str] = {
-    "OPENING": "Opening float / Fond de caisse",
-    "TOP_UP":  "Cash added / Alimentation",
-    "OTHER":   "Other / Autre",
+    "OPENING": _("Opening float / Fond de caisse"),
+    "TOP_UP":  _("Cash added / Alimentation"),
+    "OTHER":   _("Other / Autre"),
 }
 CATEGORY_LABELS: dict[str, str] = {**EXPENSE_CATEGORIES, **DEPOSIT_CATEGORIES}
 
@@ -395,4 +398,4 @@ class CashMovement(models.Model):
 
     @property
     def category_display(self) -> str:
-        return CATEGORY_LABELS.get(self.category, self.category)
+        return str(CATEGORY_LABELS.get(self.category, self.category))

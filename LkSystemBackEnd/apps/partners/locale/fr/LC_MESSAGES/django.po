@@ -1,0 +1,264 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: LkSystem\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-20 20:51+0000\n"
+"PO-Revision-Date: 2026-12-20 22:00+0100\n"
+"Last-Translator: LK System\n"
+"Language-Team: French\n"
+"Language: fr\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+#: attachments.py
+msgid "Only JPEG, PNG, WebP images or PDF files are accepted."
+msgstr "Seuls les images JPEG, PNG, WebP et les fichiers PDF sont acceptés."
+
+#: attachments.py
+msgid "Choose a file to upload."
+msgstr "Choisissez un fichier à envoyer."
+
+#: attachments.py
+msgid "A PDF must be 10 MB or less."
+msgstr "Un PDF ne doit pas dépasser 10 Mo."
+
+#: attachments.py
+msgid "An image must be 15 MB or less."
+msgstr "Une image ne doit pas dépasser 15 Mo."
+
+#: attachments.py
+#, python-format
+msgid "At most %(count)s files can be attached here. Delete one first."
+msgstr "Vous pouvez joindre au maximum %(count)s fichiers ici. Supprimez-en un d'abord."
+
+#: attachments.py
+msgid "This image has too many pixels. Send a smaller photo or a PDF."
+msgstr "Cette image est trop grande. Envoyez une photo plus petite ou un PDF."
+
+#: models.py
+msgctxt "partner document"
+msgid "Purchase"
+msgstr "Achat"
+
+#: models.py
+msgctxt "partner document"
+msgid "Wholesale sale"
+msgstr "Vente en gros"
+
+#: models.py
+msgctxt "payment method"
+msgid "Cash"
+msgstr "Espèces"
+
+#: models.py
+msgctxt "payment method"
+msgid "Cheque"
+msgstr "Chèque"
+
+#: models.py
+msgctxt "payment method"
+msgid "Bank transfer"
+msgstr "Virement bancaire"
+
+#: models.py
+msgctxt "payment method"
+msgid "Traite (bill of exchange)"
+msgstr "Traite"
+
+#: models.py
+msgctxt "payment method"
+msgid "Card"
+msgstr "Carte bancaire"
+
+#: models.py
+msgctxt "payment method"
+msgid "Other"
+msgstr "Autre"
+
+#: serializers.py services.py
+msgid "A rate must be between 0 and 100 %."
+msgstr "Un taux doit être compris entre 0 et 100 %."
+
+#: serializers.py
+msgid "This brand belongs to another company."
+msgstr "Cette marque appartient à une autre société."
+
+#: serializers.py
+msgid "A partner with this name already exists."
+msgstr "Un partenaire avec ce nom existe déjà."
+
+#: services.py
+#, python-format
+msgid "Invalid number: %(value)s."
+msgstr "Nombre invalide : %(value)s."
+
+#: services.py
+msgid "Only a draft can be edited. Cancel it and create a new one instead."
+msgstr "Seul un brouillon peut être modifié. Annulez ce document et créez-en un nouveau."
+
+#: services.py views.py
+msgid "Choose a purchase or a wholesale sale."
+msgstr "Choisissez un achat ou une vente en gros."
+
+#: services.py
+msgid "This warehouse belongs to another company."
+msgstr "Cet entrepôt appartient à une autre société."
+
+#: services.py
+msgid "The timbre cannot be negative."
+msgstr "Le timbre fiscal ne peut pas être négatif."
+
+#: services.py
+msgid "Choose a partner."
+msgstr "Choisissez un partenaire."
+
+#: services.py
+msgid "This partner belongs to another company."
+msgstr "Ce partenaire appartient à une autre société."
+
+#: services.py
+msgid "This partner is deactivated."
+msgstr "Ce partenaire est désactivé."
+
+#: services.py
+msgid "This partner is not a supplier."
+msgstr "Ce partenaire n'est pas un fournisseur."
+
+#: services.py
+msgid "This partner is not a wholesale customer."
+msgstr "Ce partenaire n'est pas un client de vente en gros."
+
+#: services.py
+#, python-format
+msgid "Line %(line)s: this product belongs to another company."
+msgstr "Ligne %(line)s : ce produit appartient à une autre société."
+
+#: services.py
+#, python-format
+msgid "Line %(line)s: %(product)s is a pack. Add the products it contains instead."
+msgstr "Ligne %(line)s : %(product)s est un pack. Ajoutez plutôt les produits qu'il contient."
+
+#: services.py
+#, python-format
+msgid "Line %(line)s: the quantity must be at least 1."
+msgstr "Ligne %(line)s : la quantité doit être d'au moins 1."
+
+#: services.py
+#, python-format
+msgid "Line %(line)s: the price cannot be negative."
+msgstr "Ligne %(line)s : le prix ne peut pas être négatif."
+
+#: services.py
+#, python-format
+msgid "Line %(line)s: choose a product or write a description."
+msgstr "Ligne %(line)s : choisissez un produit ou saisissez une description."
+
+#: services.py
+msgid "This document is already validated or cancelled."
+msgstr "Ce document est déjà validé ou annulé."
+
+#: services.py
+msgid "Add at least one line before validating."
+msgstr "Ajoutez au moins une ligne avant de valider."
+
+#: services.py
+msgid "Choose the warehouse whose stock this document moves."
+msgstr "Choisissez l'entrepôt dont ce document fait bouger le stock."
+
+#: services.py
+#, python-format
+msgid "Purchase %(number)s from %(partner)s"
+msgstr "Achat %(number)s auprès de %(partner)s"
+
+#: services.py
+#, python-format
+msgid "Wholesale sale %(number)s to %(partner)s"
+msgstr "Vente en gros %(number)s à %(partner)s"
+
+#: services.py
+msgid "This document is already cancelled."
+msgstr "Ce document est déjà annulé."
+
+#: services.py
+msgid "This document still has payments. Cancel its payments first."
+msgstr "Ce document a encore des paiements. Annulez d'abord ses paiements."
+
+#: services.py
+#, python-format
+msgid "Purchase %(number)s cancelled"
+msgstr "Achat %(number)s annulé"
+
+#: services.py
+#, python-format
+msgid "Wholesale sale %(number)s cancelled"
+msgstr "Vente en gros %(number)s annulée"
+
+#: services.py
+msgid "The amount must be greater than zero."
+msgstr "Le montant doit être supérieur à zéro."
+
+#: services.py
+msgid "Choose what we owe (purchase) or what they owe (sale)."
+msgstr "Choisissez ce que nous devons (achat) ou ce qu'il nous doit (vente)."
+
+#: services.py
+#, python-format
+msgid "%(product)s: %(available)s available, %(needed)s needed"
+msgstr "%(product)s : %(available)s disponible(s), %(needed)s nécessaire(s)"
+
+#: services.py
+#, python-format
+msgid "Not enough stock in %(warehouse)s: %(details)s."
+msgstr "Stock insuffisant dans %(warehouse)s : %(details)s."
+
+#: services.py
+msgid "Only a validated document can be paid."
+msgstr "Seul un document validé peut être payé."
+
+#: services.py
+#, python-format
+msgid "Only %(remaining)s DT is left to pay on %(number)s."
+msgstr "Il ne reste que %(remaining)s DT à payer sur %(number)s."
+
+#: services.py
+msgid "Choose a payment method."
+msgstr "Choisissez un mode de paiement."
+
+#: services.py
+msgid "This payment is already cancelled."
+msgstr "Ce paiement est déjà annulé."
+
+#: views.py
+#, python-format
+msgid "Invalid date: %(value)s. Use YYYY-MM-DD."
+msgstr "Date invalide : %(value)s. Utilisez le format AAAA-MM-JJ."
+
+#: views.py
+msgid "Select a company workspace first."
+msgstr "Sélectionnez d'abord l'espace de travail d'une société."
+
+#: views.py
+msgid "You do not have permission to perform this action."
+msgstr "Vous n'avez pas la permission d'effectuer cette action."
+
+#: views.py
+msgid "This partner has documents. Deactivate it instead of deleting it."
+msgstr "Ce partenaire a des documents. Désactivez-le au lieu de le supprimer."
+
+#: views.py
+msgid "This warehouse is outside your scope."
+msgstr "Cet entrepôt est en dehors de votre périmètre."
+
+#: views.py
+msgid "Only a draft can be deleted. Cancel a validated document instead."
+msgstr "Seul un brouillon peut être supprimé. Annulez plutôt un document validé."
+
+#: views.py
+msgid "Document not found."
+msgstr "Document introuvable."
+
+#: views.py
+msgid "This file is missing on the server."
+msgstr "Ce fichier est introuvable sur le serveur."

@@ -1,0 +1,958 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: LkSystem\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-20 23:07+0000\n"
+"PO-Revision-Date: 2026-12-20 22:00+0100\n"
+"Last-Translator: LK System\n"
+"Language-Team: French\n"
+"Language: fr\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+#: api/serializers.py
+msgid "System roles cannot be renamed."
+msgstr "Les rôles système ne peuvent pas être renommés."
+
+#: api/serializers.py api/views.py
+msgid "User not found."
+msgstr "Utilisateur introuvable."
+
+#: api/serializers.py
+msgid "Role not found."
+msgstr "Rôle introuvable."
+
+#: api/serializers.py
+msgid "Provide at most one scope: company_id, brand_id, or sales_channel_id."
+msgstr ""
+"Indiquez au plus un périmètre : company_id, brand_id ou sales_channel_id."
+
+#: api/serializers.py
+msgid "Assignment not found."
+msgstr "Attribution introuvable."
+
+#: api/views.py
+msgid "You must belong to a company to manage roles."
+msgstr "Vous devez appartenir à une société pour gérer les rôles."
+
+#: api/views.py
+msgid ""
+"You can't remove the 'Edit Roles' capability from a role you're assigned to "
+"— it would lock you out of Role Management. Ask a platform administrator if "
+"you need this changed."
+msgstr ""
+"Vous ne pouvez pas retirer la permission « Modifier les rôles » d'un rôle "
+"qui vous est attribué : vous perdriez l'accès à la gestion des rôles. "
+"Demandez à un administrateur de la plateforme si ce changement est "
+"nécessaire."
+
+#: api/views.py
+msgid ""
+"You can't hide the Roles page from a role you're assigned to — you'd lose "
+"access to Role Management."
+msgstr ""
+"Vous ne pouvez pas masquer la page Rôles pour un rôle qui vous est "
+"attribué : vous perdriez l'accès à la gestion des rôles."
+
+#: api/views.py
+msgid "Global default roles can only be edited by a platform administrator."
+msgstr ""
+"Les rôles par défaut globaux ne peuvent être modifiés que par un "
+"administrateur de la plateforme."
+
+#: api/views.py
+msgid "You can only edit roles owned by your company."
+msgstr "Vous ne pouvez modifier que les rôles de votre société."
+
+#: api/views.py
+msgid "System roles cannot be deleted."
+msgstr "Les rôles système ne peuvent pas être supprimés."
+
+#: api/views.py
+msgid "You can only delete roles owned by your company."
+msgstr "Vous ne pouvez supprimer que les rôles de votre société."
+
+#: api/views.py
+msgid "You do not have permission to manage role assignments."
+msgstr "Vous n'avez pas la permission de gérer les attributions de rôles."
+
+#: api/views.py
+msgid "You can only manage users that belong to your own company."
+msgstr "Vous ne pouvez gérer que les utilisateurs de votre propre société."
+
+#: api/views.py
+msgid "Only a platform administrator can assign platform roles."
+msgstr ""
+"Seul un administrateur de la plateforme peut attribuer des rôles de "
+"plateforme."
+
+#: api/views.py
+msgid "You must belong to a company to assign roles."
+msgstr "Vous devez appartenir à une société pour attribuer des rôles."
+
+#: api/views.py
+msgid "You can only assign roles that belong to your company."
+msgstr "Vous ne pouvez attribuer que des rôles appartenant à votre société."
+
+#: api/views.py
+msgid "Scope company is outside your company."
+msgstr "La société du périmètre est en dehors de votre société."
+
+#: api/views.py
+msgid "Scope brand is outside your company."
+msgstr "La marque du périmètre est en dehors de votre société."
+
+#: api/views.py
+msgid "Scope channel is outside your company."
+msgstr "Le canal du périmètre est en dehors de votre société."
+
+#: api/views.py
+msgid "This role is already assigned at this scope."
+msgstr "Ce rôle est déjà attribué sur ce périmètre."
+
+#: api/views.py
+msgid "You cannot revoke a platform-level assignment."
+msgstr "Vous ne pouvez pas retirer une attribution de niveau plateforme."
+
+#: api/views.py
+msgid "User or role not found."
+msgstr "Utilisateur ou rôle introuvable."
+
+#: api/views.py
+msgid "You cannot change a platform administrator's role."
+msgstr ""
+"Vous ne pouvez pas changer le rôle d'un administrateur de la plateforme."
+
+#: api/views.py
+msgid "You cannot change the role of a user whose permissions exceed your own."
+msgstr ""
+"Vous ne pouvez pas changer le rôle d'un utilisateur qui a plus de "
+"permissions que vous."
+
+#: api/views.py
+#, python-format
+msgid "%(role)s is brand-scoped — give the user brand access first."
+msgstr ""
+"Le rôle %(role)s est lié à une marque : donnez d'abord à l'utilisateur "
+"l'accès à une marque."
+
+#: api/views.py
+#, python-format
+msgid ""
+"%(role)s works at a single sales point — assign the user a sales point first."
+msgstr ""
+"Le rôle %(role)s travaille sur un seul point de vente : attribuez d'abord un "
+"point de vente à l'utilisateur."
+
+#: api/views.py
+msgid "Role updated."
+msgstr "Rôle mis à jour."
+
+#: constants.py
+msgid "View Dashboard"
+msgstr "Voir le tableau de bord"
+
+#: constants.py
+msgid "Access the main dashboard and summary widgets"
+msgstr "Accéder au tableau de bord principal et à ses indicateurs"
+
+#: constants.py
+msgid "View BI Dashboard"
+msgstr "Voir le tableau de bord BI"
+
+#: constants.py
+msgid "Access the executive Business Intelligence dashboard"
+msgstr "Accéder au tableau de bord décisionnel (BI) de la direction"
+
+#: constants.py
+msgid "View Company"
+msgstr "Voir la société"
+
+#: constants.py
+msgid "View company details"
+msgstr "Voir les informations de la société"
+
+#: constants.py
+msgid "Create Company"
+msgstr "Créer une société"
+
+#: constants.py
+msgid "Create new companies"
+msgstr "Créer de nouvelles sociétés"
+
+#: constants.py
+msgid "Edit Company"
+msgstr "Modifier la société"
+
+#: constants.py
+msgid "Update company details"
+msgstr "Modifier les informations de la société"
+
+#: constants.py
+msgid "Delete Company"
+msgstr "Supprimer une société"
+
+#: constants.py
+msgid "Delete companies"
+msgstr "Supprimer des sociétés"
+
+#: constants.py
+msgid "View Brands"
+msgstr "Voir les marques"
+
+#: constants.py
+msgid "View brand list and details"
+msgstr "Voir la liste et le détail des marques"
+
+#: constants.py
+msgid "Create Brands"
+msgstr "Créer des marques"
+
+#: constants.py
+msgid "Create new brands"
+msgstr "Créer de nouvelles marques"
+
+#: constants.py
+msgid "Edit Brands"
+msgstr "Modifier les marques"
+
+#: constants.py
+msgid "Update brand details"
+msgstr "Modifier les informations des marques"
+
+#: constants.py
+msgid "Delete Brands"
+msgstr "Supprimer des marques"
+
+#: constants.py
+msgid "Delete brands"
+msgstr "Supprimer des marques"
+
+#: constants.py
+msgid "Switch Brands"
+msgstr "Changer de marque"
+
+#: constants.py
+msgid "Switch between multiple brands in the UI"
+msgstr "Passer d'une marque à l'autre dans l'application"
+
+#: constants.py
+msgid "View Sales Channels"
+msgstr "Voir les canaux de vente"
+
+#: constants.py
+msgid "View sales channel list and details"
+msgstr "Voir la liste et le détail des canaux de vente"
+
+#: constants.py
+msgid "Create Sales Channels"
+msgstr "Créer des canaux de vente"
+
+#: constants.py
+msgid "Create new sales channels"
+msgstr "Créer de nouveaux canaux de vente"
+
+#: constants.py
+msgid "Edit Sales Channels"
+msgstr "Modifier les canaux de vente"
+
+#: constants.py
+msgid "Update sales channel details"
+msgstr "Modifier les informations des canaux de vente"
+
+#: constants.py
+msgid "Delete Sales Channels"
+msgstr "Supprimer des canaux de vente"
+
+#: constants.py
+msgid "Delete sales channels"
+msgstr "Supprimer des canaux de vente"
+
+#: constants.py
+msgid "View Products"
+msgstr "Voir les produits"
+
+#: constants.py
+msgid "View product list and details"
+msgstr "Voir la liste et le détail des produits"
+
+#: constants.py
+msgid "Create Products"
+msgstr "Créer des produits"
+
+#: constants.py
+msgid "Create new products"
+msgstr "Créer de nouveaux produits"
+
+#: constants.py
+msgid "Edit Products"
+msgstr "Modifier les produits"
+
+#: constants.py
+msgid "Update product details"
+msgstr "Modifier les informations des produits"
+
+#: constants.py
+msgid "Delete Products"
+msgstr "Supprimer des produits"
+
+#: constants.py
+msgid "Delete products"
+msgstr "Supprimer des produits"
+
+#: constants.py
+msgid "View Categories"
+msgstr "Voir les catégories"
+
+#: constants.py
+msgid "View category list and hierarchy"
+msgstr "Voir la liste et l'arborescence des catégories"
+
+#: constants.py
+msgid "Create Categories"
+msgstr "Créer des catégories"
+
+#: constants.py
+msgid "Create new categories"
+msgstr "Créer de nouvelles catégories"
+
+#: constants.py
+msgid "Edit Categories"
+msgstr "Modifier les catégories"
+
+#: constants.py
+msgid "Update category details"
+msgstr "Modifier les informations des catégories"
+
+#: constants.py
+msgid "Delete Categories"
+msgstr "Supprimer des catégories"
+
+#: constants.py
+msgid "Delete categories"
+msgstr "Supprimer des catégories"
+
+#: constants.py
+msgid "View Inventory"
+msgstr "Voir le stock"
+
+#: constants.py
+msgid "View stock levels and movements"
+msgstr "Voir les niveaux et les mouvements de stock"
+
+#: constants.py
+msgid "Create Inventory"
+msgstr "Créer des entrées de stock"
+
+#: constants.py
+msgid "Create stock entries and transfers"
+msgstr "Créer des entrées et des transferts de stock"
+
+#: constants.py
+msgid "Edit Inventory"
+msgstr "Modifier le stock"
+
+#: constants.py
+msgid "Adjust stock levels and update movements"
+msgstr "Ajuster les niveaux de stock et modifier les mouvements"
+
+#: constants.py
+msgid "Delete Inventory"
+msgstr "Supprimer des entrées de stock"
+
+#: constants.py
+msgid "Delete stock entries"
+msgstr "Supprimer des entrées de stock"
+
+#: constants.py
+msgid "View Manufacturing"
+msgstr "Voir la fabrication"
+
+#: constants.py
+msgid "View bills of materials and production batches"
+msgstr "Voir les nomenclatures et les lots de production"
+
+#: constants.py
+msgid "Create Manufacturing"
+msgstr "Créer des fabrications"
+
+#: constants.py
+msgid "Create BOMs and start production batches"
+msgstr "Créer des nomenclatures et lancer des lots de production"
+
+#: constants.py
+msgid "Edit Manufacturing"
+msgstr "Modifier la fabrication"
+
+#: constants.py
+msgid "Update BOMs and production batches"
+msgstr "Modifier les nomenclatures et les lots de production"
+
+#: constants.py
+msgid "Delete Manufacturing"
+msgstr "Supprimer des fabrications"
+
+#: constants.py
+msgid "Cancel batches or delete BOMs"
+msgstr "Annuler des lots ou supprimer des nomenclatures"
+
+#: constants.py
+msgid "Send to Factory"
+msgstr "Envoyer à l'usine"
+
+#: constants.py
+msgid "Send components to the factory for production"
+msgstr "Envoyer des composants à l'usine pour la production"
+
+#: constants.py
+msgid "Receive from Factory"
+msgstr "Réceptionner de l'usine"
+
+#: constants.py
+msgid "Receive finished goods back from the factory"
+msgstr "Réceptionner les produits finis en retour de l'usine"
+
+#: constants.py
+msgid "View Orders"
+msgstr "Voir les commandes"
+
+#: constants.py
+msgid "View order list and details"
+msgstr "Voir la liste et le détail des commandes"
+
+#: constants.py
+msgid "Create Orders"
+msgstr "Créer des commandes"
+
+#: constants.py
+msgid "Create new orders (POS, manual)"
+msgstr "Créer de nouvelles commandes (caisse, saisie manuelle)"
+
+#: constants.py
+msgid "Edit Orders"
+msgstr "Modifier les commandes"
+
+#: constants.py
+msgid "Update order status and details"
+msgstr "Modifier le statut et les informations des commandes"
+
+#: constants.py
+msgid "Delete Orders"
+msgstr "Supprimer des commandes"
+
+#: constants.py
+msgid "Cancel or delete orders"
+msgstr "Annuler ou supprimer des commandes"
+
+#: constants.py
+msgid "Import Orders"
+msgstr "Importer des commandes"
+
+#: constants.py
+msgid "Import and sync orders from WooCommerce"
+msgstr "Importer et synchroniser les commandes depuis WooCommerce"
+
+#: constants.py
+msgid "Update Unconfirmed Orders"
+msgstr "Modifier les commandes non confirmées"
+
+#: constants.py
+msgid "Edit orders before client confirmation"
+msgstr "Modifier les commandes avant la confirmation du client"
+
+#: constants.py
+msgid "Update Confirmed Orders"
+msgstr "Modifier les commandes confirmées"
+
+#: constants.py
+msgid "Edit orders after client confirmation"
+msgstr "Modifier les commandes après la confirmation du client"
+
+#: constants.py
+msgid "Confirm Orders"
+msgstr "Confirmer des commandes"
+
+#: constants.py
+msgid "Confirm orders after calling the client"
+msgstr "Confirmer les commandes après avoir appelé le client"
+
+#: constants.py
+msgid "Delay Orders"
+msgstr "Reporter des commandes"
+
+#: constants.py
+msgid "Postpone orders with a reason and follow-up date"
+msgstr "Reporter des commandes avec un motif et une date de relance"
+
+#: constants.py
+msgid "Cancel Orders"
+msgstr "Annuler des commandes"
+
+#: constants.py
+msgid "Cancel orders through the lifecycle workflow"
+msgstr "Annuler des commandes en suivant le circuit de traitement"
+
+#: constants.py
+msgid "Send Orders to POS"
+msgstr "Envoyer des commandes à la caisse"
+
+#: constants.py
+msgid "Mark pickup orders and expose them to POS"
+msgstr ""
+"Marquer les commandes à retirer en magasin et les rendre visibles en caisse"
+
+#: constants.py
+msgid "Validate POS Orders"
+msgstr "Valider les commandes en caisse"
+
+#: constants.py
+msgid "Validate in-store pickup orders from POS"
+msgstr "Valider depuis la caisse les commandes retirées en magasin"
+
+#: constants.py
+msgid "Send Orders to Delivery"
+msgstr "Envoyer des commandes en livraison"
+
+#: constants.py
+msgid "Submit confirmed orders to the delivery provider"
+msgstr "Transmettre les commandes confirmées au prestataire de livraison"
+
+#: constants.py
+msgid "View Delivery Tracking"
+msgstr "Voir le suivi de livraison"
+
+#: constants.py
+msgid "View or update delivery tracking state"
+msgstr "Voir ou mettre à jour l'état du suivi de livraison"
+
+#: constants.py
+msgid "Process Returned Orders"
+msgstr "Traiter les commandes retournées"
+
+#: constants.py
+msgid "Mark delivered orders as returned"
+msgstr "Marquer des commandes livrées comme retournées"
+
+#: constants.py
+msgid "Restore Return Stock"
+msgstr "Remettre en stock les retours"
+
+#: constants.py
+msgid "Restore inventory for returned orders"
+msgstr "Remettre en stock les articles des commandes retournées"
+
+#: constants.py
+msgid "Soft Delete Orders"
+msgstr "Supprimer des commandes (archivage)"
+
+#: constants.py
+msgid "Soft delete orders without physically removing audit data"
+msgstr "Supprimer des commandes en conservant leur historique"
+
+#: constants.py
+msgid "View Deleted Orders"
+msgstr "Voir les commandes supprimées"
+
+#: constants.py
+msgid "View soft-deleted orders"
+msgstr "Voir les commandes supprimées (archivées)"
+
+#: constants.py
+msgid "Restore Deleted Orders"
+msgstr "Restaurer des commandes supprimées"
+
+#: constants.py
+msgid "Restore soft-deleted orders"
+msgstr "Restaurer des commandes supprimées (archivées)"
+
+#: constants.py
+msgid "Manual Status Override"
+msgstr "Retour manuel de statut"
+
+#: constants.py
+msgid ""
+"Manually roll an order back to an earlier status (admin/manager only, reason "
+"required)"
+msgstr ""
+"Ramener manuellement une commande à un statut précédent (administrateur ou "
+"manager uniquement, motif obligatoire)"
+
+#: constants.py
+msgid "Assign Orders"
+msgstr "Affecter des commandes"
+
+#: constants.py
+msgid ""
+"Manually assign or reassign orders to employees and configure the auto-"
+"assignment employee pool"
+msgstr ""
+"Affecter ou réaffecter manuellement des commandes aux employés et configurer "
+"les employés de l'affectation automatique"
+
+#: constants.py
+msgid "View Invoices"
+msgstr "Voir les factures"
+
+#: constants.py
+msgid "Access the generated invoice registry and invoice details"
+msgstr "Accéder au registre des factures émises et à leur détail"
+
+#: constants.py
+msgid "Edit Invoice Numbers"
+msgstr "Modifier les numéros de facture"
+
+#: constants.py
+msgid "Manually edit invoice numbers and advance the automatic sequence"
+msgstr ""
+"Modifier manuellement les numéros de facture et avancer la numérotation "
+"automatique"
+
+#: constants.py
+msgid "View Partners"
+msgstr "Voir les partenaires"
+
+#: constants.py
+msgid ""
+"See suppliers and wholesale customers, their balances and account statements"
+msgstr ""
+"Voir les fournisseurs et les clients de vente en gros, leurs soldes et leurs "
+"relevés de compte"
+
+#: constants.py
+msgid "Manage Partners"
+msgstr "Gérer les partenaires"
+
+#: constants.py
+msgid ""
+"Create, edit and deactivate suppliers and wholesale customers, and record "
+"opening balances"
+msgstr ""
+"Créer, modifier et désactiver les fournisseurs et les clients de vente en "
+"gros, et saisir les soldes d'ouverture"
+
+#: constants.py
+msgid "Manage Partner Payments"
+msgstr "Gérer les paiements des partenaires"
+
+#: constants.py
+msgid "Record and cancel payments to suppliers and from wholesale customers"
+msgstr ""
+"Enregistrer et annuler les paiements aux fournisseurs et ceux des clients de "
+"vente en gros"
+
+#: constants.py
+msgid "View Purchases"
+msgstr "Voir les achats"
+
+#: constants.py
+msgid "See purchases from suppliers and the payments made on them"
+msgstr "Voir les achats auprès des fournisseurs et les paiements effectués"
+
+#: constants.py
+msgid "Manage Purchases"
+msgstr "Gérer les achats"
+
+#: constants.py
+msgid "Create, validate (adds stock) and cancel purchases from suppliers"
+msgstr ""
+"Créer, valider (entrée en stock) et annuler les achats auprès des "
+"fournisseurs"
+
+#: constants.py
+msgid "View Wholesale Sales"
+msgstr "Voir les ventes en gros"
+
+#: constants.py
+msgid "See wholesale sales to customers and the payments received on them"
+msgstr "Voir les ventes en gros aux clients et les paiements reçus"
+
+#: constants.py
+msgid "Manage Wholesale Sales"
+msgstr "Gérer les ventes en gros"
+
+#: constants.py
+msgid ""
+"Create, validate (removes stock) and cancel wholesale sales to customers"
+msgstr ""
+"Créer, valider (sortie de stock) et annuler les ventes en gros aux clients"
+
+#: constants.py
+msgid "Use POS"
+msgstr "Utiliser la caisse"
+
+#: constants.py
+msgid "Access the Point of Sale interface"
+msgstr "Accéder à l'interface de caisse"
+
+#: constants.py
+msgid "View Clients"
+msgstr "Voir les clients"
+
+#: constants.py
+msgid "View client list and details"
+msgstr "Voir la liste et le détail des clients"
+
+#: constants.py
+msgid "Create Clients"
+msgstr "Créer des clients"
+
+#: constants.py
+msgid "Create new clients"
+msgstr "Créer de nouveaux clients"
+
+#: constants.py
+msgid "Edit Clients"
+msgstr "Modifier les clients"
+
+#: constants.py
+msgid "Update client details"
+msgstr "Modifier les informations des clients"
+
+#: constants.py
+msgid "Delete Clients"
+msgstr "Supprimer des clients"
+
+#: constants.py
+msgid "Delete clients"
+msgstr "Supprimer des clients"
+
+#: constants.py
+msgid "View Promotions"
+msgstr "Voir les promotions"
+
+#: constants.py
+msgid "View promotions list and details"
+msgstr "Voir la liste et le détail des promotions"
+
+#: constants.py
+msgid "Create Promotions"
+msgstr "Créer des promotions"
+
+#: constants.py
+msgid "Create new promotions"
+msgstr "Créer de nouvelles promotions"
+
+#: constants.py
+msgid "Edit Promotions"
+msgstr "Modifier les promotions"
+
+#: constants.py
+msgid "Update promotion details"
+msgstr "Modifier les informations des promotions"
+
+#: constants.py
+msgid "Delete Promotions"
+msgstr "Supprimer des promotions"
+
+#: constants.py
+msgid "Delete promotions"
+msgstr "Supprimer des promotions"
+
+#: constants.py
+msgid "View Users"
+msgstr "Voir les utilisateurs"
+
+#: constants.py
+msgid "View user list and profiles"
+msgstr "Voir la liste et les profils des utilisateurs"
+
+#: constants.py
+msgid "Create Users"
+msgstr "Créer des utilisateurs"
+
+#: constants.py
+msgid "Create new users"
+msgstr "Créer de nouveaux utilisateurs"
+
+#: constants.py
+msgid "Edit Users"
+msgstr "Modifier les utilisateurs"
+
+#: constants.py
+msgid "Update user profiles and reset passwords"
+msgstr ""
+"Modifier les profils des utilisateurs et réinitialiser leurs mots de passe"
+
+#: constants.py
+msgid "Delete Users"
+msgstr "Supprimer des utilisateurs"
+
+#: constants.py
+msgid "Deactivate or delete users"
+msgstr "Désactiver ou supprimer des utilisateurs"
+
+#: constants.py
+msgid "View Roles"
+msgstr "Voir les rôles"
+
+#: constants.py
+msgid "View roles and their permissions"
+msgstr "Voir les rôles et leurs permissions"
+
+#: constants.py
+msgid "Create Roles"
+msgstr "Créer des rôles"
+
+#: constants.py
+msgid "Create new roles"
+msgstr "Créer de nouveaux rôles"
+
+#: constants.py
+msgid "Edit Roles"
+msgstr "Modifier les rôles"
+
+#: constants.py
+msgid "Update roles and assign permissions"
+msgstr "Modifier les rôles et leur attribuer des permissions"
+
+#: constants.py
+msgid "Delete Roles"
+msgstr "Supprimer des rôles"
+
+#: constants.py
+msgid "Delete roles"
+msgstr "Supprimer des rôles"
+
+#: constants.py
+msgid "View Reports"
+msgstr "Voir les rapports"
+
+#: constants.py
+msgid "View reports and analytics dashboards"
+msgstr "Voir les rapports et les tableaux de bord d'analyse"
+
+#: constants.py
+msgid "Export Data"
+msgstr "Exporter les données"
+
+#: constants.py
+msgid "Export data to CSV / Excel"
+msgstr "Exporter les données au format CSV / Excel"
+
+#: constants.py
+msgid "View Settings"
+msgstr "Voir les paramètres"
+
+#: constants.py
+msgid "View application settings"
+msgstr "Voir les paramètres de l'application"
+
+#: constants.py
+msgid "Edit Settings"
+msgstr "Modifier les paramètres"
+
+#: constants.py
+msgid "Modify application settings and configuration"
+msgstr "Modifier les paramètres et la configuration de l'application"
+
+#: constants.py
+msgid "View Financial Reports"
+msgstr "Voir les rapports financiers"
+
+#: constants.py
+msgid "View revenue, margins and other sensitive financial numbers"
+msgstr ""
+"Voir le chiffre d'affaires, les marges et les autres données financières "
+"sensibles"
+
+#: constants.py
+msgid "Invite Users"
+msgstr "Inviter des utilisateurs"
+
+#: constants.py
+msgid "Send e-mail invitations to onboard new users"
+msgstr "Envoyer des invitations par e-mail aux nouveaux utilisateurs"
+
+#: constants.py
+msgid "Assign Roles"
+msgstr "Attribuer des rôles"
+
+#: constants.py
+msgid "Assign or revoke roles for other users"
+msgstr "Attribuer ou retirer des rôles aux autres utilisateurs"
+
+#: constants.py
+msgid ""
+"Full platform access. Can manage all companies, brands, and system settings."
+msgstr ""
+"Accès complet à la plateforme. Gère toutes les sociétés, les marques et les "
+"paramètres du système."
+
+#: constants.py
+msgid ""
+"Company Manager / CEO. Full access within a single company, including "
+"financial numbers, user invitations and role assignment."
+msgstr ""
+"Gérant de société / PDG. Accès complet au sein d'une société, y compris les "
+"chiffres financiers, les invitations d'utilisateurs et l'attribution des rôles."
+
+#: constants.py
+msgid ""
+"Company-level manager. Broad operational control similar to the CEO, "
+"including financial reports, but without company settings. Can invite "
+"employees and assign allowed roles within the company."
+msgstr ""
+"Gestionnaire au niveau de la société. Large contrôle opérationnel proche de "
+"celui du PDG, rapports financiers compris, mais sans les paramètres de la "
+"société. Peut inviter des employés et attribuer les rôles autorisés dans la "
+"société."
+
+#: constants.py
+msgid ""
+"Full control of one or more assigned brands: stock, orders, cashiers, "
+"employees, sales channels, promotions and brand reports. No company-wide "
+"settings or financial numbers."
+msgstr ""
+"Contrôle complet d'une ou plusieurs marques attribuées : stock, commandes, "
+"caissiers, employés, canaux de vente, promotions et rapports de la marque. "
+"Sans paramètres de la société ni chiffres financiers."
+
+#: constants.py
+msgid ""
+"Operational role for online-order processing. Views and advances orders "
+"(confirm, change status, send to delivery, returns). No access to users, "
+"roles, settings, stock or financial reports."
+msgstr ""
+"Rôle opérationnel pour le traitement des commandes en ligne. Consulte et fait "
+"avancer les commandes (confirmation, changement de statut, envoi en "
+"livraison, retours). Sans accès aux utilisateurs, rôles, paramètres, stock ni "
+"rapports financiers."
+
+#: constants.py
+msgid ""
+"POS / cashier operator. Creates and manages sales from the cashier interface "
+"and sees the daily closing summary. No access to admin pages, settings, "
+"users, roles or global reports."
+msgstr ""
+"Opérateur de caisse. Crée et gère les ventes depuis l'interface de caisse et "
+"consulte la clôture du jour. Sans accès aux pages d'administration, "
+"paramètres, utilisateurs, rôles ni rapports globaux."
+
+#: models.py
+#, python-format
+msgid "Channel: %(name)s"
+msgstr "Canal : %(name)s"
+
+#: models.py
+#, python-format
+msgid "Brand: %(name)s"
+msgstr "Marque : %(name)s"
+
+#: models.py
+#, python-format
+msgid "Company: %(name)s"
+msgstr "Société : %(name)s"
+
+#: models.py
+msgctxt "role scope"
+msgid "Platform"
+msgstr "Plateforme"
+
+#: provisioning.py
+#, python-format
+msgid "You cannot grant permissions you do not hold: %(permissions)s"
+msgstr ""
+"Vous ne pouvez pas accorder des permissions que vous n'avez pas : "
+"%(permissions)s"

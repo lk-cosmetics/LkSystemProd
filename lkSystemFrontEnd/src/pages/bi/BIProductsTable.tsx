@@ -1,5 +1,6 @@
 import { memo } from 'react';
 import { IconBox } from '@tabler/icons-react';
+import { useTranslation } from 'react-i18next';
 
 import { Badge } from '@/components/ui/badge';
 import {
@@ -24,18 +25,25 @@ import type { BITopProducts } from '@/services/bi.service';
 import { BIPagination } from './BIPagination';
 import { fmtMoney, fmtNumber } from './utils';
 
-const RESALE_LABEL: Record<string, string> = {
+// ``dashboard`` namespace keys, translated at render.
+const RESALE_LABEL = {
   // Canonical taxonomy (current rows)
-  resell_product: 'Resell Product',
-  pack: 'Pack',
-  component: 'Component',
-  packaging_item: 'Packaging Item',
+  resell_product: 'products.types.resellProduct',
+  pack: 'products.types.pack',
+  component: 'products.types.component',
+  packaging_item: 'products.types.packagingItem',
   // Legacy values (kept so historical aggregated rows still render a label)
-  resell: 'Resell',
-  packaging: 'Packaging',
-  finished: 'Finished',
-  raw_material: 'Raw material',
-};
+  resell: 'products.types.resell',
+  packaging: 'products.types.packaging',
+  finished: 'products.types.finished',
+  raw_material: 'products.types.rawMaterial',
+} as const;
+
+function resaleLabelKey(type: string) {
+  return Object.prototype.hasOwnProperty.call(RESALE_LABEL, type)
+    ? RESALE_LABEL[type as keyof typeof RESALE_LABEL]
+    : null;
+}
 
 interface Props {
   data: BITopProducts | undefined;
@@ -60,6 +68,11 @@ function BIProductsTableImpl({
   onPageChange,
   onPageSizeChange,
 }: Props) {
+  const { t } = useTranslation(['dashboard', 'common']);
+  const resaleLabel = (type: string) => {
+    const key = resaleLabelKey(type);
+    return key ? t(key) : type;
+  };
   const rows = data?.results ?? [];
   const isEmpty = !isLoading && !isError && rows.length === 0;
 
@@ -67,9 +80,9 @@ function BIProductsTableImpl({
     <div className="px-4 lg:px-6">
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Top products</CardTitle>
+          <CardTitle className="text-base">{t('products.top.title')}</CardTitle>
           <CardDescription>
-            Best-selling products for the selected period, paginated by revenue.
+            {t('products.top.description')}
           </CardDescription>
         </CardHeader>
         <CardContent className="px-0 pb-0">
@@ -78,11 +91,11 @@ function BIProductsTableImpl({
               <TableHeader>
                 <TableRow>
                   <TableHead className="pl-4">#</TableHead>
-                  <TableHead>Product</TableHead>
-                  <TableHead>Resale type</TableHead>
-                  <TableHead className="text-right">Sales count</TableHead>
-                  <TableHead className="text-right">Quantity sold</TableHead>
-                  <TableHead className="pr-4 text-right">Revenue</TableHead>
+                  <TableHead>{t('products.product')}</TableHead>
+                  <TableHead>{t('products.resaleType')}</TableHead>
+                  <TableHead className="text-right">{t('products.salesCount')}</TableHead>
+                  <TableHead className="text-right">{t('products.quantitySold')}</TableHead>
+                  <TableHead className="pr-4 text-right">{t('products.revenue')}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -90,14 +103,14 @@ function BIProductsTableImpl({
                   <TableRow>
                     <TableCell colSpan={6} className="py-6 text-center text-sm">
                       <div className="flex flex-col items-center gap-2 text-destructive">
-                        <span>Couldn't load top products.</span>
+                        <span>{t('products.top.loadFailed')}</span>
                         {onRetry ? (
                           <button
                             type="button"
                             onClick={onRetry}
                             className="text-xs underline underline-offset-2"
                           >
-                            Retry
+                            {t('common:actions.retry')}
                           </button>
                         ) : null}
                       </div>
@@ -117,7 +130,7 @@ function BIProductsTableImpl({
                 ) : isEmpty ? (
                   <TableRow>
                     <TableCell colSpan={6} className="py-8 text-center text-sm text-muted-foreground">
-                      No product sales for the selected period.
+                      {t('products.top.empty')}
                     </TableCell>
                   </TableRow>
                 ) : (
@@ -143,7 +156,7 @@ function BIProductsTableImpl({
                       </TableCell>
                       <TableCell>
                         <Badge variant="secondary">
-                          {RESALE_LABEL[r.product_type] ?? r.product_type}
+                          {resaleLabel(r.product_type)}
                         </Badge>
                       </TableCell>
                       <TableCell className="text-right tabular-nums">
@@ -170,7 +183,7 @@ function BIProductsTableImpl({
               totalPages={data.total_pages}
               onPageChange={onPageChange}
               onPageSizeChange={onPageSizeChange}
-              itemLabel="products"
+              itemKind="products"
               isFetching={isFetching}
             />
           ) : null}

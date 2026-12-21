@@ -1,0 +1,463 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: LkSystem\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-21 11:06+0000\n"
+"PO-Revision-Date: 2026-12-20 22:00+0100\n"
+"Last-Translator: LK System\n"
+"Language-Team: French\n"
+"Language: fr\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+#: api/serializers.py
+msgid "Passwords do not match."
+msgstr "Les mots de passe ne correspondent pas."
+
+#: api/serializers.py
+msgid "You do not have permission to create users."
+msgstr "Vous n'avez pas la permission de créer des utilisateurs."
+
+#: api/serializers.py
+msgid "You cannot assign a platform role."
+msgstr "Vous ne pouvez pas attribuer un rôle de plateforme."
+
+#: api/serializers.py
+msgid "You must belong to a company to assign roles."
+msgstr "Vous devez appartenir à une société pour attribuer des rôles."
+
+#: api/serializers.py
+msgid "You can only assign roles that belong to your company."
+msgstr "Vous ne pouvez attribuer que des rôles appartenant à votre société."
+
+#: api/serializers.py
+msgid "CIN must contain only uppercase letters and numbers."
+msgstr "Le CIN ne doit contenir que des lettres majuscules et des chiffres."
+
+#: api/serializers.py
+msgid "A profile with this CIN already exists."
+msgstr "Un profil avec ce CIN existe déjà."
+
+#: api/serializers.py
+msgid "Cannot assign brands without a company."
+msgstr "Impossible d'attribuer des marques sans société."
+
+#: api/serializers.py
+#, python-format
+msgid "The following brands do not belong to the selected company: %(brands)s"
+msgstr ""
+"Les marques suivantes n'appartiennent pas à la société sélectionnée : "
+"%(brands)s"
+
+#: api/serializers.py
+msgid "Only a platform admin can move a user between companies."
+msgstr ""
+"Seul un administrateur de la plateforme peut déplacer un utilisateur d'une "
+"société à une autre."
+
+#: api/serializers.py
+msgid "Cannot assign brands to a user without a company."
+msgstr "Impossible d'attribuer des marques à un utilisateur sans société."
+
+#: api/serializers.py
+#, python-format
+msgid "The following brands do not belong to the user's company: %(brands)s"
+msgstr ""
+"Les marques suivantes n'appartiennent pas à la société de l'utilisateur : "
+"%(brands)s"
+
+#: api/serializers.py
+msgid "Sales channel does not belong to the user's company."
+msgstr "Le canal de vente n'appartient pas à la société de l'utilisateur."
+
+#: api/serializers.py
+msgid "Sales channel must belong to one of the user's brands."
+msgstr ""
+"Le canal de vente doit appartenir à l'une des marques de l'utilisateur."
+
+#: api/serializers.py
+msgid "That sales point is outside your scope."
+msgstr "Ce point de vente est en dehors de votre périmètre."
+
+#: api/serializers.py
+msgid "New passwords do not match."
+msgstr "Les nouveaux mots de passe ne correspondent pas."
+
+#: api/serializers.py
+msgid "This field is required when changing your own password."
+msgstr "Ce champ est obligatoire pour changer votre propre mot de passe."
+
+#: api/serializers.py
+msgid "Old password is incorrect."
+msgstr "L'ancien mot de passe est incorrect."
+
+#: api/serializers.py
+msgid "LkSystem - Password Reset Request"
+msgstr "LkSystem - Réinitialisation du mot de passe"
+
+#: api/serializers.py
+#, python-format
+msgid ""
+"Hello %(name)s,\n"
+"\n"
+"You requested a password reset for your LkSystem account.\n"
+"\n"
+"Click the link below to reset your password:\n"
+"%(reset_url)s\n"
+"\n"
+"This link will expire in 1 hour.\n"
+"\n"
+"If you did not request this reset, please ignore this email.\n"
+"\n"
+"Best regards,\n"
+"LkSystem Team"
+msgstr ""
+"Bonjour %(name)s,\n"
+"\n"
+"Vous avez demandé la réinitialisation du mot de passe de votre compte "
+"LkSystem.\n"
+"\n"
+"Cliquez sur le lien ci-dessous pour choisir un nouveau mot de passe :\n"
+"%(reset_url)s\n"
+"\n"
+"Ce lien expire dans 1 heure.\n"
+"\n"
+"Si vous n'êtes pas à l'origine de cette demande, ignorez simplement cet e-"
+"mail.\n"
+"\n"
+"Cordialement,\n"
+"L'équipe LkSystem"
+
+#: api/serializers.py
+msgid "This reset link is invalid or has expired. Please request a new one."
+msgstr ""
+"Ce lien de réinitialisation est invalide ou a expiré. Veuillez en demander "
+"un nouveau."
+
+#: api/serializers.py
+msgid "A user with this email already exists."
+msgstr "Un utilisateur avec cette adresse e-mail existe déjà."
+
+#: api/serializers.py
+msgid "Role does not exist."
+msgstr "Ce rôle n'existe pas."
+
+#: api/serializers.py
+msgid "Company does not exist."
+msgstr "Cette société n'existe pas."
+
+#: api/serializers.py
+msgid "Authentication required."
+msgstr "Authentification requise."
+
+#: api/serializers.py
+msgid "You don't have permission to invite users to this company."
+msgstr ""
+"Vous n'avez pas la permission d'inviter des utilisateurs dans cette société."
+
+#: api/serializers.py
+msgid "You can't invite a user to a platform-wide role."
+msgstr "Vous ne pouvez pas inviter un utilisateur sur un rôle de plateforme."
+
+#: api/serializers.py
+msgid "You can only invite users to roles that belong to this company."
+msgstr ""
+"Vous ne pouvez inviter des utilisateurs que sur des rôles appartenant à "
+"cette société."
+
+#: api/serializers.py
+#, python-format
+msgid "These brands do not belong to the company: %(names)s"
+msgstr "Ces marques n'appartiennent pas à la société : %(names)s"
+
+#: api/serializers.py
+msgid "Sales channel does not exist."
+msgstr "Ce canal de vente n'existe pas."
+
+#: api/serializers.py
+msgid "Sales channel does not belong to this company."
+msgstr "Le canal de vente n'appartient pas à cette société."
+
+#: api/serializers.py
+#, python-format
+msgid ""
+"%(role)s is brand-scoped — pick at least one brand. Without it the resulting "
+"user would have no effective permissions."
+msgstr ""
+"Le rôle %(role)s est lié à une marque : choisissez au moins une marque. Sans "
+"cela, l'utilisateur n'aurait aucune permission effective."
+
+#: api/serializers.py
+#, python-format
+msgid "%(role)s is channel-scoped — pick a sales channel."
+msgstr ""
+"Le rôle %(role)s est lié à un canal de vente : choisissez un canal de vente."
+
+#: api/serializers.py
+#, python-format
+msgid ""
+"%(role)s works at a single sales point — pick the sales channel this user "
+"will operate."
+msgstr ""
+"Le rôle %(role)s travaille sur un seul point de vente : choisissez le canal "
+"de vente de cet utilisateur."
+
+#: api/serializers.py
+msgid "LkSystem - You've Been Invited"
+msgstr "LkSystem - Vous êtes invité(e)"
+
+#: api/serializers.py
+#, python-format
+msgid ""
+"Hello,\n"
+"\n"
+"You've been invited to join LkSystem by %(inviter)s.\n"
+"\n"
+"Click the link below to create your account:\n"
+"%(invite_url)s\n"
+"\n"
+"This link expires in 72 hours.\n"
+"\n"
+"Best regards,\n"
+"LkSystem Team"
+msgstr ""
+"Bonjour,\n"
+"\n"
+"%(inviter)s vous invite à rejoindre LkSystem.\n"
+"\n"
+"Cliquez sur le lien ci-dessous pour créer votre compte :\n"
+"%(invite_url)s\n"
+"\n"
+"Ce lien expire dans 72 heures.\n"
+"\n"
+"Cordialement,\n"
+"L'équipe LkSystem"
+
+#: api/serializers.py
+msgid "Invalid or expired invitation."
+msgstr "Invitation invalide ou expirée."
+
+#: api/serializers.py
+msgid "This invitation has expired."
+msgstr "Cette invitation a expiré."
+
+#: api/serializers.py
+msgid ""
+"This invitation's role no longer exists. Please request a new invitation."
+msgstr ""
+"Le rôle de cette invitation n'existe plus. Veuillez demander une nouvelle "
+"invitation."
+
+#: api/serializers.py
+msgid ""
+"This invitation's company no longer exists. Please request a new invitation."
+msgstr ""
+"La société de cette invitation n'existe plus. Veuillez demander une nouvelle "
+"invitation."
+
+#: api/views.py
+msgid ""
+"If an account with this email exists, a password reset link has been sent."
+msgstr ""
+"Si un compte existe avec cette adresse e-mail, un lien de réinitialisation "
+"du mot de passe a été envoyé."
+
+#: api/views.py
+msgid ""
+"Password has been reset successfully. You can now log in with your new "
+"password."
+msgstr ""
+"Votre mot de passe a été réinitialisé. Vous pouvez maintenant vous connecter "
+"avec votre nouveau mot de passe."
+
+#: api/views.py
+msgid "Token is valid. You can reset your password."
+msgstr "Le lien est valide. Vous pouvez réinitialiser votre mot de passe."
+
+#: api/views.py
+msgid "Logged out successfully. Please delete your tokens."
+msgstr "Déconnexion réussie. Veuillez supprimer vos jetons."
+
+#: api/views.py
+msgid "You cannot perform this action on your own account."
+msgstr "Vous ne pouvez pas effectuer cette action sur votre propre compte."
+
+#: api/views.py
+msgid "You do not have permission to manage this user."
+msgstr "Vous n'avez pas la permission de gérer cet utilisateur."
+
+#: api/views.py
+msgid "You cannot manage a platform administrator."
+msgstr "Vous ne pouvez pas gérer un administrateur de la plateforme."
+
+#: api/views.py
+msgid "You cannot manage a user whose permissions exceed your own."
+msgstr ""
+"Vous ne pouvez pas gérer un utilisateur qui a plus de permissions que vous."
+
+#: api/views.py
+msgid "Too many password change attempts. Please try again in 15 minutes."
+msgstr ""
+"Trop de tentatives de changement de mot de passe. Veuillez réessayer dans 15 "
+"minutes."
+
+#: api/views.py
+msgid "You do not have permission to change this user's password."
+msgstr ""
+"Vous n'avez pas la permission de changer le mot de passe de cet utilisateur."
+
+#: api/views.py
+msgid "LkSystem - Your Password Has Been Changed"
+msgstr "LkSystem - Votre mot de passe a été modifié"
+
+#: api/views.py
+#, python-format
+msgid ""
+"Hello %(name)s,\n"
+"\n"
+"Your password was successfully changed.\n"
+"\n"
+"If you did not make this change, please contact your administrator "
+"immediately.\n"
+"\n"
+"Best regards,\n"
+"LkSystem Team"
+msgstr ""
+"Bonjour %(name)s,\n"
+"\n"
+"Votre mot de passe a bien été modifié.\n"
+"\n"
+"Si vous n'êtes pas à l'origine de ce changement, contactez immédiatement "
+"votre administrateur.\n"
+"\n"
+"Cordialement,\n"
+"L'équipe LkSystem"
+
+#: api/views.py
+#, python-format
+msgid ""
+"Hello %(name)s,\n"
+"\n"
+"Your password was changed by %(changed_by)s (%(permission_type)s).\n"
+"\n"
+"If you did not authorize this change, please contact your administrator "
+"immediately.\n"
+"\n"
+"Best regards,\n"
+"LkSystem Team"
+msgstr ""
+"Bonjour %(name)s,\n"
+"\n"
+"Votre mot de passe a été modifié par %(changed_by)s (%(permission_type)s).\n"
+"\n"
+"Si vous n'avez pas autorisé ce changement, contactez immédiatement votre "
+"administrateur.\n"
+"\n"
+"Cordialement,\n"
+"L'équipe LkSystem"
+
+#: api/views.py
+msgid "Password changed successfully."
+msgstr "Mot de passe modifié avec succès."
+
+#: api/views.py
+msgid "The brand_id parameter is required."
+msgstr "Le paramètre « brand_id » est obligatoire."
+
+#: api/views.py
+msgid "Invitation not found or already processed."
+msgstr "Invitation introuvable ou déjà traitée."
+
+#: api/views.py
+msgid "Invitation cancelled."
+msgstr "Invitation annulée."
+
+#: api/views.py
+msgid "Account created successfully. You can now log in."
+msgstr "Compte créé avec succès. Vous pouvez maintenant vous connecter."
+
+#: api/workspace_views.py
+msgid "Invalid company_id or brand_id."
+msgstr "Valeur de « company_id » ou de « brand_id » invalide."
+
+#: authentication.py
+msgid "Your session has ended. Please log in again."
+msgstr "Votre session a pris fin. Veuillez vous reconnecter."
+
+#: models/profile.py
+msgctxt "profile"
+msgid "Male"
+msgstr "Homme"
+
+#: models/profile.py
+msgctxt "profile"
+msgid "Female"
+msgstr "Femme"
+
+#: models/profile.py
+msgctxt "profile"
+msgid "Other"
+msgstr "Autre"
+
+#: models/profile.py
+msgctxt "profile"
+msgid "No Formal Education"
+msgstr "Aucune scolarité"
+
+#: models/profile.py
+msgctxt "profile"
+msgid "Primary School"
+msgstr "Enseignement primaire"
+
+#: models/profile.py
+msgctxt "profile"
+msgid "Secondary School"
+msgstr "Enseignement secondaire"
+
+#: models/profile.py
+msgctxt "profile"
+msgid "Baccalaureate"
+msgstr "Baccalauréat"
+
+#: models/profile.py
+msgctxt "profile"
+msgid "License (Bachelor)"
+msgstr "Licence"
+
+#: models/profile.py
+msgctxt "profile"
+msgid "Master's Degree"
+msgstr "Master"
+
+#: models/profile.py
+msgctxt "profile"
+msgid "Doctorate (PhD)"
+msgstr "Doctorat"
+
+#: models/profile.py
+msgid "CIN must contain only uppercase letters and numbers"
+msgstr "Le CIN ne doit contenir que des lettres majuscules et des chiffres"
+
+#: models/user.py
+msgid "Matricule must contain only uppercase letters, numbers, and hyphens"
+msgstr ""
+"Le matricule ne doit contenir que des lettres majuscules, des chiffres et "
+"des tirets"
+
+#: workspace.py
+msgid "No company to switch to."
+msgstr "Aucune société vers laquelle basculer."
+
+#: workspace.py
+msgid "You are not allowed to switch workspace."
+msgstr "Vous n'êtes pas autorisé à changer d'espace de travail."
+
+#: workspace.py
+msgid "You do not have access to this company."
+msgstr "Vous n'avez pas accès à cette société."
+
+#: workspace.py
+msgid "You do not have access to this brand."
+msgstr "Vous n'avez pas accès à cette marque."

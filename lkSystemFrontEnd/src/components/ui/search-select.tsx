@@ -11,6 +11,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Input } from '@/components/ui/input';
 
 export interface SearchSelectOption {
@@ -36,6 +37,7 @@ export function SearchSelect({
   disabled,
   className,
 }: SearchSelectProps) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const containerRef = useRef<HTMLDivElement>(null);
@@ -127,7 +129,7 @@ export function SearchSelect({
       {open && (
         <div className="absolute z-50 w-full mt-1 bg-background border rounded-md shadow-lg max-h-56 overflow-y-auto">
           {filtered.length === 0 ? (
-            <p className="px-3 py-2 text-sm text-muted-foreground">No results found</p>
+            <p className="px-3 py-2 text-sm text-muted-foreground">{t('states.noResults')}</p>
           ) : (
             filtered.map(opt => (
               <div
