@@ -30,6 +30,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
+import { Thumbnail } from '@/components/ui/thumbnail';
 import { Card } from '@/components/ui/card';
 import { Textarea } from '@/components/ui/textarea';
 import {
@@ -222,18 +223,13 @@ const CategoryRow = memo(function CategoryRow({
       <TableCell>
         <div className="flex items-center gap-3">
           <div className="size-10 rounded-lg overflow-hidden bg-l-bg-2 dark:bg-d-bg-2 flex items-center justify-center border border-l-border dark:border-d-border flex-shrink-0 group-hover:border-primary/30 transition-colors">
-            {category.image_url ? (
-              <img 
-                src={getMediaUrl(category.image_url) || ''}
-                alt={category.name}
-                className="size-full object-cover"
-                onError={(e) => {
-                  e.currentTarget.style.display = 'none';
-                  e.currentTarget.nextElementSibling?.classList.remove('hidden');
-                }}
-              />
-            ) : null}
-            <FolderTree className={`size-5 text-l-text-3 dark:text-d-text-3 ${category.image_url ? 'hidden' : ''}`} />
+            <Thumbnail
+              src={category.image_url}
+              width={40}
+              alt={category.name}
+              className="size-full object-cover"
+              fallback={<FolderTree className="size-5 text-l-text-3 dark:text-d-text-3" />}
+            />
           </div>
           <div className="min-w-0">
             <p className="font-medium truncate max-w-[200px] group-hover:text-primary transition-colors">{category.name}</p>
@@ -1188,11 +1184,13 @@ export default function CategoriesPage() {
                         className="flex items-center gap-3 px-3 py-2.5 hover:bg-l-bg-2/50 dark:hover:bg-d-bg-2/50 transition-colors"
                       >
                         <div className="size-9 shrink-0 rounded-lg overflow-hidden bg-l-bg-2 dark:bg-d-bg-2 flex items-center justify-center border border-l-border dark:border-d-border">
-                          {(p.image || p.image_url) ? (
-                            <img src={p.image || p.image_url} alt={p.name} className="size-full object-cover" />
-                          ) : (
-                            <Package className="size-4 text-l-text-3 dark:text-d-text-3" />
-                          )}
+                          <Thumbnail
+                            src={p.image || p.image_url}
+                            width={36}
+                            alt={p.name}
+                            className="size-full object-cover"
+                            fallback={<Package className="size-4 text-l-text-3 dark:text-d-text-3" />}
+                          />
                         </div>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2">
@@ -1783,17 +1781,17 @@ export default function CategoriesPage() {
                         </TableCell>
                         <TableCell>
                           <div className="flex items-center gap-3">
-                            {category.image ? (
-                              <img 
-                                src={getMediaUrl(category.image) || ''}
-                                alt={category.name}
-                                className="size-10 object-cover rounded"
-                              />
-                            ) : (
-                              <div className="size-10 bg-l-bg-2 dark:bg-d-bg-2 rounded flex items-center justify-center">
-                                <FolderTree className="size-5 text-l-text-3 dark:text-d-text-3" />
-                              </div>
-                            )}
+                            <Thumbnail
+                              src={category.image}
+                              width={40}
+                              alt={category.name}
+                              className="size-10 object-cover rounded"
+                              fallback={
+                                <div className="size-10 bg-l-bg-2 dark:bg-d-bg-2 rounded flex items-center justify-center">
+                                  <FolderTree className="size-5 text-l-text-3 dark:text-d-text-3" />
+                                </div>
+                              }
+                            />
                             <div>
                               <p className="font-medium">{category.name}</p>
                               {category.description && (

@@ -53,7 +53,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useIsMobile } from '@/hooks/use-mobile';
-import { getMediaUrl } from '@/utils/helpers';
+import { useThumbnail } from '@/hooks/useThumbnail';
 import { productService } from '@/services/product.service';
 import { promotionService } from '@/services/promotion.service';
 import { useAuthStore } from '@/store/authStore';
@@ -191,11 +191,10 @@ function ResponsiveSheet({
 /* ═══════════════════════════════════════════════════════════════════════════ */
 
 function ProductImage({ src, alt, size = 'sm' }: { src?: string | null; alt: string; size?: 'sm' | 'md' }) {
-  const [err, setErr] = useState(false);
-  const url = getMediaUrl(src);
   const dims = size === 'sm' ? 'size-8' : 'size-10';
+  const image = useThumbnail(src, size === 'sm' ? 32 : 40);
 
-  if (!url || err) {
+  if (!image.src) {
     return (
       <div className={`${dims} rounded-lg bg-muted flex items-center justify-center flex-shrink-0`}>
         <Package className="size-3.5 text-muted-foreground/40" />
@@ -204,10 +203,11 @@ function ProductImage({ src, alt, size = 'sm' }: { src?: string | null; alt: str
   }
   return (
     <img
-      src={url} alt={alt}
+      src={image.src} alt={alt}
       className={`${dims} rounded-lg border object-cover flex-shrink-0`}
       loading="lazy"
-      onError={() => setErr(true)}
+      decoding="async"
+      onError={image.onError}
     />
   );
 }

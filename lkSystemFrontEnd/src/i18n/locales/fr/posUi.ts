@@ -163,6 +163,7 @@ const posUi = {
     searchPlaceholder: 'Nom, prénom, téléphone ou e-mail',
     results: 'Résultats clients',
     noneFound: 'Aucun client trouvé',
+    loadingList: 'Chargement des clients…',
     noneFoundHint: 'Vérifiez la recherche ou créez un nouveau client.',
     blockedBadge: 'Bloqué',
     newTitle: 'Nouveau client',

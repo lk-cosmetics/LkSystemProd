@@ -32,6 +32,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
+import { Thumbnail } from '@/components/ui/thumbnail';
 import { Card } from '@/components/ui/card';
 import { Textarea } from '@/components/ui/textarea';
 import {
@@ -917,27 +918,19 @@ type BulkRow = {
   bin_location: string;
 };
 
-// Small square product thumbnail with a graceful icon fallback.
-function ProductThumb({
-  src,
-  size = 'h-9 w-9',
-}: Readonly<{ src?: string | null; size?: string }>) {
-  if (src) {
-    return (
-      <img
-        src={src}
-        alt=""
-        loading="lazy"
-        className={`${size} flex-shrink-0 rounded border object-cover`}
-      />
-    );
-  }
+// Small square product thumbnail (36 px) with a graceful icon fallback.
+function ProductThumb({ src }: Readonly<{ src?: string | null }>) {
   return (
-    <div
-      className={`${size} flex flex-shrink-0 items-center justify-center rounded border bg-muted`}
-    >
-      <Package className="h-4 w-4 text-muted-foreground/50" />
-    </div>
+    <Thumbnail
+      src={src}
+      width={36}
+      className="h-9 w-9 flex-shrink-0 rounded border object-cover"
+      fallback={
+        <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded border bg-muted">
+          <Package className="h-4 w-4 text-muted-foreground/50" />
+        </div>
+      }
+    />
   );
 }
 
@@ -3223,17 +3216,17 @@ export default function InventoryPage() {
           {viewProductInventory && (
             <div className="space-y-4">
               <div className="flex flex-col gap-3 rounded-md border bg-muted/30 p-3 sm:flex-row sm:items-center">
-                {viewProductInventory.image_url ? (
-                  <img
-                    src={viewProductInventory.image_url}
-                    alt={viewProductInventory.name}
-                    className="h-16 w-16 rounded-md border bg-background object-cover"
-                  />
-                ) : (
-                  <div className="flex h-16 w-16 items-center justify-center rounded-md border bg-background">
-                    <Package className="h-6 w-6 text-muted-foreground" />
-                  </div>
-                )}
+                <Thumbnail
+                  src={viewProductInventory.image_url}
+                  width={64}
+                  alt={viewProductInventory.name}
+                  className="h-16 w-16 rounded-md border bg-background object-cover"
+                  fallback={
+                    <div className="flex h-16 w-16 items-center justify-center rounded-md border bg-background">
+                      <Package className="h-6 w-6 text-muted-foreground" />
+                    </div>
+                  }
+                />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-base font-semibold">
                     {viewProductInventory.name}

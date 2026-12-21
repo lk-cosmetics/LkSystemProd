@@ -319,6 +319,7 @@ export default function POSPage() {
   /* ── Data sources ──────────────────────────────────────────────────── */
   const [channels, setChannels] = useState<SalesChannel[]>([]);
   const [clients, setClients] = useState<Client[]>([]);
+  const [clientsLoading, setClientsLoading] = useState(true);
   const [dataLoading, setDataLoading] = useState(true);
   const [waitingPOSOrders, setWaitingPOSOrders] = useState<OrderListItem[]>([]);
   const [waitingPOSCount, setWaitingPOSCount] = useState(0);
@@ -452,13 +453,24 @@ export default function POSPage() {
   /* ── Load reference data ───────────────────────────────────────────── */
   const fetchRef = useCallback(async () => {
     setDataLoading(true);
+    // Customers only feed the checkout picker: load them alongside instead of
+    // holding the whole till until they arrive (the longest call on a slow
+    // link). Merge, so a customer created meanwhile is not dropped.
+    setClientsLoading(true);
+    void clientService
+      .getAll({ page_size: 1000 })
+      .then(clRes => {
+        const fromServer = Array.isArray(clRes) ? clRes : clRes.results;
+        setClients(prev => {
+          const known = new Set(fromServer.map(client => client.id));
+          return [...prev.filter(client => !known.has(client.id)), ...fromServer];
+        });
+      })
+      .catch(err => console.warn('[POS] Could not load customers:', err))
+      .finally(() => setClientsLoading(false));
     try {
-      const [chRes, clRes] = await Promise.all([
-        salesChannelService.getAllChannels(),
-        clientService.getAll({ page_size: 1000 }),
-      ]);
+      const chRes = await salesChannelService.getAllChannels();
       setChannels(chRes);
-      setClients(Array.isArray(clRes) ? clRes : clRes.results);
       try {
         window.localStorage.setItem(
           POS_CHANNEL_CACHE_KEY,
@@ -2776,6 +2788,7 @@ export default function POSPage() {
         total={cartTotal}
         itemCount={cartItemCount}
         clients={clients}
+        clientsLoading={clientsLoading}
         selectedClient={selectedClient}
         clientSkipped={clientSkipped}
         onSelectClient={handleSelectClient}

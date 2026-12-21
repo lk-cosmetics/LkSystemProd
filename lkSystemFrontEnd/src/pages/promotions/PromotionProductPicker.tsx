@@ -23,6 +23,7 @@ import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 
 import { Badge } from '@/components/ui/badge';
+import { Thumbnail } from '@/components/ui/thumbnail';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
@@ -1285,16 +1286,12 @@ function PromotionProductPickerImpl({ brandId, selected, onChange }: Props) {
 function ProductImage({ product }: { product: ProductListItem }) {
   return (
     <div className="flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-md border bg-muted">
-      {product.image_url ? (
-        <img
-          src={product.image_url}
-          alt=""
-          className="size-full object-cover"
-          loading="lazy"
-        />
-      ) : (
-        <ShoppingBag className="size-4 text-muted-foreground" />
-      )}
+      <Thumbnail
+        src={product.image_url}
+        width={32}
+        className="size-full object-cover"
+        fallback={<ShoppingBag className="size-4 text-muted-foreground" />}
+      />
     </div>
   );
 }

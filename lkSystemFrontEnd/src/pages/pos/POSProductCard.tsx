@@ -1,8 +1,8 @@
-import { useState, memo } from 'react';
+import { memo } from 'react';
 import { Package } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/badge';
-import { getMediaUrl } from '@/utils/helpers';
+import { useThumbnail } from '@/hooks/useThumbnail';
 import type { ProductListItem } from '@/types';
 import { getEffectivePrice, fmtTND } from './types';
 
@@ -26,10 +26,8 @@ export const POSProductCard = memo(function POSProductCard({
   stockMode = 'cached',
 }: POSProductCardProps) {
   const { t } = useTranslation('posUi');
-  const [imgError, setImgError] = useState(false);
-
-  const resolvedImg = getMediaUrl(product.image || product.image_url);
-  const showImage = !!resolvedImg && !imgError;
+  // Cards are 132–300 px wide: the 320 / 640 px copy, never the full photo.
+  const image = useThumbnail(product.image || product.image_url, 220);
 
   const originalPrice = getEffectivePrice(product);
   const displayPrice = priceOverride ?? originalPrice;
@@ -68,13 +66,14 @@ export const POSProductCard = memo(function POSProductCard({
     >
       {/* Image */}
       <div className="relative aspect-square w-full overflow-hidden bg-neutral-100">
-        {showImage ? (
+        {image.src ? (
           <img
-            src={resolvedImg}
+            src={image.src}
             alt={product.name}
             className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
             loading="lazy"
-            onError={() => setImgError(true)}
+            decoding="async"
+            onError={image.onError}
           />
         ) : (
           <Package className="size-8 text-muted-foreground/40" />

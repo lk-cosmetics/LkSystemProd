@@ -21,7 +21,7 @@ const vitrine = {
     all: 'Tous',
     other: 'Autres',
   },
-  searchPlaceholder: 'Recherche rapide : produit, pack, code-barres...',
+  searchPlaceholder: 'Recherche rapide : produit, pack, catégorie...',
   types: {
     all: 'Tous',
     products: 'Produits',
@@ -46,7 +46,6 @@ const vitrine = {
     customerSaving: 'Gain client',
     category: 'Catégorie',
     uncategorized: 'Sans catégorie',
-    barcode: 'Code-barres',
     pointOfSale: 'Point de vente',
     notFound: 'Produit introuvable',
     backToShowcase: 'Retour à la vitrine',

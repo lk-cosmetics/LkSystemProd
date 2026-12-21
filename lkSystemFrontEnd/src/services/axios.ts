@@ -55,7 +55,7 @@ const processQueue = (error: Error | null, token: string | null = null) => {
 export const apiClient: AxiosInstance = axios.create({
   baseURL: API_CONFIG.BASE_URL,
   timeout: API_CONFIG.TIMEOUT,
-  withCredentials: true, // Important: allows HttpOnly cookies
+  withCredentials: true,
   headers: {
     'Content-Type': 'application/json',
   },
@@ -116,9 +116,31 @@ apiClient.interceptors.request.use(
   }
 );
 
+/**
+ * The server looked at the refresh token and refused it (malformed, expired,
+ * revoked): the session is over. Anything else — offline, a timeout on a weak
+ * link, a 5xx — says nothing about the session, which must survive it (the
+ * POS keeps working offline; the next request online refreshes again).
+ */
+export function isRefreshRejected(error: unknown): boolean {
+  const status = (error as { response?: { status?: number } })?.response?.status;
+  return status === 400 || status === 401 || status === 403;
+}
+
 // Response interceptor - Handle 401 errors and refresh token
 apiClient.interceptors.response.use(
-  (response: AxiosResponse) => response,
+  (response: AxiosResponse) => {
+    // Changing one's own password ends every session, this one included; the
+    // response carries the fresh tokens this tab continues with.
+    if (response.config.url?.includes('/change_password/')) {
+      const { access, refresh } = (response.data ?? {}) as {
+        access?: string;
+        refresh?: string;
+      };
+      if (access && refresh) updateAuthTokens?.({ access, refresh });
+    }
+    return response;
+  },
   async (error: AxiosError) => {
     const originalRequest = error.config as InternalAxiosRequestConfig & {
       _retry?: boolean;
@@ -175,6 +197,7 @@ apiClient.interceptors.response.use(
 
     originalRequest._retry = true;
     isRefreshing = true;
+    let hasRefreshToken = false;
 
     try {
       // Get the refresh token (from memory or localStorage fallback)
@@ -186,12 +209,13 @@ apiClient.interceptors.response.use(
         // No session to refresh: shown as "session expired" if it surfaces.
         throw new Error(i18n.t('auth:errors.sessionExpired'));
       }
+      hasRefreshToken = true;
 
       // Attempt to refresh the token - send refresh token in body
       const response = await axios.post(
         `${API_CONFIG.BASE_URL}${AUTH_CONFIG.REFRESH_ENDPOINT}`,
         { refresh: refreshToken }, // Send refresh token in body
-        { withCredentials: true }
+        { withCredentials: true, timeout: API_CONFIG.TIMEOUT }
       );
 
       const { access, refresh } = response.data as {
@@ -212,18 +236,18 @@ apiClient.interceptors.response.use(
       // Retry original request
       return apiClient(originalRequest);
     } catch (refreshError) {
-      // Refresh failed - clear auth data and redirect to login
       processQueue(refreshError as Error, null);
 
-      // Clear localStorage
-      localStorage.removeItem(AUTH_CONFIG.STORAGE_KEY.USER_DISPLAY);
-      localStorage.removeItem(AUTH_CONFIG.STORAGE_KEY.REFRESH_TOKEN);
-      updateAuthTokens?.({ access: null, refresh: null });
-      // HttpOnly cookie cleared by backend
+      // Only a refused (or missing) refresh token ends the session. On a
+      // network failure the request just fails and the user stays signed in.
+      if (!hasRefreshToken || isRefreshRejected(refreshError)) {
+        localStorage.removeItem(AUTH_CONFIG.STORAGE_KEY.USER_DISPLAY);
+        localStorage.removeItem(AUTH_CONFIG.STORAGE_KEY.REFRESH_TOKEN);
+        updateAuthTokens?.({ access: null, refresh: null });
 
-      // Redirect to login page
-      if (globalThis.location.pathname !== '/login') {
-        globalThis.location.href = '/login';
+        if (globalThis.location.pathname !== '/login') {
+          globalThis.location.href = '/login';
+        }
       }
 
       throw refreshError;

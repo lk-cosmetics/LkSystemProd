@@ -16,24 +16,22 @@ export interface PublicVitrinePromotion {
 export interface PublicVitrinePackComponent {
   product_id: number | null;
   name: string;
-  barcode: string;
   image_url: string;
   quantity: number;
   unit_price: string;
   line_total: string;
 }
 
+/** Public data: no barcode and no stock level, only an in-stock flag. */
 export interface PublicVitrineProduct {
   id: number;
   name: string;
-  barcode: string;
   image_url: string;
   product_link: string;
   product_type: PublicVitrineProductType;
   is_pack: boolean;
   sales_price: string;
   effective_price: string;
-  available_quantity: number;
   is_out_of_stock: boolean;
   category_ids: number[];
   category_names: string[];

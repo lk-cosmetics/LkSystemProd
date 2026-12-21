@@ -18,6 +18,7 @@ import { Badge } from '@/components/ui/badge';
 import { useState, useEffect, FormEvent } from 'react';
 import { Link, useSearchParams, useNavigate } from 'react-router-dom';
 import { apiClient } from '@/services/axios';
+import { tooManyAttemptsMessage } from '@/services/auth.service';
 import { Building2, Shield } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Trans } from '@/i18n/Trans';
@@ -63,9 +64,9 @@ export default function AcceptInvitationPage() {
         setTokenValid(response.data.valid);
         setRoleName(response.data.role_name || '');
         setCompanyName(response.data.company_name || '');
-      } catch {
+      } catch (err) {
         setTokenValid(false);
-        setError(i18n.t('auth:invitation.expired'));
+        setError(tooManyAttemptsMessage(err) ?? i18n.t('auth:invitation.expired'));
       } finally {
         setIsValidating(false);
       }
@@ -112,6 +113,11 @@ export default function AcceptInvitationPage() {
       setMatricule(response.data.matricule || '');
       setSuccess(true);
     } catch (err: any) {
+      const limited = tooManyAttemptsMessage(err);
+      if (limited) {
+        setError(limited);
+        return;
+      }
       const data = err?.response?.data;
       // The messages come translated from the server; only the field names
       // are mapped to the labels of this form.

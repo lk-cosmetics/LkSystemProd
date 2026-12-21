@@ -103,6 +103,9 @@ const auth = {
     invalidToken: 'Invalid or expired reset token.',
     resetFailed: 'Failed to reset password. Please try again.',
     sessionExpired: 'Your session has expired. Please log in again.',
+    tooManyAttempts_one: 'Too many attempts. Please try again in {{count}} minute.',
+    tooManyAttempts_other: 'Too many attempts. Please try again in {{count}} minutes.',
+    tooManyAttemptsLater: 'Too many attempts. Please wait a moment and try again.',
   },
 };
 

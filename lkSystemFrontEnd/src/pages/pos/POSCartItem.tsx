@@ -1,8 +1,8 @@
-import { memo, useState } from 'react';
+import { memo } from 'react';
 import { Minus, Package, Plus, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
-import { getMediaUrl } from '@/utils/helpers';
+import { useThumbnail } from '@/hooks/useThumbnail';
 import { getEffectivePrice, fmtTND } from './types';
 import type { CartLine } from './types';
 
@@ -22,25 +22,23 @@ export const POSCartItem = memo(function POSCartItem({
   readOnly = false,
 }: POSCartItemProps) {
   const { t } = useTranslation('posUi');
-  const [imageFailed, setImageFailed] = useState(false);
   const originalPrice = getEffectivePrice(line.product);
   const unitPrice = getPrice ? getPrice(line.product) : originalPrice;
   const hasDiscount = unitPrice < originalPrice - 0.001;
   const lineTotal = fmtTND(line.quantity * unitPrice);
-  const imageUrl = getMediaUrl(line.product.image || line.product.image_url);
-  const showImage = Boolean(imageUrl) && !imageFailed;
+  const image = useThumbnail(line.product.image || line.product.image_url, 56);
 
   return (
     <div className="group py-2.5 transition-colors hover:bg-muted/20">
       <div className="flex items-start gap-2.5">
         <div className="flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-sm bg-muted">
-          {showImage ? (
+          {image.src ? (
             <img
-              src={imageUrl ?? undefined}
+              src={image.src}
               alt=""
               className="h-full w-full object-cover"
               loading="lazy"
-              onError={() => setImageFailed(true)}
+              onError={image.onError}
             />
           ) : (
             <Package

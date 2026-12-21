@@ -18,6 +18,7 @@ import { POSActionCard } from './POSDialog';
 
 interface POSCustomerSectionProps {
   clients: Client[];
+  clientsLoading?: boolean;
   selectedClient: Client | null;
   clientSkipped: boolean;
   onSelectClient: (client: Client) => void;
@@ -32,6 +33,7 @@ const normalizePhone = (value: string) =>
 
 export const POSCustomerSection = memo(function POSCustomerSection({
   clients,
+  clientsLoading = false,
   selectedClient,
   clientSkipped,
   onSelectClient,
@@ -184,7 +186,16 @@ export const POSCustomerSection = memo(function POSCustomerSection({
             aria-label={t('customer.results')}
           >
             <div className="p-2">
-              {matches.length === 0 ? (
+              {matches.length === 0 && clientsLoading ? (
+                // Not "none found" yet: the list is still arriving, and that
+                // message would invite the cashier to create a duplicate.
+                <p
+                  className="px-4 py-8 text-center text-sm text-muted-foreground"
+                  role="status"
+                >
+                  {t('customer.loadingList')}
+                </p>
+              ) : matches.length === 0 ? (
                 <div className="px-4 py-8 text-center">
                   <p className="text-sm font-medium">
                     {t('customer.noneFound')}

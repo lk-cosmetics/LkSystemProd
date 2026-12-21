@@ -161,6 +161,7 @@ const posUi = {
     searchPlaceholder: 'Last name, first name, phone or email',
     results: 'Client results',
     noneFound: 'No client found',
+    loadingList: 'Loading clients…',
     noneFoundHint: 'Check the search or create a new client.',
     blockedBadge: 'Blocked',
     newTitle: 'New client',

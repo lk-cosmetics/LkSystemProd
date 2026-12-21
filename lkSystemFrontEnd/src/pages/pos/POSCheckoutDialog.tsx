@@ -44,6 +44,8 @@ interface POSCheckoutDialogProps {
   total: number;
   itemCount: number;
   clients: Client[];
+  /** The customer list is still on its way (slow link). */
+  clientsLoading?: boolean;
   selectedClient: Client | null;
   clientSkipped: boolean;
   onSelectClient: (client: Client) => void;
@@ -238,6 +240,7 @@ export function POSCheckoutDialog({
   total,
   itemCount,
   clients,
+  clientsLoading = false,
   selectedClient,
   clientSkipped,
   onSelectClient,
@@ -367,6 +370,7 @@ export function POSCheckoutDialog({
               </div>
               <POSCustomerSection
                 clients={clients}
+                clientsLoading={clientsLoading}
                 selectedClient={selectedClient}
                 clientSkipped={clientSkipped}
                 onSelectClient={selectAndContinue}

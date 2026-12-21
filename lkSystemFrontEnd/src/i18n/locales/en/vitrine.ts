@@ -19,7 +19,7 @@ const vitrine = {
     all: 'All',
     other: 'Other',
   },
-  searchPlaceholder: 'Quick search: product, pack, barcode...',
+  searchPlaceholder: 'Quick search: product, pack, category...',
   types: {
     all: 'All',
     products: 'Products',
@@ -44,7 +44,6 @@ const vitrine = {
     customerSaving: 'You save',
     category: 'Category',
     uncategorized: 'Uncategorized',
-    barcode: 'Barcode',
     pointOfSale: 'Store',
     notFound: 'Product not found',
     backToShowcase: 'Back to the showcase',

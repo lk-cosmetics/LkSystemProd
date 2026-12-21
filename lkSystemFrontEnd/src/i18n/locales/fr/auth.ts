@@ -105,6 +105,9 @@ const auth = {
     invalidToken: 'Lien de réinitialisation invalide ou expiré.',
     resetFailed: 'Impossible de réinitialiser le mot de passe. Veuillez réessayer.',
     sessionExpired: 'Votre session a expiré. Veuillez vous reconnecter.',
+    tooManyAttempts_one: 'Trop de tentatives. Réessayez dans {{count}} minute.',
+    tooManyAttempts_other: 'Trop de tentatives. Réessayez dans {{count}} minutes.',
+    tooManyAttemptsLater: 'Trop de tentatives. Patientez un moment, puis réessayez.',
   },
 } satisfies Translation<typeof en>;
 

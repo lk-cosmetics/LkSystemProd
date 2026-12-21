@@ -62,6 +62,8 @@ import { formatDate, formatDateTime } from '@/i18n/format';
 import { useAuthStore } from '@/store/authStore';
 import { isPlatformAdmin, hasPermission } from '@/hooks/useAuth';
 import { getMediaUrl } from '@/utils/helpers';
+import { useThumbnail } from '@/hooks/useThumbnail';
+import { Thumbnail } from '@/components/ui/thumbnail';
 import { productService } from '@/services/product.service';
 import {
   useProducts,
@@ -249,9 +251,7 @@ const ProductRow = memo(function ProductRow({
   canEdit, canDelete,
 }: RowProps) {
   const { t } = useTranslation(['products', 'common']);
-  const [imgErr, setImgErr] = useState(false);
-  const img = getMediaUrl(p.image_url);
-  const showImg = !!img && !imgErr;
+  const image = useThumbnail(p.image_url, 40);
 
   const onRowClick = useCallback((e: React.MouseEvent<HTMLTableRowElement>) => {
     const t = e.target as HTMLElement;
@@ -275,8 +275,8 @@ const ProductRow = memo(function ProductRow({
       <TableCell>
         <div className="flex items-center gap-3">
           <div className="size-10 rounded-lg overflow-hidden bg-muted flex items-center justify-center border flex-shrink-0">
-            {showImg
-              ? <img src={img} alt={p.name} className="size-full object-cover" loading="lazy" onError={() => setImgErr(true)} />
+            {image.src
+              ? <img src={image.src} alt={p.name} className="size-full object-cover" loading="lazy" decoding="async" onError={image.onError} />
               : <Package className="size-4 text-muted-foreground" />}
           </div>
           <div className="min-w-0">
@@ -637,11 +637,10 @@ function PackBuilder({
         <div className="space-y-1.5">
           {form.pack_items.map(item => {
             const meta = productMeta[item.product_id];
-            const img = meta?.image_url ? getMediaUrl(meta.image_url) : null;
             return (
               <div key={item.product_id} className="flex items-center gap-2.5 rounded-md border bg-background p-2 transition-colors hover:bg-muted/30">
                 <div className="size-9 rounded-md overflow-hidden bg-muted flex items-center justify-center border flex-shrink-0">
-                  {img ? <img src={img} alt="" className="size-full object-cover" loading="lazy" /> : <Package className="size-3.5 text-muted-foreground" />}
+                  <Thumbnail src={meta?.image_url} width={36} className="size-full object-cover" fallback={<Package className="size-3.5 text-muted-foreground" />} />
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium truncate">{meta?.name ?? `#${item.product_id}`}</p>
@@ -705,7 +704,6 @@ function PackBuilder({
               </p>
             ) : (
               filteredProducts.slice(0, 50).map(p => {
-                const img = getMediaUrl(p.image_url);
                 return (
                   <button
                     key={p.id} type="button"
@@ -713,7 +711,7 @@ function PackBuilder({
                     onClick={() => addProduct(p)}
                   >
                     <div className="size-8 rounded overflow-hidden bg-muted flex items-center justify-center border flex-shrink-0">
-                      {img ? <img src={img} alt="" className="size-full object-cover" loading="lazy" /> : <Package className="size-3 text-muted-foreground" />}
+                      <Thumbnail src={p.image_url} width={32} className="size-full object-cover" fallback={<Package className="size-3 text-muted-foreground" />} />
                     </div>
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-medium truncate">{p.name}</p>
@@ -2127,7 +2125,7 @@ export default function ProductsPage() {
             {/* Hero image */}
             {selected.image_url && (
               <div className="relative flex justify-center rounded-xl overflow-hidden bg-muted/30 border">
-                <img src={getMediaUrl(selected.image_url)} alt={selected.name} className="max-h-48 object-contain p-2" loading="lazy" />
+                <Thumbnail src={selected.image_url} width={192} alt={selected.name} className="max-h-48 object-contain p-2" fallback={<Package className="size-10 my-8 text-muted-foreground/40" />} />
                 {selected.is_pack && (
                   <Badge variant="secondary" className="absolute top-2 left-2 text-xs">{t('row.pack')}</Badge>
                 )}
@@ -2296,14 +2294,13 @@ export default function ProductsPage() {
                   </div>
                   <div className="rounded-lg border divide-y">
                     {((selected as Product).pack_items_detail ?? []).map((item: PackItemDetail, idx: number) => {
-                      const img = item.product_image ? getMediaUrl(item.product_image) : null;
                       // Look up the sales_price from the cached list (best-effort
                       // — it's optional in the row display, no fallback noise).
                       const cached = allProducts.find(ap => ap.id === item.product_id);
                       return (
                         <div key={`${item.product_id}-${idx}`} className="flex items-center gap-3 p-2.5">
                           <div className="size-9 rounded-md bg-muted flex items-center justify-center border flex-shrink-0 overflow-hidden">
-                            {img ? <img src={img} alt="" className="size-full object-cover" loading="lazy" /> : <Package className="size-3.5 text-muted-foreground" />}
+                            <Thumbnail src={item.product_image} width={36} className="size-full object-cover" fallback={<Package className="size-3.5 text-muted-foreground" />} />
                           </div>
                           <div className="min-w-0 flex-1">
                             <p className="text-sm font-medium truncate">{item.product_name || t('details.productNumber', { id: item.product_id })}</p>
@@ -2732,7 +2729,7 @@ export default function ProductsPage() {
             {prevData?.products.map(p => (
               <div key={p.wc_id} className="flex items-center gap-3 p-2.5 hover:bg-muted/50 transition-colors">
                 <Checkbox checked={selWc.includes(p.wc_id)} onCheckedChange={() => setSelWc(s => s.includes(p.wc_id) ? s.filter(x => x !== p.wc_id) : [...s, p.wc_id])} />
-                {p.image && <img src={p.image} alt="" className="size-9 rounded object-cover shrink-0" loading="lazy" />}
+                <Thumbnail src={p.image} width={36} className="size-9 rounded object-cover shrink-0" fallback={null} />
                 <div className="min-w-0 flex-1">
                   <p className="font-medium text-sm truncate">{p.name}</p>
                   <p className="text-xs text-muted-foreground">{p.sku || t('preview.noSku')} · {p.price} TND</p>

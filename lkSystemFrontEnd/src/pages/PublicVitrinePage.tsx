@@ -19,7 +19,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { LanguageToggle } from '@/components/LanguageMenu';
 import { intlLocale } from '@/i18n/format';
-import { getMediaUrl } from '@/utils/helpers';
+import { useThumbnail } from '@/hooks/useThumbnail';
 import {
   publicVitrineService,
   type PublicVitrineCategory,
@@ -157,16 +157,18 @@ function promotionLabel(product: PublicVitrineProduct, t: TFunction<['vitrine', 
 function ProductImage({
   src,
   alt,
+  width,
   className = '',
 }: {
   src?: string | null;
   alt: string;
+  /** Displayed width in CSS pixels: small displays load a resized copy. */
+  width: number;
   className?: string;
 }) {
-  const [failed, setFailed] = useState(false);
-  const resolved = getMediaUrl(src);
+  const image = useThumbnail(src, width);
 
-  if (!resolved || failed) {
+  if (!image.src) {
     return (
       <div className={`flex items-center justify-center bg-neutral-100 text-neutral-300 ${className}`}>
         <Package className="h-12 w-12" />
@@ -176,11 +178,12 @@ function ProductImage({
 
   return (
     <img
-      src={resolved}
+      src={image.src}
       alt={alt}
       className={`bg-neutral-100 object-cover ${className}`}
       loading="lazy"
-      onError={() => setFailed(true)}
+      decoding="async"
+      onError={image.onError}
     />
   );
 }
@@ -212,6 +215,7 @@ function ProductTile({
         <ProductImage
           src={product.image_url}
           alt={product.name}
+          width={320}
           className="h-full w-full transition duration-300 group-hover:scale-[1.03]"
         />
 
@@ -328,6 +332,7 @@ function PackComponentRow({
       <ProductImage
         src={component.image_url}
         alt={component.name}
+        width={56}
         className="h-14 w-14"
       />
       <div className="min-w-0">
@@ -434,6 +439,7 @@ function ProductDetailOverlay({
         <ProductImage
           src={product.image_url}
           alt={product.name}
+          width={900}
           className="aspect-square h-auto w-full"
         />
 
@@ -520,10 +526,6 @@ function ProductDetailOverlay({
               <p className="mt-1 font-bold">
                 {product.category_names.join(', ') || t('product.uncategorized')}
               </p>
-            </div>
-            <div>
-              <p className="text-xs font-bold uppercase text-neutral-500">{t('product.barcode')}</p>
-              <p className="mt-1 font-bold">{product.barcode || '-'}</p>
             </div>
             <div>
               <p className="text-xs font-bold uppercase text-neutral-500">{t('product.pointOfSale')}</p>
@@ -690,7 +692,6 @@ export default function PublicVitrinePage() {
         if (!query) return true;
         const haystack = [
           product.name,
-          product.barcode,
           ...product.category_names,
           ...product.pack_components.map(component => component.name),
         ].join(' ').toLowerCase();

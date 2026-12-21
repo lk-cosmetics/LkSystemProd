@@ -26,6 +26,7 @@ import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 
+import { Thumbnail } from '@/components/ui/thumbnail';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -197,16 +198,13 @@ function PromotionGroupDetailsDialogImpl({
     >
       <div className="flex min-w-0 items-center gap-2">
         <div className="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-muted">
-          {member.product_image ? (
-            <img
-              src={member.product_image}
-              alt={member.product_name}
-              className="size-full object-cover"
-              loading="lazy"
-            />
-          ) : (
-            <IconBox className="size-4 text-muted-foreground" />
-          )}
+          <Thumbnail
+            src={member.product_image}
+            width={36}
+            alt={member.product_name}
+            className="size-full object-cover"
+            fallback={<IconBox className="size-4 text-muted-foreground" />}
+          />
         </div>
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-medium leading-tight">
