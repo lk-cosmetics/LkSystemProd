@@ -25,14 +25,14 @@ import {
 import { isPlatformAdmin as isPlatformAdminUser } from '@/hooks/useAuth';
 import { usePagination } from '@/hooks/usePagination';
 import { useAuthStore } from '@/store/authStore';
-import type { BIPeriod } from '@/services/bi.service';
+import type { BIPeriod, BISales } from '@/services/bi.service';
 
 import { BICharts as RawBICharts } from './BICharts';
 import { BIInsightsPanel } from './BIInsightsPanel';
 import { BIKpiCards } from './BIKpiCards';
 import { BIProductsTable } from './BIProductsTable';
 import { BISalesChannelTable } from './BISalesChannelTable';
-import { PERIOD_OPTIONS, daysAgoInput, fmtLongDate, todayInput } from './utils';
+import { PERIOD_OPTIONS, SALES_OPTIONS, daysAgoInput, fmtLongDate, todayInput } from './utils';
 
 // React.memo: charts have heavy series transforms; re-rendering them only
 // when their *data* props change (not every keystroke / pagination tick on
@@ -64,6 +64,7 @@ export function BIDashboardPage() {
 
   // ── Filters ──────────────────────────────────────────────────────────
   const [period, setPeriod] = useState<BIPeriod>('30d');
+  const [sales, setSales] = useState<BISales>('all');
   // Custom-range state — only sent when ``period === 'custom'``. Default to
   // the last 30 days so the calendar opens on a useful window.
   const [startDate, setStartDate] = useState<string>(() => daysAgoInput(29));
@@ -101,10 +102,11 @@ export function BIDashboardPage() {
       companyId: effectiveCompanyId,
       brandId: effectiveBrandId,
       period,
+      sales,
       startDate: period === 'custom' ? startDate : null,
       endDate: period === 'custom' ? endDate : null,
     }),
-    [effectiveCompanyId, effectiveBrandId, period, startDate, endDate],
+    [effectiveCompanyId, effectiveBrandId, period, sales, startDate, endDate],
   );
 
   const channelsPaging = useBIPaging('biSalesPoints');
@@ -194,6 +196,18 @@ export function BIDashboardPage() {
           )}
         </FilterField>
 
+        <FilterField label={t('header.sales')}>
+          {id => (
+            <ChoiceSelect
+              id={id}
+              value={sales}
+              onChange={setSales}
+              options={SALES_OPTIONS.map(o => ({ value: o.value, label: t(o.labelKey) }))}
+              className="sm:w-56"
+            />
+          )}
+        </FilterField>
+
         {period === 'custom' && (
           <div className="flex w-full gap-3 max-sm:order-last sm:w-auto">
             <FilterField label={t('header.from')}>
@@ -232,6 +246,7 @@ export function BIDashboardPage() {
           loading={isFetchingBI}
           onClick={refetchAll}
           aria-label={t('header.refreshLabel')}
+          className="max-sm:w-full"
         >
           {t('common:actions.refresh')}
         </Button>

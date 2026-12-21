@@ -264,6 +264,9 @@ const orderDialogs = {
   create: {
     title: 'Create Order',
     description: 'Manually create an order. Stock and totals are reconciled on the server.',
+    wholesaleTitle: 'This client is a company',
+    wholesaleBody: 'HT prices, credit, retenue à la source or a bill of exchange: use Wholesale.',
+    wholesaleAction: 'Open in Wholesale',
     brandFallback: 'Brand {{id}}',
     noMatch: 'No product matches "{{code}}"',
     needChannel: 'Select a sales channel to create the order.',

@@ -11,6 +11,7 @@ import { AppDialog, AppDialogBody, AppDialogFooter, AppDialogHeader } from '@/co
 import { FormField } from '@/components/common/FormField';
 import { InfoItem } from '@/components/common/InfoItem';
 import { ListSkeleton } from '@/components/common/ListMessage';
+import { Notice } from '@/components/common/Notice';
 import { Section } from '@/components/common/Section';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -124,6 +125,11 @@ export function PartnerAccountDialog({ open, partner, onOpenChange, onEdit, onDe
 
           <AppDialogBody>
             <div className="grid grid-cols-1 gap-6">
+              {partner.client_is_blocked && (
+                <Notice tone="danger" title={t('clientLink.blockedTitle', { name: partner.name })}>
+                  {t('clientLink.blockedBody')}
+                </Notice>
+              )}
               <div className={cn('grid gap-px overflow-hidden rounded-xl border bg-border', supplies && buys && 'sm:grid-cols-2')}>
                 {supplies && (
                   <BalanceFigure label={t('account.weOweThem')} amount={partner.payable} overdue={partner.overdue_payable} />
@@ -184,9 +190,10 @@ export function PartnerAccountDialog({ open, partner, onOpenChange, onEdit, onDe
                 )}
               </Section>
 
-              {(partner.address || partner.notes || partner.contact_name) && (
+              {(partner.address || partner.notes || partner.contact_name || partner.client) && (
                 <Section title={t('account.details')}>
                   <div className="grid gap-3 sm:grid-cols-2">
+                    {partner.client_name && <InfoItem label={t('clientLink.record')}>{partner.client_name}</InfoItem>}
                     {partner.contact_name && <InfoItem label={t('ui.contactPerson')}>{partner.contact_name}</InfoItem>}
                     {partner.address && <InfoItem label={t('common:fields.address')}>{partner.address}</InfoItem>}
                     <InfoItem label={t('account.paymentTerms')}>

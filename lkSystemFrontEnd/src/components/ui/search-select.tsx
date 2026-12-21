@@ -45,14 +45,15 @@ export interface SearchSelectProps {
 const normalize = (text: string) =>
   text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
+/** Are all the words typed in the text, in any order and without minding accents? */
+export function hasEveryWord(text: string, typed: string) {
+  const inText = normalize(text);
+  return normalize(typed).split(/\s+/).every(word => inText.includes(word));
+}
+
 /** Options whose label or hint contains every typed word. */
 export function filterOptions(options: readonly SearchSelectOption[], query: string) {
-  const words = normalize(query).split(/\s+/).filter(Boolean);
-  if (words.length === 0) return options;
-  return options.filter(option => {
-    const text = normalize(`${option.label} ${option.hint ?? ''}`);
-    return words.every(word => text.includes(word));
-  });
+  return options.filter(option => hasEveryWord(`${option.label} ${option.hint ?? ''}`, query));
 }
 
 /** With a finger, the list opens without the on-screen keyboard covering it. */

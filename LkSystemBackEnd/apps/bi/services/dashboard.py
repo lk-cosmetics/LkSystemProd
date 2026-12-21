@@ -3,7 +3,8 @@ Dashboard read service.
 
 Reads from the aggregated rollup tables (cheap to query) and combines the
 result with one targeted raw-table query for ``customers_count`` (so the
-COUNT DISTINCT semantic across the whole period stays correct).
+COUNT DISTINCT semantic across the whole period stays correct). Wholesale
+sales come from their documents (see ``wholesale``).
 """
 
 from __future__ import annotations
@@ -20,8 +21,14 @@ from django.utils import timezone
 
 from apps.bi.models import DailyBrandChannelStats, DailyProductResaleStats
 
+from .wholesale import wholesale_by_day, wholesale_documents, wholesale_products
+
 
 PERIOD_CHOICES = ('7d', '30d', '3m', 'ytd', 'custom')
+
+# Which sales the figures cover: website and point of sale orders ("retail"),
+# the sales to wholesale customers, or both.
+SALES_CHOICES = ('all', 'retail', 'wholesale')
 
 # Hard upper bound on a user-supplied custom window. 2 years is well past
 # any reporting use case and keeps a single dashboard request cheap even
@@ -157,106 +164,116 @@ def _filter_orders(qs, *, company_id, brand_id, start, end):
     return qs
 
 
+def _retail_stats(sales: str, **scope):
+    """The daily rows of the orders, none when only wholesale is asked for."""
+    if sales == 'wholesale':
+        return DailyBrandChannelStats.objects.none()
+    return _filter_stats(DailyBrandChannelStats.objects.all(), **scope)
+
+
+def _wholesale_days(sales: str, **scope) -> list[dict]:
+    return [] if sales == 'retail' else wholesale_by_day(wholesale_documents(**scope))
+
+
+def _wholesale_channel() -> dict:
+    """Wholesale beside the sales channels: a line of its own, whichever the warehouse."""
+    return {
+        'name': _('Wholesale'), 'code': '', 'channel_type': 'WHOLESALE', 'channel_bucket': 'Wholesale',
+        'brand_name': None,
+    }
+
+
 # ── Public read API ──────────────────────────────────────────────────────
 
-def summary(*, company_id, brand_id, period: str, start_date=None, end_date=None) -> dict:
+@dataclass(frozen=True)
+class PeriodTotals:
+    website: Decimal
+    pos: Decimal
+    wholesale: Decimal
+    revenue: Decimal
+    orders: int
+    customers: int
+    average_order: Decimal
+
+
+def _period_totals(rng: PeriodRange, *, company_id, brand_id, sales: str) -> PeriodTotals:
     from apps.orders.models import Order
 
+    scope = {'company_id': company_id, 'brand_id': brand_id, 'start': rng.start, 'end': rng.end}
+    per_bucket = {'Website': Decimal('0'), 'POS': Decimal('0'), 'Other': Decimal('0')}
+    orders = completed = customers = 0
+    retail_clients = Order.objects.none().values('client_id')
+
+    if sales != 'wholesale':
+        for row in _filter_stats(DailyBrandChannelStats.objects.all(), **scope).order_by().values(
+            'sales_channel__channel_type',
+        ).annotate(
+            revenue=Coalesce(Sum('revenue'), Value(Decimal('0'))),
+            orders=Coalesce(Sum('orders_count'), Value(0)),
+        ):
+            per_bucket[_channel_bucket(row['sales_channel__channel_type'])] += row['revenue']
+            orders += row['orders']
+        placed = _filter_orders(Order.objects.all(), **scope).order_by()
+        # COUNT DISTINCT over the whole period, from the raw orders.
+        retail_clients = placed.exclude(client_id__isnull=True).values('client_id').distinct()
+        customers = retail_clients.count()
+        # The average order is a revenue figure: completed orders only, like the
+        # revenue. ``orders`` and ``customers`` are volumes: every order status.
+        completed = placed.filter(status=Order.Status.DONE).count()
+
+    wholesale = Decimal('0')
+    if sales != 'retail':
+        documents = wholesale_documents(**scope)
+        days = wholesale_by_day(documents)
+        wholesale = sum((day['revenue'] for day in days), Decimal('0'))
+        count = sum(day['orders'] for day in days)
+        orders += count
+        completed += count
+        # A company that also ordered at retail is one customer, not two.
+        customers += (
+            documents.exclude(partner__client_id__in=retail_clients)
+            .values('partner_id').distinct().count()
+        )
+
+    revenue = sum(per_bucket.values(), Decimal('0')) + wholesale
+    return PeriodTotals(
+        website=per_bucket['Website'], pos=per_bucket['POS'], wholesale=wholesale, revenue=revenue,
+        orders=orders, customers=customers, average_order=_safe_div(revenue, completed),
+    )
+
+
+def summary(
+    *, company_id, brand_id, period: str, start_date=None, end_date=None, sales: str = 'all',
+) -> dict:
     rng = period_range(period, start_date=start_date, end_date=end_date)
     prev = _previous_range(rng)
+    scope = {'company_id': company_id, 'brand_id': brand_id, 'sales': sales}
+    now = _period_totals(rng, **scope)
+    before = _period_totals(prev, **scope)
 
-    stats = _filter_stats(
-        DailyBrandChannelStats.objects.select_related('sales_channel'),
-        company_id=company_id, brand_id=brand_id, start=rng.start, end=rng.end,
-    )
-
-    per_bucket = {}
-    for row in stats.values('sales_channel__channel_type').annotate(
-        revenue=Coalesce(Sum('revenue'), Value(Decimal('0'))),
-        orders_count=Coalesce(Sum('orders_count'), Value(0)),
-    ):
-        bucket = _channel_bucket(row['sales_channel__channel_type'])
-        b = per_bucket.setdefault(bucket, {'revenue': Decimal('0'), 'orders': 0})
-        b['revenue'] += row['revenue']
-        b['orders'] += row['orders_count']
-
-    website_revenue = per_bucket.get('Website', {}).get('revenue', Decimal('0'))
-    pos_revenue = per_bucket.get('POS', {}).get('revenue', Decimal('0'))
-
-    totals = stats.aggregate(
-        total_revenue=Coalesce(Sum('revenue'), Value(Decimal('0'))),
-        total_orders=Coalesce(Sum('orders_count'), Value(0)),
-    )
-    total_revenue = totals['total_revenue']
-    total_orders = totals['total_orders']
-
-    # Customers — count DISTINCT across the entire period from raw orders
-    customers_count = (
-        _filter_orders(Order.objects.all(), company_id=company_id, brand_id=brand_id,
-                       start=rng.start, end=rng.end)
-        .exclude(client_id__isnull=True)
-        .values('client_id').distinct().count()
-    )
-
-    # Previous period — revenue & orders for growth
-    prev_totals = _filter_stats(
-        DailyBrandChannelStats.objects.all(),
-        company_id=company_id, brand_id=brand_id, start=prev.start, end=prev.end,
-    ).aggregate(
-        prev_revenue=Coalesce(Sum('revenue'), Value(Decimal('0'))),
-        prev_orders=Coalesce(Sum('orders_count'), Value(0)),
-    )
-    prev_revenue = prev_totals['prev_revenue']
-    prev_orders = prev_totals['prev_orders']
-    prev_customers = (
-        _filter_orders(Order.objects.all(), company_id=company_id, brand_id=brand_id,
-                       start=prev.start, end=prev.end)
-        .exclude(client_id__isnull=True)
-        .values('client_id').distinct().count()
-    )
-
-    # AOV is a revenue KPI, so divide the Done-only revenue by the count of
-    # DONE orders — this keeps it consistent with total_revenue. total_orders
-    # and customers_count above stay as volume metrics (all order statuses).
-    done_orders_count = _filter_orders(
-        Order.objects.filter(status=Order.Status.DONE),
-        company_id=company_id, brand_id=brand_id, start=rng.start, end=rng.end,
-    ).count()
-    prev_done_orders_count = _filter_orders(
-        Order.objects.filter(status=Order.Status.DONE),
-        company_id=company_id, brand_id=brand_id, start=prev.start, end=prev.end,
-    ).count()
-
-    average_order_value = _safe_div(total_revenue, done_orders_count)
-    prev_aov = _safe_div(prev_revenue, prev_done_orders_count)
-
-    revenue_growth = _growth_rate(total_revenue, prev_revenue)
-    orders_growth = _growth_rate(total_orders, prev_orders)
-    customers_growth = _growth_rate(customers_count, prev_customers)
-    aov_growth = _growth_rate(average_order_value, prev_aov)
+    revenue_growth = _growth_rate(now.revenue, before.revenue)
+    orders_growth = _growth_rate(now.orders, before.orders)
+    customers_growth = _growth_rate(now.customers, before.customers)
+    aov_growth = _growth_rate(now.average_order, before.average_order)
 
     # ── Insights ────────────────────────────────────────────────────────
-    best_channel = None
-    if website_revenue > pos_revenue and website_revenue > 0:
-        best_channel = 'Website'
-    elif pos_revenue > 0:
-        best_channel = 'POS'
-
-    total_channels = website_revenue + pos_revenue
-    concentration = float(_safe_div(
-        max(website_revenue, pos_revenue),
-        total_channels,
-    ) * 100) if total_channels else 0.0
+    channels = {'POS': now.pos, 'Website': now.website, 'Wholesale': now.wholesale}
+    total_channels = sum(channels.values())
+    leading = max(channels, key=channels.get)
+    best_channel = leading if channels[leading] > 0 else None
+    concentration = float(_safe_div(channels[leading], total_channels) * 100) if total_channels else 0.0
 
     warnings = []
-    if concentration >= 80 and total_channels > 0:
+    # Asking for wholesale only always gives 100 %: that is the filter, not a risk.
+    if concentration >= 80 and total_channels > 0 and sales != 'wholesale':
         # ``code`` is what the frontend keys off; ``message`` is the readable
         # fallback, in the request language (the BI cache key carries it).
         percent = {'percent': f'{concentration:.0f}'}
-        if website_revenue >= pos_revenue:
-            message = _('Website accounts for %(percent)s%% of revenue.') % percent
-        else:
-            message = _('POS accounts for %(percent)s%% of revenue.') % percent
+        message = {
+            'Website': _('Website accounts for %(percent)s%% of revenue.'),
+            'POS': _('POS accounts for %(percent)s%% of revenue.'),
+            'Wholesale': _('Wholesale accounts for %(percent)s%% of revenue.'),
+        }[leading] % percent
         warnings.append({
             'code': 'channel_concentration',
             'message': message,
@@ -277,19 +294,20 @@ def summary(*, company_id, brand_id, period: str, start_date=None, end_date=None
         'previous_period_start': prev.start.isoformat(),
         'previous_period_end': prev.end.isoformat(),
 
-        'total_revenue': str(total_revenue),
-        'orders_count': int(total_orders),
-        'customers_count': int(customers_count),
-        'average_order_value': str(average_order_value.quantize(Decimal('0.01'))),
+        'total_revenue': str(now.revenue),
+        'orders_count': int(now.orders),
+        'customers_count': int(now.customers),
+        'average_order_value': str(now.average_order.quantize(Decimal('0.01'))),
 
-        'website_revenue': str(website_revenue),
-        'pos_revenue': str(pos_revenue),
+        'website_revenue': str(now.website),
+        'pos_revenue': str(now.pos),
+        'wholesale_revenue': str(now.wholesale),
 
         'previous': {
-            'total_revenue': str(prev_revenue),
-            'orders_count': int(prev_orders),
-            'customers_count': int(prev_customers),
-            'average_order_value': str(prev_aov.quantize(Decimal('0.01'))),
+            'total_revenue': str(before.revenue),
+            'orders_count': int(before.orders),
+            'customers_count': int(before.customers),
+            'average_order_value': str(before.average_order.quantize(Decimal('0.01'))),
         },
 
         'growth': {
@@ -308,12 +326,12 @@ def summary(*, company_id, brand_id, period: str, start_date=None, end_date=None
     }
 
 
-def sales_chart(*, company_id, brand_id, period: str, start_date=None, end_date=None) -> dict:
+def sales_chart(
+    *, company_id, brand_id, period: str, start_date=None, end_date=None, sales: str = 'all',
+) -> dict:
     rng = period_range(period, start_date=start_date, end_date=end_date)
-    stats = _filter_stats(
-        DailyBrandChannelStats.objects.select_related('sales_channel'),
-        company_id=company_id, brand_id=brand_id, start=rng.start, end=rng.end,
-    )
+    scope = {'company_id': company_id, 'brand_id': brand_id, 'start': rng.start, 'end': rng.end}
+    stats = _retail_stats(sales, **scope)
 
     by_day: dict[date_cls, dict] = {}
 
@@ -326,6 +344,7 @@ def sales_chart(*, company_id, brand_id, period: str, start_date=None, end_date=
             'orders_count': 0,
             'website_revenue': Decimal('0'),
             'pos_revenue': Decimal('0'),
+            'wholesale_revenue': Decimal('0'),
         }
         cursor += timedelta(days=1)
 
@@ -348,6 +367,12 @@ def sales_chart(*, company_id, brand_id, period: str, start_date=None, end_date=
         elif bucket == 'POS':
             entry['pos_revenue'] += row['revenue']
 
+    for row in _wholesale_days(sales, **scope):
+        entry = by_day[row['date']]
+        entry['revenue'] += row['revenue']
+        entry['orders_count'] += row['orders']
+        entry['wholesale_revenue'] += row['revenue']
+
     series = []
     for day in sorted(by_day):
         e = by_day[day]
@@ -357,6 +382,7 @@ def sales_chart(*, company_id, brand_id, period: str, start_date=None, end_date=
             'orders_count': int(e['orders_count']),
             'website_revenue': str(e['website_revenue']),
             'pos_revenue': str(e['pos_revenue']),
+            'wholesale_revenue': str(e['wholesale_revenue']),
         })
 
     return {
@@ -367,7 +393,9 @@ def sales_chart(*, company_id, brand_id, period: str, start_date=None, end_date=
     }
 
 
-def sales_channel_chart(*, company_id, brand_id, period: str, start_date=None, end_date=None) -> dict:
+def sales_channel_chart(
+    *, company_id, brand_id, period: str, start_date=None, end_date=None, sales: str = 'all',
+) -> dict:
     """
     Per-channel daily revenue series.
 
@@ -375,15 +403,15 @@ def sales_channel_chart(*, company_id, brand_id, period: str, start_date=None, e
     where every row has the date plus one column per ``ch_<id>`` carrying
     that channel's revenue for the day. This is the shape Recharts likes
     for stacked area / multi-line charts driven by a dynamic ChartConfig.
+    Wholesale sales, if any, are one more column: ``wholesale``.
     """
 
     from apps.sales_channels.models import SalesChannel
 
     rng = period_range(period, start_date=start_date, end_date=end_date)
-    stats = _filter_stats(
-        DailyBrandChannelStats.objects.all(),
-        company_id=company_id, brand_id=brand_id, start=rng.start, end=rng.end,
-    )
+    scope = {'company_id': company_id, 'brand_id': brand_id, 'start': rng.start, 'end': rng.end}
+    stats = _retail_stats(sales, **scope)
+    wholesale = _wholesale_days(sales, **scope)
 
     # Resolve channel metadata once (active channels with any data in the period).
     channel_ids = list(stats.values_list('sales_channel_id', flat=True).distinct())
@@ -405,6 +433,8 @@ def sales_channel_chart(*, company_id, brand_id, period: str, start_date=None, e
         }
         for ch in channels
     ]
+    if wholesale:
+        channel_meta.append({'id': None, 'key': 'wholesale', **_wholesale_channel()})
 
     # Initialise every day x channel with 0 so the chart has no gaps.
     by_day: dict[date_cls, dict] = {}
@@ -425,6 +455,8 @@ def sales_channel_chart(*, company_id, brand_id, period: str, start_date=None, e
         key = f'ch_{r["sales_channel_id"]}'
         if key in by_day[day]:
             by_day[day][key] = float(r['revenue'] or 0)
+    for row in wholesale:
+        by_day[row['date']]['wholesale'] = float(row['revenue'])
 
     return {
         'period': period,
@@ -460,27 +492,47 @@ def _products_aggregate(base_orders):
     )
 
 
-def _paginate_slice(qs_or_list, *, page: int, page_size: int):
-    """Return (sliced_iterable, total_count, total_pages, page) for offset pagination.
-
-    Accepts either a Django QuerySet (uses ``.count()``) or a plain sequence
-    (uses ``len()``). We distinguish by ``model`` attribute presence so we
-    don't accidentally call the wrong ``count`` overload — ``list.count``
-    expects a value to count occurrences of, not a row count.
-    """
-
-    if hasattr(qs_or_list, 'model'):  # Django QuerySet
-        total = qs_or_list.count()
-    else:
-        total = len(qs_or_list)
-
+def _paginate_slice(rows: list, *, page: int, page_size: int):
+    """Return (rows of the page, total_count, total_pages, page)."""
     if page_size <= 0:
         page_size = 10
+    total = len(rows)
     total_pages = max(1, (total + page_size - 1) // page_size)
     page = max(1, min(page, total_pages))
     start = (page - 1) * page_size
-    end = start + page_size
-    return qs_or_list[start:end], total, total_pages, page
+    return rows[start:start + page_size], total, total_pages, page
+
+
+def _product_rows(rng: PeriodRange, *, company_id, brand_id, sales: str) -> dict[int, dict]:
+    """What was sold of each product in the period, by product id."""
+    from apps.orders.models import Order
+
+    scope = {'company_id': company_id, 'brand_id': brand_id, 'start': rng.start, 'end': rng.end}
+    sources = []
+    if sales != 'wholesale':
+        # Product revenue is revenue: completed (DONE) sales only.
+        sources.append(_products_aggregate(
+            _filter_orders(Order.objects.filter(status=Order.Status.DONE), **scope),
+        ))
+    if sales != 'retail':
+        sources.append(wholesale_products(wholesale_documents(**scope)))
+
+    products: dict[int, dict] = {}
+    for rows in sources:
+        for row in rows:
+            product = products.setdefault(row['product_id'], {
+                'product_id': row['product_id'],
+                'name': row['product__name'],
+                'barcode': row['product__barcode'],
+                'product_type': row['product__product_type'],
+                'sales_count': 0,
+                'quantity_sold': 0,
+                'revenue': Decimal('0'),
+            })
+            product['sales_count'] += int(row['sales_count'] or 0)
+            product['quantity_sold'] += int(row['quantity_sold'] or 0)
+            product['revenue'] += row['revenue'] or Decimal('0')
+    return products
 
 
 def _products_payload(
@@ -490,6 +542,7 @@ def _products_payload(
     period: str,
     start_date,
     end_date,
+    sales: str,
     page: int,
     page_size: int,
     ascending: bool,
@@ -507,27 +560,18 @@ def _products_payload(
         lines) — useful to keep the bad-products table to genuine slow-movers
         rather than zero-value noise.
     """
-    from apps.orders.models import Order
     from apps.products.models import Product
 
     rng = period_range(period, start_date=start_date, end_date=end_date)
-    # Product revenue is revenue: rank by completed (DONE) sales only.
-    base_orders = _filter_orders(
-        Order.objects.filter(status=Order.Status.DONE),
-        company_id=company_id, brand_id=brand_id,
-        start=rng.start, end=rng.end,
-    )
-
-    qs = _products_aggregate(base_orders)
+    rows = list(_product_rows(rng, company_id=company_id, brand_id=brand_id, sales=sales).values())
     if resell_only:
-        qs = qs.filter(product__product_type__in=Product.SELLABLE_TYPES)
+        rows = [row for row in rows if row['product_type'] in Product.SELLABLE_TYPES]
     if require_revenue:
-        qs = qs.filter(revenue__gt=0)
-    qs = qs.order_by(
-        'revenue' if ascending else '-revenue',
-        'quantity_sold' if ascending else '-quantity_sold',
-    )
-    sliced, count, total_pages, page = _paginate_slice(qs, page=page, page_size=page_size)
+        rows = [row for row in rows if row['revenue'] > 0]
+    # The product id settles ties, so a page never repeats or skips a product.
+    rows.sort(key=lambda row: row['product_id'])
+    rows.sort(key=lambda row: (row['revenue'], row['quantity_sold']), reverse=not ascending)
+    sliced, count, total_pages, page = _paginate_slice(rows, page=page, page_size=page_size)
 
     return {
         'period': period,
@@ -537,30 +581,19 @@ def _products_payload(
         'page': page,
         'page_size': page_size,
         'total_pages': total_pages,
-        'results': [
-            {
-                'product_id': r['product_id'],
-                'name': r['product__name'],
-                'barcode': r['product__barcode'],
-                'product_type': r['product__product_type'],
-                'sales_count': int(r['sales_count'] or 0),
-                'quantity_sold': int(r['quantity_sold'] or 0),
-                'revenue': str(r['revenue'] or Decimal('0')),
-            }
-            for r in sliced
-        ],
+        'results': [{**row, 'revenue': str(row['revenue'])} for row in sliced],
     }
 
 
 def top_products(
     *, company_id, brand_id, period: str,
     page: int = 1, page_size: int = 10,
-    start_date=None, end_date=None,
+    start_date=None, end_date=None, sales: str = 'all',
 ) -> dict:
     """Products ordered by revenue desc, with offset pagination."""
     return _products_payload(
         company_id=company_id, brand_id=brand_id, period=period,
-        start_date=start_date, end_date=end_date,
+        start_date=start_date, end_date=end_date, sales=sales,
         page=page, page_size=page_size, ascending=False,
     )
 
@@ -568,7 +601,7 @@ def top_products(
 def bad_products(
     *, company_id, brand_id, period: str,
     page: int = 1, page_size: int = 10,
-    start_date=None, end_date=None,
+    start_date=None, end_date=None, sales: str = 'all',
 ) -> dict:
     """
     Worst-performing resell products in the period.
@@ -586,7 +619,7 @@ def bad_products(
     """
     return _products_payload(
         company_id=company_id, brand_id=brand_id, period=period,
-        start_date=start_date, end_date=end_date,
+        start_date=start_date, end_date=end_date, sales=sales,
         page=page, page_size=page_size, ascending=True,
         resell_only=True, require_revenue=True,
     )
@@ -595,7 +628,7 @@ def bad_products(
 def trending_products(
     *, company_id, brand_id, period: str,
     page: int = 1, page_size: int = 10,
-    start_date=None, end_date=None,
+    start_date=None, end_date=None, sales: str = 'all',
 ) -> dict:
     """
     Products with the biggest revenue growth vs the previous period.
@@ -605,51 +638,25 @@ def trending_products(
     are flagged with ``growth_pct = None`` and treated as "new".
     """
 
-    from apps.orders.models import Order
-
     rng = period_range(period, start_date=start_date, end_date=end_date)
     prev = _previous_range(rng)
-
-    # Trending is a revenue-growth view: consider completed (DONE) sales only.
-    current_orders = _filter_orders(
-        Order.objects.filter(status=Order.Status.DONE),
-        company_id=company_id, brand_id=brand_id,
-        start=rng.start, end=rng.end,
-    )
-    previous_orders = _filter_orders(
-        Order.objects.filter(status=Order.Status.DONE),
-        company_id=company_id, brand_id=brand_id,
-        start=prev.start, end=prev.end,
-    )
-
-    current_rows = {
-        r['product_id']: r
-        for r in _products_aggregate(current_orders)
-    }
-    previous_revenue = {
-        r['product_id']: (r['revenue'] or Decimal('0'))
-        for r in _products_aggregate(previous_orders)
-    }
+    scope = {'company_id': company_id, 'brand_id': brand_id, 'sales': sales}
+    before = _product_rows(prev, **scope)
 
     enriched = []
-    for pid, r in current_rows.items():
-        prev_rev = previous_revenue.get(pid, Decimal('0'))
-        cur_rev = r['revenue'] or Decimal('0')
-        if prev_rev == 0:
+    for pid, row in _product_rows(rng, **scope).items():
+        revenue = row['revenue']
+        prev_revenue = before[pid]['revenue'] if pid in before else Decimal('0')
+        if prev_revenue == 0:
             growth_pct = None  # "new" — no prior baseline
-            sort_key = (1, float(cur_rev))  # rank new products by absolute revenue
+            sort_key = (1, float(revenue))  # rank new products by absolute revenue
         else:
-            growth_pct = float(_growth_rate(cur_rev, prev_rev))
+            growth_pct = float(_growth_rate(revenue, prev_revenue))
             sort_key = (0, growth_pct)
         enriched.append({
-            'product_id': pid,
-            'name': r['product__name'],
-            'barcode': r['product__barcode'],
-            'product_type': r['product__product_type'],
-            'sales_count': int(r['sales_count'] or 0),
-            'quantity_sold': int(r['quantity_sold'] or 0),
-            'revenue': str(cur_rev),
-            'previous_revenue': str(prev_rev),
+            **row,
+            'revenue': str(revenue),
+            'previous_revenue': str(prev_revenue),
             'growth_pct': growth_pct,
             '_sort': sort_key,
         })
@@ -680,33 +687,29 @@ def trending_products(
 def sales_channel_revenue(
     *, company_id, brand_id, period: str,
     page: int = 1, page_size: int = 10,
-    start_date=None, end_date=None,
+    start_date=None, end_date=None, sales: str = 'all',
 ) -> dict:
     """
     Per individual sales channel (not just Website/POS buckets).
 
     Returns one row per ``SalesChannel`` that has activity during the period,
     with ``revenue``, ``orders_count``, the channel's display name and type,
-    and the share of total revenue.
+    and the share of total revenue. Wholesale is one more row.
     """
 
     from apps.sales_channels.models import SalesChannel
 
     rng = period_range(period, start_date=start_date, end_date=end_date)
-    stats = _filter_stats(
-        DailyBrandChannelStats.objects.all(),
-        company_id=company_id, brand_id=brand_id, start=rng.start, end=rng.end,
-    )
-
-    agg = (
-        stats.values('sales_channel_id')
-        .annotate(
+    scope = {'company_id': company_id, 'brand_id': brand_id, 'start': rng.start, 'end': rng.end}
+    rows_by_channel = {
+        row['sales_channel_id']: row
+        for row in _retail_stats(sales, **scope).order_by().values('sales_channel_id').annotate(
             revenue=Coalesce(Sum('revenue'), Value(Decimal('0'))),
             orders_count=Coalesce(Sum('orders_count'), Value(0)),
         )
-        .order_by('-revenue')
-    )
-    rows_by_channel = {r['sales_channel_id']: r for r in agg}
+    }
+    wholesale = _wholesale_days(sales, **scope)
+    wholesale_revenue = sum((day['revenue'] for day in wholesale), Decimal('0'))
 
     # Bulk-load channel metadata (name, type, brand) — one query
     channels = {
@@ -715,15 +718,17 @@ def sales_channel_revenue(
         .filter(pk__in=rows_by_channel.keys())
     }
 
-    total_revenue = sum((r['revenue'] for r in rows_by_channel.values()), Decimal('0'))
+    total_revenue = sum((r['revenue'] for r in rows_by_channel.values()), wholesale_revenue)
+
+    def figures(revenue: Decimal, orders_count: int) -> dict:
+        share = float(_safe_div(revenue, total_revenue) * 100) if total_revenue else 0.0
+        return {'revenue': revenue, 'orders_count': int(orders_count), 'share_pct': round(share, 2)}
 
     results = []
     for ch_id, row in rows_by_channel.items():
         ch = channels.get(ch_id)
         if not ch:
             continue
-        revenue = row['revenue'] or Decimal('0')
-        share = float(_safe_div(revenue, total_revenue) * 100) if total_revenue else 0.0
         results.append({
             'sales_channel_id': ch.id,
             'name': ch.name,
@@ -732,12 +737,15 @@ def sales_channel_revenue(
             'channel_bucket': _channel_bucket(ch.channel_type),
             'brand_id': ch.brand_id,
             'brand_name': ch.brand.name if ch.brand_id else None,
-            'revenue': str(revenue),
-            'orders_count': int(row['orders_count'] or 0),
-            'share_pct': round(share, 2),
+            **figures(row['revenue'], row['orders_count']),
         })
+    if wholesale:
+        results.append({
+            'sales_channel_id': None, 'brand_id': None, **_wholesale_channel(),
+            **figures(wholesale_revenue, sum(day['orders'] for day in wholesale)),
+        })
+    results.sort(key=lambda row: row['revenue'], reverse=True)
 
-    # Already sorted by revenue desc thanks to the QuerySet ordering
     sliced, count, total_pages, page = _paginate_slice(
         results, page=page, page_size=page_size,
     )
@@ -751,7 +759,7 @@ def sales_channel_revenue(
         'page': page,
         'page_size': page_size,
         'total_pages': total_pages,
-        'results': list(sliced),
+        'results': [{**row, 'revenue': str(row['revenue'])} for row in sliced],
     }
 
 

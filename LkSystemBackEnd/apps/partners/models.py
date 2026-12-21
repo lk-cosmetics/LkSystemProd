@@ -8,6 +8,11 @@ What a partner owes, or is owed, is always derived from the documents:
 ``remaining = net_to_pay - amount_paid`` on every validated document, where
 ``amount_paid`` is the sum of that document's valid payments (kept up to date
 by ``services.PartnerPaymentService``).
+
+A wholesale customer that is already in Clients is linked to that record
+(``Partner.client``): name and contact details are typed once, in Clients, and
+copied here (``services.PartnerService.copy_client_identity``).
+Everything done on a document is kept in ``PartnerDocumentLog``.
 """
 
 from django.utils.translation import pgettext_lazy
@@ -42,6 +47,11 @@ class Partner(TrashableModel):
     brand = models.ForeignKey(
         'brands.Brand', on_delete=models.SET_NULL, null=True, blank=True,
         related_name='partners', help_text='Optional: the brand this partner mainly works with.',
+    )
+    client = models.ForeignKey(
+        'clients.Client', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='partners',
+        help_text='The same customer in Clients: its name and contact details come from there.',
     )
     kind = models.CharField(max_length=10, choices=Kind.choices, db_index=True)
     name = models.CharField(max_length=255)
@@ -79,6 +89,11 @@ class Partner(TrashableModel):
             models.UniqueConstraint(
                 fields=['company', 'name'], condition=models.Q(deleted_at__isnull=True),
                 name='unique_partner_name_per_company',
+            ),
+            models.UniqueConstraint(
+                fields=['client'],
+                condition=models.Q(deleted_at__isnull=True, client__isnull=False),
+                name='unique_partner_per_client',
             ),
         ]
 
@@ -238,7 +253,7 @@ class PartnerPayment(models.Model):
         CASH = 'CASH', pgettext_lazy('payment method', 'Cash')
         CHEQUE = 'CHEQUE', pgettext_lazy('payment method', 'Cheque')
         TRANSFER = 'TRANSFER', pgettext_lazy('payment method', 'Bank transfer')
-        TRAITE = 'TRAITE', pgettext_lazy('payment method', 'Traite (bill of exchange)')
+        TRAITE = 'TRAITE', pgettext_lazy('payment method', 'Bill of exchange')
         CARD = 'CARD', pgettext_lazy('payment method', 'Card')
         OTHER = 'OTHER', pgettext_lazy('payment method', 'Other')
 
@@ -254,12 +269,12 @@ class PartnerPayment(models.Model):
     amount = models.DecimalField(**MONEY)
     method = models.CharField(max_length=10, choices=Method.choices)
     reference = models.CharField(
-        max_length=60, blank=True, default='', help_text='Cheque / traite / transfer number.',
+        max_length=60, blank=True, default='', help_text='Cheque / bill of exchange / transfer number.',
     )
     bank = models.CharField(max_length=60, blank=True, default='')
     date = models.DateField()
     due_date = models.DateField(
-        null=True, blank=True, help_text='Due date (echeance) of a cheque or traite.',
+        null=True, blank=True, help_text='Due date (echeance) of a cheque or bill of exchange.',
     )
     status = models.CharField(
         max_length=10, choices=Status.choices, default=Status.VALID, db_index=True,
@@ -287,6 +302,43 @@ class PartnerPayment(models.Model):
 
     def __str__(self):
         return f'{self.get_method_display()} {self.amount} ({self.document})'
+
+
+class PartnerDocumentLog(models.Model):
+    """The history of a document: who did what, and when. Written by the
+    services, never edited; it goes only when the document is deleted for good."""
+
+    class Action(models.TextChoices):
+        CREATED = 'CREATED', 'Created'
+        UPDATED = 'UPDATED', 'Updated'
+        VALIDATED = 'VALIDATED', 'Validated'
+        CANCELLED = 'CANCELLED', 'Cancelled'
+        PAYMENT_RECORDED = 'PAYMENT_RECORDED', 'Payment recorded'
+        PAYMENT_CANCELLED = 'PAYMENT_CANCELLED', 'Payment cancelled'
+        FILE_ADDED = 'FILE_ADDED', 'File added'
+        FILE_REMOVED = 'FILE_REMOVED', 'File removed'
+        TRASHED = 'TRASHED', 'Moved to the trash'
+        RESTORED = 'RESTORED', 'Restored'
+
+    document = models.ForeignKey(PartnerDocument, on_delete=models.CASCADE, related_name='logs')
+    action = models.CharField(max_length=20, choices=Action.choices)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='+',
+    )
+    details = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        app_label = 'partners'
+        db_table = 'partner_document_log'
+        ordering = ['-created_at', '-id']
+        indexes = [
+            models.Index(fields=['document', 'created_at'], name='partner_doc_log_idx'),
+        ]
+
+    def __str__(self):
+        return f'{self.document_id} {self.action}'
 
 
 class PartnerSettings(models.Model):

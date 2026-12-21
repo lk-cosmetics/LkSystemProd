@@ -19,6 +19,7 @@ from apps.bi import cache as bi_cache
 from apps.bi.permissions import IsBIUser, is_platform_admin, scope_request_to_user
 from apps.bi.services import (
     PERIOD_CHOICES,
+    SALES_CHOICES,
     bad_products,
     product_resale_types,
     sales_channel_chart,
@@ -44,6 +45,24 @@ def _normalise_period(period: str) -> str:
     if period not in PERIOD_CHOICES:
         return '30d'
     return period
+
+
+def _normalise_sales(sales: str) -> str:
+    sales = (sales or 'all').lower()
+    return sales if sales in SALES_CHOICES else 'all'
+
+
+def _pagination_params(request, *, default_page_size=10, max_page_size=100):
+    try:
+        page = max(1, int(request.query_params.get('page', 1)))
+    except (TypeError, ValueError):
+        page = 1
+    try:
+        page_size = int(request.query_params.get('page_size', default_page_size))
+    except (TypeError, ValueError):
+        page_size = default_page_size
+    page_size = max(1, min(page_size, max_page_size))
+    return page, page_size
 
 
 @extend_schema(tags=['BI Dashboard'])
@@ -107,12 +126,34 @@ class BrandsListView(APIView):
         ])
 
 
+FILTER_PARAMETERS = [
+    OpenApiParameter('company_id', int, required=False),
+    OpenApiParameter('brand_id', int, required=False),
+    OpenApiParameter('period', str, required=False, enum=PERIOD_CHOICES),
+    OpenApiParameter('start_date', str, required=False, description='YYYY-MM-DD (custom period only)'),
+    OpenApiParameter('end_date', str, required=False, description='YYYY-MM-DD (custom period only)'),
+]
+SALES_PARAMETER = OpenApiParameter(
+    'sales', str, required=False, enum=SALES_CHOICES,
+    description='Website and point of sale orders (retail), wholesale documents, or both (default).',
+)
+PAGE_PARAMETERS = [
+    OpenApiParameter('page', int, required=False),
+    OpenApiParameter('page_size', int, required=False),
+]
+
+
 class _BaseBIView(APIView):
+    """One cached figure of the dashboard: a subclass names the service that
+    computes it (``compute``) and which parameters that service takes."""
+
     permission_classes = [IsAuthenticated, IsBIUser]
     kind: str = ''
+    compute = None
+    by_sales = True
+    paginated = False
 
-    def _resolve(self, request):
-        period = _normalise_period(_query_param(request, 'period', '30d'))
+    def _filters(self, request) -> dict:
         company_id, brand_id = scope_request_to_user(
             request.user,
             _query_param(request, 'company_id'),
@@ -122,253 +163,82 @@ class _BaseBIView(APIView):
             # No company means "every company" to the services: only platform
             # admins get that global view, anyone else must pick their company.
             raise PermissionDenied(_('Select a company first.'))
-        # Only honoured when period == 'custom'; ignored otherwise. ``YYYY-MM-DD``.
-        start_date = _query_param(request, 'start_date')
-        end_date = _query_param(request, 'end_date')
-        return company_id, brand_id, period, start_date, end_date
+        filters = {
+            'company_id': company_id,
+            'brand_id': brand_id,
+            'period': _normalise_period(_query_param(request, 'period', '30d')),
+            # Only honoured when period == 'custom'; ignored otherwise. ``YYYY-MM-DD``.
+            'start_date': _query_param(request, 'start_date'),
+            'end_date': _query_param(request, 'end_date'),
+        }
+        if self.by_sales:
+            filters['sales'] = _normalise_sales(_query_param(request, 'sales'))
+        return filters
+
+    def get(self, request):
+        filters = self._filters(request)
+        key = bi_cache.build_key(self.kind, **filters)
+        if self.paginated:
+            page, page_size = _pagination_params(request)
+            key = f'{key}:page:{page}:size:{page_size}'
+            filters.update(page=page, page_size=page_size)
+        return Response(bi_cache.get_or_set(key, lambda: self.compute(**filters)))
 
 
-@extend_schema(
-    tags=['BI Dashboard'],
-    parameters=[
-        OpenApiParameter('company_id', int, required=False),
-        OpenApiParameter('brand_id', int, required=False),
-        OpenApiParameter(
-            'period', str, required=False,
-            description='One of: 7d, 30d, 3m, ytd',
-        ),
-    ],
-)
+@extend_schema(tags=['BI Dashboard'], parameters=[*FILTER_PARAMETERS, SALES_PARAMETER])
 class SummaryView(_BaseBIView):
     kind = 'summary'
-
-    def get(self, request):
-        company_id, brand_id, period, start_date, end_date = self._resolve(request)
-        key = bi_cache.build_key(self.kind, company_id=company_id,
-                                 brand_id=brand_id, period=period,
-                                 start_date=start_date, end_date=end_date)
-        data = bi_cache.get_or_set(
-            key,
-            lambda: summary(company_id=company_id, brand_id=brand_id, period=period,
-                            start_date=start_date, end_date=end_date),
-        )
-        return Response(data)
+    compute = staticmethod(summary)
 
 
-@extend_schema(
-    tags=['BI Dashboard'],
-    parameters=[
-        OpenApiParameter('company_id', int, required=False),
-        OpenApiParameter('brand_id', int, required=False),
-        OpenApiParameter('period', str, required=False),
-    ],
-)
+@extend_schema(tags=['BI Dashboard'], parameters=[*FILTER_PARAMETERS, SALES_PARAMETER])
 class SalesChartView(_BaseBIView):
     kind = 'sales_chart'
-
-    def get(self, request):
-        company_id, brand_id, period, start_date, end_date = self._resolve(request)
-        key = bi_cache.build_key(self.kind, company_id=company_id,
-                                 brand_id=brand_id, period=period,
-                                 start_date=start_date, end_date=end_date)
-        data = bi_cache.get_or_set(
-            key,
-            lambda: sales_chart(company_id=company_id, brand_id=brand_id, period=period,
-                                start_date=start_date, end_date=end_date),
-        )
-        return Response(data)
+    compute = staticmethod(sales_chart)
 
 
-def _pagination_params(request, *, default_page_size=10, max_page_size=100):
-    try:
-        page = max(1, int(request.query_params.get('page', 1)))
-    except (TypeError, ValueError):
-        page = 1
-    try:
-        page_size = int(request.query_params.get('page_size', default_page_size))
-    except (TypeError, ValueError):
-        page_size = default_page_size
-    page_size = max(1, min(page_size, max_page_size))
-    return page, page_size
-
-
-@extend_schema(
-    tags=['BI Dashboard'],
-    parameters=[
-        OpenApiParameter('company_id', int, required=False),
-        OpenApiParameter('brand_id', int, required=False),
-        OpenApiParameter('period', str, required=False),
-        OpenApiParameter('page', int, required=False),
-        OpenApiParameter('page_size', int, required=False),
-    ],
-)
+@extend_schema(tags=['BI Dashboard'], parameters=[*FILTER_PARAMETERS, SALES_PARAMETER, *PAGE_PARAMETERS])
 class SalesChannelRevenueView(_BaseBIView):
     """Revenue and orders per individual sales channel, paginated."""
 
     kind = 'sales_channels'
-
-    def get(self, request):
-        company_id, brand_id, period, start_date, end_date = self._resolve(request)
-        page, page_size = _pagination_params(request, default_page_size=10)
-        key = (
-            f'{bi_cache.build_key(self.kind, company_id=company_id, brand_id=brand_id, period=period, start_date=start_date, end_date=end_date)}'
-            f':page:{page}:size:{page_size}'
-        )
-        data = bi_cache.get_or_set(
-            key,
-            lambda: sales_channel_revenue(
-                company_id=company_id, brand_id=brand_id, period=period,
-                start_date=start_date, end_date=end_date,
-                page=page, page_size=page_size,
-            ),
-        )
-        return Response(data)
+    compute = staticmethod(sales_channel_revenue)
+    paginated = True
 
 
-@extend_schema(
-    tags=['BI Dashboard'],
-    parameters=[
-        OpenApiParameter('company_id', int, required=False),
-        OpenApiParameter('brand_id', int, required=False),
-        OpenApiParameter('period', str, required=False),
-    ],
-)
+@extend_schema(tags=['BI Dashboard'], parameters=[*FILTER_PARAMETERS, SALES_PARAMETER])
 class SalesChannelChartView(_BaseBIView):
     """Daily per-channel revenue series for stacked-area / multi-line charts."""
 
     kind = 'sales_channel_chart'
-
-    def get(self, request):
-        company_id, brand_id, period, start_date, end_date = self._resolve(request)
-        key = bi_cache.build_key(self.kind, company_id=company_id,
-                                 brand_id=brand_id, period=period,
-                                 start_date=start_date, end_date=end_date)
-        data = bi_cache.get_or_set(
-            key,
-            lambda: sales_channel_chart(
-                company_id=company_id, brand_id=brand_id, period=period,
-                start_date=start_date, end_date=end_date,
-            ),
-        )
-        return Response(data)
+    compute = staticmethod(sales_channel_chart)
 
 
-@extend_schema(
-    tags=['BI Dashboard'],
-    parameters=[
-        OpenApiParameter('company_id', int, required=False),
-        OpenApiParameter('brand_id', int, required=False),
-        OpenApiParameter('period', str, required=False),
-        OpenApiParameter('page', int, required=False),
-        OpenApiParameter('page_size', int, required=False),
-    ],
-)
+@extend_schema(tags=['BI Dashboard'], parameters=[*FILTER_PARAMETERS, SALES_PARAMETER, *PAGE_PARAMETERS])
 class TopProductsView(_BaseBIView):
     kind = 'top_products'
-
-    def get(self, request):
-        company_id, brand_id, period, start_date, end_date = self._resolve(request)
-        page, page_size = _pagination_params(request, default_page_size=10)
-        key = (
-            f'{bi_cache.build_key(self.kind, company_id=company_id, brand_id=brand_id, period=period, start_date=start_date, end_date=end_date)}'
-            f':page:{page}:size:{page_size}'
-        )
-        data = bi_cache.get_or_set(
-            key,
-            lambda: top_products(
-                company_id=company_id, brand_id=brand_id, period=period,
-                start_date=start_date, end_date=end_date,
-                page=page, page_size=page_size,
-            ),
-        )
-        return Response(data)
+    compute = staticmethod(top_products)
+    paginated = True
 
 
-@extend_schema(
-    tags=['BI Dashboard'],
-    parameters=[
-        OpenApiParameter('company_id', int, required=False),
-        OpenApiParameter('brand_id', int, required=False),
-        OpenApiParameter('period', str, required=False),
-        OpenApiParameter('start_date', str, required=False, description='YYYY-MM-DD (custom period only)'),
-        OpenApiParameter('end_date', str, required=False, description='YYYY-MM-DD (custom period only)'),
-        OpenApiParameter('page', int, required=False),
-        OpenApiParameter('page_size', int, required=False),
-    ],
-)
+@extend_schema(tags=['BI Dashboard'], parameters=[*FILTER_PARAMETERS, SALES_PARAMETER, *PAGE_PARAMETERS])
 class BadProductsView(_BaseBIView):
     """Worst-selling products in the period (revenue asc among products that sold)."""
 
     kind = 'bad_products'
-
-    def get(self, request):
-        company_id, brand_id, period, start_date, end_date = self._resolve(request)
-        page, page_size = _pagination_params(request, default_page_size=10)
-        key = (
-            f'{bi_cache.build_key(self.kind, company_id=company_id, brand_id=brand_id, period=period, start_date=start_date, end_date=end_date)}'
-            f':page:{page}:size:{page_size}'
-        )
-        data = bi_cache.get_or_set(
-            key,
-            lambda: bad_products(
-                company_id=company_id, brand_id=brand_id, period=period,
-                start_date=start_date, end_date=end_date,
-                page=page, page_size=page_size,
-            ),
-        )
-        return Response(data)
+    compute = staticmethod(bad_products)
+    paginated = True
 
 
-@extend_schema(
-    tags=['BI Dashboard'],
-    parameters=[
-        OpenApiParameter('company_id', int, required=False),
-        OpenApiParameter('brand_id', int, required=False),
-        OpenApiParameter('period', str, required=False),
-        OpenApiParameter('page', int, required=False),
-        OpenApiParameter('page_size', int, required=False),
-    ],
-)
+@extend_schema(tags=['BI Dashboard'], parameters=[*FILTER_PARAMETERS, SALES_PARAMETER, *PAGE_PARAMETERS])
 class TrendingProductsView(_BaseBIView):
     kind = 'trending_products'
-
-    def get(self, request):
-        company_id, brand_id, period, start_date, end_date = self._resolve(request)
-        page, page_size = _pagination_params(request, default_page_size=10)
-        key = (
-            f'{bi_cache.build_key(self.kind, company_id=company_id, brand_id=brand_id, period=period, start_date=start_date, end_date=end_date)}'
-            f':page:{page}:size:{page_size}'
-        )
-        data = bi_cache.get_or_set(
-            key,
-            lambda: trending_products(
-                company_id=company_id, brand_id=brand_id, period=period,
-                start_date=start_date, end_date=end_date,
-                page=page, page_size=page_size,
-            ),
-        )
-        return Response(data)
+    compute = staticmethod(trending_products)
+    paginated = True
 
 
-@extend_schema(
-    tags=['BI Dashboard'],
-    parameters=[
-        OpenApiParameter('company_id', int, required=False),
-        OpenApiParameter('brand_id', int, required=False),
-        OpenApiParameter('period', str, required=False),
-    ],
-)
+@extend_schema(tags=['BI Dashboard'], parameters=FILTER_PARAMETERS)
 class ProductResaleTypesView(_BaseBIView):
     kind = 'resale_types'
-
-    def get(self, request):
-        company_id, brand_id, period, start_date, end_date = self._resolve(request)
-        key = bi_cache.build_key(self.kind, company_id=company_id,
-                                 brand_id=brand_id, period=period,
-                                 start_date=start_date, end_date=end_date)
-        data = bi_cache.get_or_set(
-            key,
-            lambda: product_resale_types(company_id=company_id, brand_id=brand_id, period=period,
-                                         start_date=start_date, end_date=end_date),
-        )
-        return Response(data)
+    compute = staticmethod(product_resale_types)
+    by_sales = False

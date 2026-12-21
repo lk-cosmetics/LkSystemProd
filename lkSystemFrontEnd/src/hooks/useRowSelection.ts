@@ -3,10 +3,11 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 /**
  * Ticked rows of the page on screen. A row that leaves the screen (another
  * page, a filter, a deletion) is unticked: a group action never touches a row
- * the user cannot see.
+ * the user cannot see. The ids are those of the database, or the keys of rows
+ * that are not saved yet.
  */
-export function useRowSelection(visibleIds: readonly number[]) {
-  const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
+export function useRowSelection<Id extends number | string>(visibleIds: readonly Id[]) {
+  const [selected, setSelected] = useState<ReadonlySet<Id>>(new Set());
   const visibleKey = visibleIds.join(',');
 
   useEffect(() => {
@@ -16,7 +17,7 @@ export function useRowSelection(visibleIds: readonly number[]) {
     });
   }, [visibleKey]);
 
-  const toggle = useCallback((id: number) => {
+  const toggle = useCallback((id: Id) => {
     setSelected(current => {
       const next = new Set(current);
       if (!next.delete(id)) next.add(id);
@@ -31,7 +32,7 @@ export function useRowSelection(visibleIds: readonly number[]) {
     return {
       ids,
       count: ids.length,
-      has: (id: number) => selected.has(id),
+      has: (id: Id) => selected.has(id),
       toggle,
       clear,
       /** For the checkbox of the table head. */
@@ -41,4 +42,4 @@ export function useRowSelection(visibleIds: readonly number[]) {
   }, [selected, visibleKey, toggle, clear]);
 }
 
-export type RowSelection = ReturnType<typeof useRowSelection>;
+export type RowSelection<Id extends number | string = number> = ReturnType<typeof useRowSelection<Id>>;

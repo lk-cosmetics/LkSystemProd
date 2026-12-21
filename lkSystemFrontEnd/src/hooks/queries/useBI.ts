@@ -36,6 +36,7 @@ const filterKey = (f: BIFilters) =>
     f.companyId ?? null,
     f.brandId ?? null,
     f.period ?? '30d',
+    f.sales ?? 'all',
     f.period === 'custom' ? f.startDate ?? null : null,
     f.period === 'custom' ? f.endDate ?? null : null,
   ] as const;

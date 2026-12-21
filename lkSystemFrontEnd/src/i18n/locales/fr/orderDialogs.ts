@@ -266,6 +266,9 @@ const orderDialogs = {
   create: {
     title: 'Créer une commande',
     description: 'Créez une commande manuellement. Le stock et les totaux sont recalculés sur le serveur.',
+    wholesaleTitle: 'Ce client est une société',
+    wholesaleBody: 'Prix HT, crédit, retenue à la source ou lettre de change : passez par Vente en gros.',
+    wholesaleAction: 'Ouvrir en vente en gros',
     brandFallback: 'Marque {{id}}',
     noMatch: 'Aucun produit ne correspond à « {{code}} »',
     needChannel: 'Choisissez un canal de vente pour créer la commande.',

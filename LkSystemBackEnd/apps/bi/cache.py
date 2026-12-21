@@ -54,6 +54,7 @@ def build_key(
     period: str,
     start_date=None,
     end_date=None,
+    sales: str = 'all',
     language: Optional[str] = None,
 ) -> str:
     """
@@ -61,7 +62,8 @@ def build_key(
 
     For predefined periods the date suffix is empty. ``period='custom'``
     appends the explicit window so two custom ranges don't share a cache
-    entry. The interface language comes last (``language`` defaults to the
+    entry; so does ``sales`` when only retail or only wholesale is asked for.
+    The interface language comes last (``language`` defaults to the
     active one) so a French response is never served to an English user.
 
     Example:
@@ -72,6 +74,8 @@ def build_key(
     suffix = ''
     if period == 'custom' and (start_date or end_date):
         suffix = f':s:{_norm(start_date)}:e:{_norm(end_date)}'
+    if sales != 'all':
+        suffix += f':sales:{sales}'
     return (
         f'dashboard:{kind}'
         f':company:{_norm(company_id)}'
@@ -144,8 +148,9 @@ def invalidate_for(company_id: Optional[int], brand_id: Optional[int]) -> None:
             for cid in (company_id, None):
                 for bid in (brand_id, None):
                     for language in _supported_languages():
-                        keys.append(build_key(
-                            kind, company_id=cid, brand_id=bid, period=p,
-                            language=language,
-                        ))
+                        for sales in ('all', 'retail', 'wholesale'):
+                            keys.append(build_key(
+                                kind, company_id=cid, brand_id=bid, period=p,
+                                sales=sales, language=language,
+                            ))
     invalidate_keys(keys)

@@ -15,6 +15,7 @@ from django.shortcuts import get_object_or_404
 
 from .models import Client
 from .filters import ClientFilterSet, ClientSearchFilter
+from .scope import clients_visible_to
 from .serializers import (
     ClientListSerializer,
     ClientDetailSerializer,
@@ -78,28 +79,7 @@ class ClientViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
 
     def visible_clients(self):
         """The clients in the user's scope, without the order counters."""
-        qs = super().get_queryset()
-        user = self.request.user
-
-        # Brand-workspace + multi-tenant scoping. ``visible_brand_ids`` is the
-        # shared source of truth used by every other module (products, orders,
-        # promotions, …): it narrows to the ACTIVE brand (``current_brand_id``)
-        # when a brand workspace is focused, to the selected company's brands for
-        # a company-scoped user, and returns None only for an unscoped global
-        # admin. Generic clients (no brand) stay visible inside a brand workspace
-        # so company-level records are never hidden — but a sibling brand's
-        # clients never leak in.
-        from apps.rbac.services import visible_brand_ids
-        brand_ids = visible_brand_ids(user)
-        if brand_ids is not None:
-            if not brand_ids:
-                return qs.none()
-            qs = qs.filter(Q(brand_id__in=brand_ids) | Q(brand__isnull=True))
-
-        # Tenant isolation by the active company (also applied for a global
-        # admin who has selected a company in the workspace switcher).
-        if user.current_company_id:
-            qs = qs.filter(company_id=user.current_company_id)
+        qs = clients_visible_to(self.request.user, super().get_queryset())
 
         # Explicit POS scope param: narrow to a single channel's brand on demand
         # (used by POS reads that pass a brand without a focused workspace).

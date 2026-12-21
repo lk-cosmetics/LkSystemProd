@@ -1,4 +1,4 @@
-import { IconBuildingStore, IconWorld } from '@tabler/icons-react';
+import { IconBuildingStore, IconTruckDelivery, IconWorld } from '@tabler/icons-react';
 import type { UseQueryResult } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 
@@ -27,6 +27,9 @@ function ChannelType({ row }: { row: BISalesChannelRow }) {
   if (row.channel_bucket === 'POS') {
     return <Badge variant="outline"><IconBuildingStore />{t('channels.pos')}</Badge>;
   }
+  if (row.channel_bucket === 'Wholesale') {
+    return <Badge variant="outline"><IconTruckDelivery />{t('channels.wholesale')}</Badge>;
+  }
   return <Badge variant="outline">{row.channel_type}</Badge>;
 }
 
@@ -49,7 +52,7 @@ export function BISalesChannelTable({ query, paging }: {
         <>
           <ul className="divide-y md:hidden">
             {rows.map(row => (
-              <li key={row.sales_channel_id} className="flex items-start justify-between gap-3 px-4 py-3">
+              <li key={row.sales_channel_id ?? 'wholesale'} className="flex items-start justify-between gap-3 px-4 py-3">
                 <div className="min-w-0 space-y-1.5">
                   <p className="text-sm font-medium break-words">{row.name}</p>
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
@@ -84,7 +87,7 @@ export function BISalesChannelTable({ query, paging }: {
             </TableHeader>
             <TableBody>
               {rows.map(row => (
-                <TableRow key={row.sales_channel_id}>
+                <TableRow key={row.sales_channel_id ?? 'wholesale'}>
                   <TableCell className="max-w-xs pl-6 whitespace-normal">
                     <p className="font-medium break-words">{row.name}</p>
                     <p className="text-xs text-muted-foreground">{row.code}</p>

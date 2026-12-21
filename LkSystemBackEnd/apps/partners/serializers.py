@@ -3,6 +3,8 @@ from decimal import Decimal
 
 from rest_framework import serializers
 
+from apps.clients.models import Client
+from apps.clients.scope import clients_visible_to
 from apps.products.models import Product
 from apps.sales_channels.models import SalesChannel
 
@@ -11,9 +13,11 @@ from .models import (
     PartnerAttachment,
     PartnerDocument,
     PartnerDocumentLine,
+    PartnerDocumentLog,
     PartnerPayment,
     PartnerSettings,
 )
+from .services import PartnerService
 
 MONEY_FIELD = {'max_digits': 14, 'decimal_places': 3}
 
@@ -24,6 +28,11 @@ def _user_name(user):
 
 class PartnerSerializer(serializers.ModelSerializer):
     brand_name = serializers.CharField(source='brand.name', read_only=True, default=None)
+    client_name = serializers.CharField(source='client.full_name', read_only=True, default=None)
+    client_is_blocked = serializers.BooleanField(source='client.is_blocked', read_only=True, default=False)
+    client_fields = serializers.SerializerMethodField(
+        help_text='What comes from the linked record of Clients, and is changed there.',
+    )
     # Balances annotated by the viewset (validated documents only).
     payable = serializers.SerializerMethodField()
     receivable = serializers.SerializerMethodField()
@@ -37,6 +46,7 @@ class PartnerSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'kind', 'name', 'contact_name', 'phone', 'email', 'address', 'city',
             'matricule_fiscale', 'payment_terms_days', 'rs_rate', 'brand', 'brand_name',
+            'client', 'client_name', 'client_is_blocked', 'client_fields',
             'is_active', 'notes', 'created_at', 'updated_at',
             'payable', 'receivable', 'overdue_payable', 'overdue_receivable', 'documents_count',
             'deleted_at', 'deleted_by_name',
@@ -69,6 +79,20 @@ class PartnerSerializer(serializers.ModelSerializer):
     def get_deleted_by_name(self, obj):
         return _user_name(obj.deleted_by)
 
+    def get_client_fields(self, obj):
+        return sorted(PartnerService.client_identity(obj.client)) if obj.client_id else []
+
+    def validate_client(self, client: Client | None):
+        if client is None or client.pk == getattr(self.instance, 'client_id', None):
+            return client
+        company_id = self.context.get('company_id') or getattr(self.instance, 'company_id', None)
+        visible = clients_visible_to(self.context['request'].user).filter(pk=client.pk, company_id=company_id)
+        if not visible.exists():
+            raise serializers.ValidationError(_('Client not found.'))
+        if Partner.objects.filter(client=client).exists():
+            raise serializers.ValidationError(_('This client is already linked to another partner.'))
+        return client
+
     def validate_rs_rate(self, value):
         if value is not None and not (Decimal('0') <= value <= Decimal('100')):
             raise serializers.ValidationError(_('A rate must be between 0 and 100 %.'))
@@ -88,7 +112,18 @@ class PartnerSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError({'name': _('A partner with this name already exists.')})
         if 'name' in attrs:
             attrs['name'] = attrs['name'].strip()
+        kind = attrs.get('kind', getattr(self.instance, 'kind', None))
+        client = attrs.get('client', getattr(self.instance, 'client', None))
+        if client is not None and kind == Partner.Kind.SUPPLIER:
+            raise serializers.ValidationError({
+                'client': _('Only a wholesale customer can be linked to a client.'),
+            })
         return attrs
+
+    def save(self, **kwargs):
+        partner = super().save(**kwargs)
+        PartnerService.copy_client_identity(partner)
+        return partner
 
 
 class PartnerDocumentLineSerializer(serializers.ModelSerializer):
@@ -124,6 +159,18 @@ class PartnerAttachmentSerializer(serializers.ModelSerializer):
 
     def get_uploaded_by_name(self, obj):
         return _user_name(obj.uploaded_by)
+
+
+class PartnerDocumentLogSerializer(serializers.ModelSerializer):
+    user_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = PartnerDocumentLog
+        fields = ['id', 'action', 'user_name', 'details', 'created_at']
+        read_only_fields = fields
+
+    def get_user_name(self, obj):
+        return _user_name(obj.user)
 
 
 class PartnerPaymentSerializer(serializers.ModelSerializer):
@@ -199,12 +246,13 @@ class PartnerDocumentDetailSerializer(PartnerDocumentSerializer):
     lines = PartnerDocumentLineSerializer(many=True, read_only=True)
     payments = PartnerPaymentWithAttachmentsSerializer(many=True, read_only=True)
     attachments = PartnerAttachmentSerializer(many=True, read_only=True)
+    logs = PartnerDocumentLogSerializer(many=True, read_only=True)
     tva_breakdown = serializers.SerializerMethodField()
     partner_detail = serializers.SerializerMethodField()
 
     class Meta(PartnerDocumentSerializer.Meta):
         fields = PartnerDocumentSerializer.Meta.fields + [
-            'lines', 'payments', 'attachments', 'tva_breakdown', 'partner_detail',
+            'lines', 'payments', 'attachments', 'logs', 'tva_breakdown', 'partner_detail',
         ]
         read_only_fields = fields
 
@@ -272,6 +320,15 @@ class PaymentInputSerializer(serializers.Serializer):
     reference = serializers.CharField(required=False, allow_blank=True, max_length=60)
     bank = serializers.CharField(required=False, allow_blank=True, max_length=60)
     notes = serializers.CharField(required=False, allow_blank=True)
+
+
+class ClientInputSerializer(serializers.Serializer):
+    client = serializers.PrimaryKeyRelatedField(queryset=Client.objects.none())
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Only what the user may see in Clients: anything else does not exist for them.
+        self.fields['client'].queryset = clients_visible_to(self.context['request'].user)
 
 
 class CancelInputSerializer(serializers.Serializer):
