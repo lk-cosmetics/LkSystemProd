@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: LkSystem\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-21 10:47+0000\n"
+"POT-Creation-Date: 2026-12-21 16:34+0000\n"
 "PO-Revision-Date: 2026-12-20 22:00+0100\n"
 "Last-Translator: LK System\n"
 "Language-Team: French\n"
@@ -11,6 +11,10 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+#: bulk.py
+msgid "Unknown action."
+msgstr "Action inconnue."
 
 #: exceptions.py
 msgid "related records"
@@ -35,7 +39,8 @@ msgstr "Saisissez une adresse web commençant par http:// ou https://."
 
 #: url_safety.py
 msgid "The web address must not contain a user name or password."
-msgstr "L'adresse web ne doit pas contenir de nom d'utilisateur ni de mot de passe."
+msgstr ""
+"L'adresse web ne doit pas contenir de nom d'utilisateur ni de mot de passe."
 
 #: url_safety.py
 msgid ""

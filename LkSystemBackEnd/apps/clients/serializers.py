@@ -122,6 +122,11 @@ class ClientCreateSerializer(serializers.ModelSerializer):
                 )
         return attrs
 
+    def to_representation(self, instance):
+        # Answer with the saved client as the detail view shows it (id, full
+        # name...), not with an echo of the form.
+        return ClientDetailSerializer(instance, context=self.context).data
+
 
 class ClientCreateFromPOSSerializer(serializers.ModelSerializer):
     """

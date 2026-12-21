@@ -21,6 +21,8 @@ from django.db.models.signals import post_delete
 from django.dispatch import receiver
 from django.utils import timezone
 
+from core.trash import TrashableModel
+
 from .tax import DEFAULT_SUPPLIER_RS_RATE, DEFAULT_TIMBRE, DEFAULT_TVA_RATE, RS_THRESHOLD_TTC
 
 MONEY = {'max_digits': 14, 'decimal_places': 3}
@@ -28,7 +30,7 @@ RATE = {'max_digits': 5, 'decimal_places': 2}
 ZERO = Decimal('0')
 
 
-class Partner(models.Model):
+class Partner(TrashableModel):
     class Kind(models.TextChoices):
         SUPPLIER = 'SUPPLIER', 'Supplier'
         CUSTOMER = 'CUSTOMER', 'Wholesale customer'
@@ -73,7 +75,11 @@ class Partner(models.Model):
         db_table = 'partner'
         ordering = ['name']
         constraints = [
-            models.UniqueConstraint(fields=['company', 'name'], name='unique_partner_name_per_company'),
+            # A name in the trash can be used again.
+            models.UniqueConstraint(
+                fields=['company', 'name'], condition=models.Q(deleted_at__isnull=True),
+                name='unique_partner_name_per_company',
+            ),
         ]
 
     def __str__(self):
@@ -88,10 +94,12 @@ class Partner(models.Model):
         return self.kind in (self.Kind.CUSTOMER, self.Kind.BOTH)
 
 
-class PartnerDocument(models.Model):
+class PartnerDocument(TrashableModel):
     """A purchase received from a supplier or a wholesale sale delivered to a
     customer. Editable while DRAFT; validating it numbers it and moves the
-    stock; cancelling it puts the stock back (only once no payment is left)."""
+    stock; cancelling it puts the stock back (only once no payment is left).
+    Only a draft or a cancelled document goes to the trash: what is in it
+    never counts in a balance or in the stock."""
 
     class DocType(models.TextChoices):
         PURCHASE = 'PURCHASE', pgettext_lazy('partner document', 'Purchase')

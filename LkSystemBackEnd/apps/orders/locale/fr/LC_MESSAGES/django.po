@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-21 11:09+0000\n"
+"POT-Creation-Date: 2026-12-21 16:33+0000\n"
 "PO-Revision-Date: 2026-12-20 22:00+0100\n"
 "Last-Translator: LK System\n"
 "Language-Team: French\n"
@@ -100,8 +100,8 @@ msgid "Select a company workspace to preview its next invoice number."
 msgstr "Sélectionnez une société pour voir son prochain numéro de facture."
 
 #: invoice_service.py
-msgid "This invoice number is already used by another order."
-msgstr "Ce numéro de facture est déjà utilisé par une autre commande."
+msgid "This invoice number is already used by another invoice."
+msgstr "Ce numéro est déjà utilisé par une autre facture."
 
 #: invoice_service.py
 msgid "This order has no invoice to delete."
@@ -1207,6 +1207,10 @@ msgid "This order is being handled by %(name)s. Your action was not applied."
 msgstr ""
 "Cette commande est en cours de traitement par %(name)s. Votre action n'a pas "
 "été appliquée."
+
+#: views.py
+msgid "Not found."
+msgstr "Introuvable."
 
 #: views.py
 msgid "This order already has an invoice."

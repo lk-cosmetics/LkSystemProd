@@ -73,6 +73,7 @@ LOCAL_APPS = [
     'apps.bi',              # Business Intelligence dashboard
     'apps.notifications',   # Role-based, user-targeted notifications
     'apps.partners',        # Suppliers, wholesale customers, their documents and payments
+    'apps.invoices',        # Invoices written by hand + the shared invoice numbering
 ]
 
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS

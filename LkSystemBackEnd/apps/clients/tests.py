@@ -4,12 +4,16 @@ shown as the bill-to tax number on invoices.
 
     python manage.py test apps.clients
 """
+from django.contrib.auth import get_user_model
 from django.test import TestCase
+from rest_framework.test import APIClient
 
 from apps.brands.models import Brand
 from apps.clients.models import Client
 from apps.clients.serializers import ClientCreateSerializer, ClientListSerializer
 from apps.company.models import Company
+from apps.orders.models import Order
+from apps.sales_channels.models import SalesChannel
 
 
 class ClientMatriculeFiscaleTests(TestCase):
@@ -129,3 +133,84 @@ class POSClientCreateIdempotencyTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertTrue(resp.data.get('existing'))
         self.assertEqual(Client.objects.filter(company=self.company, email='dup@x.com').count(), 1)
+
+
+class ClientListTests(TestCase):
+    """Search, filters and figures of the Clients page."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.company = Company.objects.create(name='LK', abbreviation='LK')
+        cls.brand = Brand.objects.create(company=cls.company, name='LK Brand')
+        cls.channel = SalesChannel.objects.create(
+            brand=cls.brand, name='Shop', code='SHOP', channel_type=SalesChannel.ChannelType.POS,
+        )
+        other = Company.objects.create(name='Other', abbreviation='OTH')
+        cls.admin = get_user_model().objects.create_user(
+            matricule='ADMIN1', email='admin@x.com', password='test-pass',
+            current_company=cls.company, is_staff=True, is_superuser=True,
+        )
+        cls.sana = Client.objects.create(
+            company=cls.company, email='sana@x.com', first_name='Sana', last_name='Ben Ali',
+            phone='+216 24 512 995', state='Sousse', source=Client.Source.POS,
+        )
+        cls.ines = Client.objects.create(
+            company=cls.company, email='ines@x.com', first_name='Ines', last_name='Trabelsi',
+            phone='55111222', state='Tunis', source=Client.Source.WOOCOMMERCE, is_blocked=True,
+        )
+        Client.objects.create(company=other, email='far@x.com', first_name='Far', phone='99888777')
+        Order.objects.create(
+            company=cls.company, brand=cls.brand, sales_channel=cls.channel, client=cls.sana, total='120.50',
+        )
+
+    def setUp(self):
+        self.api = APIClient()
+        self.api.force_authenticate(self.admin)
+
+    def found(self, **params):
+        resp = self.api.get('/api/v1/clients/', params)
+        self.assertEqual(resp.status_code, 200, resp.data)
+        return [row['first_name'] for row in resp.data['results']]
+
+    def test_a_phone_is_found_however_it_is_typed(self):
+        for typed in ('24512995', '24 512 995', '+216 24-512-995', '0021624512995', '512995'):
+            self.assertEqual(self.found(search=typed), ['Sana'], typed)
+
+    def test_search_covers_names_email_and_governorate(self):
+        for typed in ('sana', 'ben sana', 'sana@x', 'sousse'):
+            self.assertEqual(self.found(search=typed), ['Sana'], typed)
+
+    def test_filters(self):
+        self.assertEqual(self.found(governorate='tunis'), ['Ines'])
+        self.assertEqual(self.found(source='POS'), ['Sana'])
+        self.assertEqual(self.found(is_blocked='true'), ['Ines'])
+
+    def test_stats_count_the_company_once(self):
+        # A second order must not count its client twice.
+        Order.objects.create(
+            company=self.company, brand=self.brand, sales_channel=self.channel, client=self.sana, total='9.50',
+        )
+        resp = self.api.get('/api/v1/clients/stats/')
+        self.assertEqual(
+            resp.data, {'total': 2, 'woocommerce': 1, 'pos': 1, 'blocked': 1, 'points': '130.00'},
+        )
+
+    def test_saving_answers_with_the_client_as_the_page_shows_it(self):
+        url = '/api/v1/clients/'
+        created = self.api.post(url, {'first_name': 'Nour', 'last_name': 'Sassi', 'email': 'nour@x.com'}, format='json')
+        self.assertEqual(created.status_code, 201, created.data)
+        self.assertEqual(created.data['full_name'], 'Nour Sassi')
+        saved = self.api.patch(f"{url}{created.data['id']}/", {'address': '1 rue X'}, format='json')
+        self.assertEqual((saved.data['id'], saved.data['address']), (created.data['id'], '1 rue X'))
+        blocked = self.api.patch(f"{url}{created.data['id']}/block/", {'is_blocked': True}, format='json')
+        self.assertTrue(blocked.data['is_blocked'])
+
+    def test_a_client_never_moves_to_another_company(self):
+        other = Company.objects.get(name='Other')
+        foreign = Brand.objects.create(company=other, name='Foreign')
+        resp = self.api.patch(
+            f'/api/v1/clients/{self.sana.pk}/', {'company': other.pk, 'brand': foreign.pk, 'city': 'Msaken'}, format='json',
+        )
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.sana.refresh_from_db()
+        self.assertEqual((self.sana.company, self.sana.brand, self.sana.city), (self.company, None, 'Msaken'))

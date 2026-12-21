@@ -13,9 +13,14 @@ Business rules for partner documents and payments.
 * A new draft takes the company's ``PartnerSettings`` (timbre, FODEC, line
   TVA) and a draft's suggested retenue follows them until it is validated; a
   validated document keeps its own values for good.
+* Deleting goes through the trash: only a draft or a cancelled document, and
+  only a partner with nothing open, can go there; both can be restored. Deleting
+  for good also removes the lines, the cancelled payments and the justificatifs.
 """
 
 from __future__ import annotations
+
+import logging
 
 from django.utils.translation import gettext as _
 from collections import OrderedDict
@@ -23,11 +28,13 @@ from datetime import date as date_cls, timedelta
 from decimal import Decimal
 
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import F, Q, Sum
 from django.utils import timezone
 
 from .models import Partner, PartnerDocument, PartnerDocumentLine, PartnerPayment, PartnerSettings
 from .tax import DEFAULT_TVA_RATE, ZERO, LineInput, compute_document, money, suggested_rs_rate
+
+logger = logging.getLogger(__name__)
 
 
 class PartnerError(Exception):
@@ -133,6 +140,8 @@ class PartnerDocumentService:
     def _check_partner(partner, company, doc_type):
         if partner is None:
             raise PartnerError(_('Choose a partner.'), 'partner')
+        if partner.in_trash:
+            raise PartnerError(_('This partner is in the trash. Restore it first.'), 'partner')
         if partner.company_id != company.id:
             raise PartnerError(_('This partner belongs to another company.'), 'partner')
         if not partner.is_active:
@@ -299,20 +308,70 @@ class PartnerDocumentService:
         document.save()
         return document
 
+    # ── trash ─────────────────────────────────────────────────────────────
+
+    @staticmethod
+    def _deletable(document: PartnerDocument) -> PartnerDocument:
+        document = PartnerDocument.all_objects.select_for_update().get(pk=document.pk)
+        if document.status == PartnerDocument.Status.VALIDATED:
+            raise PartnerError(
+                _('%(number)s is validated: it counts in the stock and the accounts. Cancel it first, then delete it.')
+                % {'number': document.number},
+            )
+        return document
+
+    @classmethod
+    @transaction.atomic
+    def move_to_trash(cls, document: PartnerDocument, *, actor) -> None:
+        document = cls._deletable(document)
+        if not document.in_trash:
+            document.move_to_trash(actor)
+
+    @staticmethod
+    @transaction.atomic
+    def restore(document: PartnerDocument) -> None:
+        document = PartnerDocument.all_objects.select_for_update().select_related('partner').get(pk=document.pk)
+        if document.partner.in_trash:
+            raise PartnerError(
+                _('Restore the partner %(name)s first.') % {'name': document.partner.name},
+            )
+        document.take_out_of_trash()
+
+    @classmethod
+    @transaction.atomic
+    def delete_permanently(cls, document: PartnerDocument, *, actor) -> None:
+        document = cls._deletable(document)
+        logger.info(
+            'Partner document %s (%s, %s, net %s) of company %s deleted for good by user %s',
+            document.pk, document.doc_type, document.number or 'no number', document.net_to_pay,
+            document.company_id, actor.pk,
+        )
+        # A cancelled document only has cancelled payments left.
+        document.payments.all().delete()
+        document.delete()
+
     @staticmethod
     def _next_number(document: PartnerDocument) -> str:
         from apps.company.models import Company
+        from apps.inventory.models import InventoryMovement
         # One numbering at a time per company: the row lock serialises
         # concurrent validations so two documents never get the same number.
         Company.objects.select_for_update().only('id').get(pk=document.company_id)
         prefix = f"{_NUMBER_PREFIX[(document.doc_type, document.is_opening)]}-{document.date.year}-"
         last = (
-            PartnerDocument.objects
+            PartnerDocument.all_objects
             .filter(company_id=document.company_id, doc_type=document.doc_type, number__startswith=prefix)
             .order_by('-number').values_list('number', flat=True).first()
         )
-        sequence = int(last.rsplit('-', 1)[1]) + 1 if last else 1
-        return f'{prefix}{sequence:05d}'
+        # The stock history keeps the number of a document deleted for good:
+        # that number was printed and used, it is never given to another one.
+        last_moved = (
+            InventoryMovement.objects
+            .filter(sales_channel__brand__company_id=document.company_id, external_reference__startswith=prefix)
+            .order_by('-external_reference').values_list('external_reference', flat=True).first()
+        )
+        sequence = max((int(number.rsplit('-', 1)[1]) for number in (last, last_moved) if number), default=0)
+        return f'{prefix}{sequence + 1:05d}'
 
     @staticmethod
     def _move_stock(document, lines, *, stock_in: bool, movement: str, actor, note: str) -> None:
@@ -376,6 +435,60 @@ class PartnerDocumentService:
                 created_by=actor,
                 completed_at=now,
             )
+
+
+class PartnerService:
+    """Deleting and restoring a partner."""
+
+    @staticmethod
+    @transaction.atomic
+    def move_to_trash(partner: Partner, *, actor) -> None:
+        partner = Partner.all_objects.select_for_update().get(pk=partner.pk)
+        if partner.in_trash:
+            return
+        still_open = Q(status=PartnerDocument.Status.DRAFT) | Q(
+            status=PartnerDocument.Status.VALIDATED, amount_paid__lt=F('net_to_pay'),
+        )
+        if partner.documents.filter(still_open).exists():
+            raise PartnerError(
+                _('%(name)s still has drafts or documents to settle. Finish them, or deactivate the partner instead.')
+                % {'name': partner.name},
+            )
+        partner.move_to_trash(actor)
+
+    @staticmethod
+    @transaction.atomic
+    def restore(partner: Partner) -> None:
+        partner = Partner.all_objects.select_for_update().get(pk=partner.pk)
+        if not partner.in_trash:
+            return
+        if Partner.objects.filter(company_id=partner.company_id, name__iexact=partner.name).exists():
+            raise PartnerError(
+                _('Another partner is now called %(name)s. Rename it before restoring this one.')
+                % {'name': partner.name},
+            )
+        partner.take_out_of_trash()
+
+    @staticmethod
+    @transaction.atomic
+    def delete_permanently(partner: Partner, *, actor) -> None:
+        partner = Partner.all_objects.select_for_update().get(pk=partner.pk)
+        if PartnerDocument.all_objects.filter(partner=partner).exists():
+            raise PartnerError(
+                _('%(name)s has documents, some may be in the trash. A partner is deleted for good only without documents.')
+                % {'name': partner.name},
+            )
+        logger.info(
+            'Partner %s (%s) of company %s deleted for good by user %s',
+            partner.pk, partner.name, partner.company_id, actor.pk,
+        )
+        partner.delete()
+
+    @staticmethod
+    def set_active(partner: Partner, active: bool) -> None:
+        if partner.is_active != active:
+            partner.is_active = active
+            partner.save(update_fields=['is_active', 'updated_at'])
 
 
 class PartnerPaymentService:

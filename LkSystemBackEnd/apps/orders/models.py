@@ -13,7 +13,6 @@ Changelog (v2):
 """
 
 import random
-import re
 from decimal import Decimal
 
 from django.conf import settings
@@ -647,27 +646,6 @@ class Order(models.Model):
 
     def __str__(self):
         return f"Order {self.order_number} ({self.get_status_display()})"
-
-    @classmethod
-    def next_invoice_number(cls, company_id: int, year: int | None = None) -> str:
-        """Return the next company-wide invoice number.
-
-        Callers that persist the result must hold a row lock on the Company.
-        Reading the existing values in Python keeps this portable across the
-        PostgreSQL production database and the SQLite test database.
-        """
-        target_year = year or timezone.localdate().year
-        prefix = f'{target_year}/'
-        highest = 0
-        for value in (
-            cls.all_objects
-            .filter(company_id=company_id, invoice_number__startswith=prefix)
-            .values_list('invoice_number', flat=True)
-        ):
-            match = re.fullmatch(r'(\d{4})/(\d+)', value or '')
-            if match and int(match.group(1)) == target_year:
-                highest = max(highest, int(match.group(2)))
-        return f'{target_year}/{highest + 1:03d}'
 
     def save(self, *args, **kwargs):
         if not self.order_number:

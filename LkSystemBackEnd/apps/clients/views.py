@@ -10,11 +10,11 @@ from rest_framework.permissions import IsAuthenticated
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Q, Sum
 from django_filters.rest_framework import DjangoFilterBackend
-from rest_framework.filters import SearchFilter, OrderingFilter
+from rest_framework.filters import OrderingFilter
 from django.shortcuts import get_object_or_404
 
 from .models import Client
-from .filters import ClientFilterSet
+from .filters import ClientFilterSet, ClientSearchFilter
 from .serializers import (
     ClientListSerializer,
     ClientDetailSerializer,
@@ -52,14 +52,14 @@ class ClientViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
         'company', 'brand', 'sales_channel', 'reseller', 'created_by',
     ).all()
     permission_classes = [IsAuthenticated]
-    filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
+    filter_backends = [DjangoFilterBackend, ClientSearchFilter, OrderingFilter]
     filterset_class = ClientFilterSet
-    search_fields = ['email', 'first_name', 'last_name', 'phone']
+    search_fields = ['email', 'first_name', 'last_name', 'phone', 'phone_normalized', 'state']
     ordering_fields = ['created_at', 'email', 'first_name', 'points', 'number_of_orders']
     ordering = ['-created_at']
 
     def get_queryset(self):
-        qs = super().get_queryset().annotate(
+        return self.visible_clients().annotate(
             calculated_points=Sum('orders__total', filter=Q(orders__is_deleted=False)),
             calculated_order_count=Count('orders', filter=Q(orders__is_deleted=False), distinct=True),
             calculated_return_count=Count(
@@ -75,7 +75,10 @@ class ClientViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
                 distinct=True,
             ),
         )
-        
+
+    def visible_clients(self):
+        """The clients in the user's scope, without the order counters."""
+        qs = super().get_queryset()
         user = self.request.user
 
         # Brand-workspace + multi-tenant scoping. ``visible_brand_ids`` is the
@@ -106,6 +109,20 @@ class ClientViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
             qs = qs.filter(Q(brand_id=brand) | Q(brand__isnull=True))
 
         return qs
+
+    @action(detail=False, methods=['get'])
+    def stats(self, request):
+        """The figures above the list, for every client in scope."""
+        clients = self.visible_clients().order_by()
+        figures = clients.aggregate(
+            total=Count('id'),
+            woocommerce=Count('id', filter=Q(source=Client.Source.WOOCOMMERCE)),
+            pos=Count('id', filter=Q(source=Client.Source.POS)),
+            blocked=Count('id', filter=Q(is_blocked=True)),
+        )
+        # Same definition as the points of each row of the list.
+        points = Order.objects.filter(client__in=clients.values('pk'), is_deleted=False).aggregate(sum=Sum('total'))
+        return Response({**figures, 'points': str(points['sum'] or 0)})
 
     def get_serializer_class(self):
         if self.action == 'list':
@@ -151,6 +168,20 @@ class ClientViewSet(ActionPermissionMixin, viewsets.ModelViewSet):
                     raise ValidationError({'email': _('A client with this email already exists.')})
 
         serializer.save(**extra)
+
+    def perform_update(self, serializer):
+        # A client never changes company, and only moves to a brand its editor
+        # may reach.
+        from apps.rbac.services import visible_brand_ids
+        serializer.validated_data.pop('company', None)
+        brand = serializer.validated_data.get('brand')
+        allowed = visible_brand_ids(self.request.user)
+        if brand is not None and (
+            brand.company_id != serializer.instance.company_id
+            or (allowed is not None and brand.id not in allowed)
+        ):
+            serializer.validated_data.pop('brand')
+        serializer.save()
 
     @action(detail=False, methods=['post'], url_path='create-from-pos')
     def create_from_pos(self, request):

@@ -438,37 +438,33 @@ class OrderDetailSerializer(OrderListSerializer):
         return OrderStockAvailabilityService.channel_breakdown(obj)
 
 
-class InvoiceListSerializer(serializers.ModelSerializer):
-    """Compact invoice registry row backed directly by the Order table."""
+class InvoiceListSerializer(serializers.Serializer):
+    """A row of ``InvoiceService.registry_queryset``. ``id`` is the order for
+    the ``ORDER`` kind and the manual invoice for the ``MANUAL`` kind."""
 
-    company_name = serializers.CharField(source='company.name', read_only=True)
-    brand = serializers.IntegerField(source='brand_id', read_only=True)
-    brand_name = serializers.CharField(source='brand.name', read_only=True, default=None)
-    client_id = serializers.IntegerField(read_only=True)
+    kind = serializers.CharField()
+    id = serializers.IntegerField()
+    invoice_number = serializers.CharField()
+    invoice_date = serializers.DateField()
+    order_number = serializers.CharField(source='order_reference')
+    company = serializers.IntegerField()
+    company_name = serializers.CharField()
+    brand = serializers.IntegerField()
+    brand_name = serializers.CharField()
+    client_id = serializers.IntegerField(source='billed_client')
     client_name = serializers.SerializerMethodField()
-    phone = serializers.SerializerMethodField()
-
-    class Meta:
-        model = Order
-        fields = [
-            'id', 'invoice_number', 'invoice_date', 'order_number',
-            'company', 'company_name', 'brand', 'brand_name',
-            'client_id', 'client_name', 'phone',
-            'source', 'payment_status', 'currency', 'total',
-            'invoice_issued_at', 'created_at', 'updated_at',
-        ]
-        read_only_fields = fields
+    phone = serializers.CharField(source='invoice_client_phone')
+    source = serializers.CharField(source='origin')
+    payment_status = serializers.CharField()
+    currency = serializers.CharField()
+    total = serializers.DecimalField(max_digits=14, decimal_places=3)
+    invoice_issued_at = serializers.DateTimeField(source='issued_at')
+    created_at = serializers.DateTimeField()
+    updated_at = serializers.DateTimeField()
 
     @staticmethod
-    def get_client_name(obj):
-        return (
-            obj.invoice_client_name
-            or _('Walk-in customer')
-        )
-
-    @staticmethod
-    def get_phone(obj):
-        return obj.invoice_client_phone
+    def get_client_name(row):
+        return row['invoice_client_name'] or _('Walk-in customer')
 
 
 class InvoiceMutationSerializer(serializers.Serializer):

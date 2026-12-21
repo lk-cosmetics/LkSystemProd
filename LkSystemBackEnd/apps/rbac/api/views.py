@@ -21,6 +21,7 @@ from collections import defaultdict
 from django.contrib.auth import get_user_model
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
@@ -453,6 +454,31 @@ class AssignmentViewSet(viewsets.ViewSet):
             ).exists():
                 raise PermissionDenied(_('Scope channel is outside your company.'))
 
+    @staticmethod
+    def _scope_for(role, target, data):
+        """The one scope the assignment is stored at, from the role's own scope.
+
+        A row without any scope counts in every company, so only a platform
+        role may have one: a company role takes the user's company, and a brand
+        or channel role needs its brand or channel.
+        """
+        scope = {'company_id': None, 'brand_id': None, 'sales_channel_id': None}
+        if role.scope_type == 'platform':
+            return scope
+        if role.scope_type == 'brand':
+            field, message = 'brand_id', _('Choose the brand this role is for.')
+        elif role.scope_type == 'channel':
+            field, message = 'sales_channel_id', _('Choose the sales channel this role is for.')
+        else:
+            field, message = 'company_id', _('This user does not belong to a company yet.')
+        value = data.get(field)
+        if field == 'company_id':
+            value = value or target.current_company_id
+        if not value:
+            raise ValidationError({field: message})
+        scope[field] = value
+        return scope
+
     def list(self, request):
         """List assignments (a non-platform actor sees only their company)."""
         user = request.user
@@ -537,12 +563,8 @@ class AssignmentViewSet(viewsets.ViewSet):
         # Server-side authorisation — defence in depth, never trust the client.
         self._assert_target_in_company(actor, target)
         self._assert_role_assignable(actor, role)
-        self._assert_scope_in_company(
-            actor,
-            company_id=d.get('company_id'),
-            brand_id=d.get('brand_id'),
-            sales_channel_id=d.get('sales_channel_id'),
-        )
+        scope = self._scope_for(role, target, d)
+        self._assert_scope_in_company(actor, **scope)
         # Privilege ceiling: cannot hand out a role more powerful than yourself.
         if not PermissionService.is_platform_admin(actor):
             from apps.rbac.provisioning import assert_within_ceiling
@@ -553,9 +575,7 @@ class AssignmentViewSet(viewsets.ViewSet):
         assignment, created = UserRole.objects.get_or_create(
             user_id=d['user_id'],
             role_id=d['role_id'],
-            company_id=d.get('company_id'),
-            brand_id=d.get('brand_id'),
-            sales_channel_id=d.get('sales_channel_id'),
+            **scope,
             defaults={'assigned_by': actor},
         )
 

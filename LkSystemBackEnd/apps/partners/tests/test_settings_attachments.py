@@ -291,10 +291,14 @@ class AttachmentTests(SettingsAndFilesTestCase):
         self.assertFalse(PartnerAttachment.objects.filter(pk=attachment['id']).exists())
         self.assertFalse(default_storage.exists(name))
 
-    def test_deleting_a_draft_takes_its_files_along(self):
+    def test_a_draft_keeps_its_files_in_the_trash_and_takes_them_along_for_good(self):
         attachment = self.upload(PartnerDocumentViewSet, self.purchase['id'], PDF, 'devis.pdf').data
         name = PartnerAttachment.objects.get(pk=attachment['id']).file.name
-        with self.captureOnCommitCallbacks(execute=True):
-            resp = self.call(PartnerDocumentViewSet, {'delete': 'destroy'}, self.ceo, 'delete', pk=self.purchase['id'])
-        self.assertEqual(resp.status_code, 204)
-        self.assertFalse(default_storage.exists(name))
+        for query, still_there in (('', True), ('?permanent=true', False)):
+            with self.captureOnCommitCallbacks(execute=True):
+                resp = self.call(
+                    PartnerDocumentViewSet, {'delete': 'destroy'}, self.ceo, 'delete',
+                    pk=self.purchase['id'], query=query,
+                )
+            self.assertEqual(resp.status_code, 204)
+            self.assertEqual(default_storage.exists(name), still_there)
