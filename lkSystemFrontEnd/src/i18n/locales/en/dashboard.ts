@@ -5,6 +5,7 @@ const dashboard = {
     live: 'Live',
     liveHint: 'Near real-time view, refreshes every 30 s while the tab is active.',
     period: 'Period',
+    sales: 'Sales',
     from: 'From',
     to: 'To',
     startDateLabel: 'Custom range start date',
@@ -24,6 +25,11 @@ const dashboard = {
     currentYear: 'Current year',
     custom: 'Custom range…',
   },
+  salesScope: {
+    all: 'All sales',
+    retail: 'Retail (website and POS)',
+    wholesale: 'Wholesale',
+  },
   states: {
     noCompany: "You don't have any company assigned yet. Please contact your administrator.",
     invalidRange: 'Pick a valid date range — the end date must be on or after the start date.',
@@ -32,6 +38,7 @@ const dashboard = {
   channels: {
     website: 'Website',
     pos: 'POS',
+    wholesale: 'Wholesale',
   },
   kpi: {
     totalRevenue: 'Total Revenue',
@@ -39,7 +46,6 @@ const dashboard = {
     customers: 'Customers',
     averageOrderValue: 'Avg. Order Value',
     vsPrevious: 'vs previous period',
-    revenueSplit: 'Website {{website}} · POS {{pos}}',
     previousPeriod: 'Previous period: {{value}}',
   },
   charts: {

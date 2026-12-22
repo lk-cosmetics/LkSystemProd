@@ -13,6 +13,7 @@
  */
 import { useMemo, useState, useCallback, useRef, useEffect, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router-dom';
 import { Trans } from '@/i18n/Trans';
 import i18n from '@/i18n';
 import { formatDate, formatDateTime } from '@/i18n/format';
@@ -53,6 +54,7 @@ import { Thumbnail } from '@/components/ui/thumbnail';
 import { TUNISIA_GOVERNORATE_OPTIONS } from '@/constants/tunisia';
 import { useCurrentCompany } from '@/hooks/queries/useCompanies';
 import { useIsMobile } from '@/hooks/use-mobile';
+import { hasPermission } from '@/hooks/useAuth';
 import { cn } from '@/lib/utils';
 import { productService } from '@/services/product.service';
 import { promotionService } from '@/services/promotion.service';
@@ -2715,6 +2717,10 @@ export function CreateOrderDialog({
   // The user's focused workspace brand (null = whole-company focus). Used to
   // pre-scope the dialog so a multi-brand company doesn't dump every channel.
   const activeBrandId = useAuthStore(s => s.user?.current_brand_id ?? null);
+  // A company that buys at HT prices, on credit or with a retenue is a wholesale sale.
+  const user = useAuthStore(s => s.user);
+  const canSellWholesale = ['manage_wholesale_sales', 'manage_partners', 'view_clients']
+    .every(permission => hasPermission(user, permission));
   const [brandFilter, setBrandFilter] = useState('');
   const [channelId, setChannelId] = useState('');
   const [products, setProducts] = useState<ProductListItem[]>([]);
@@ -3043,6 +3049,19 @@ export function CreateOrderDialog({
               brandId={brandId ?? null}
               disabled={isLoading}
             />
+            {client?.client_type === 'COMPANY' && canSellWholesale && (
+              <Notice
+                tone="info"
+                title={t('create.wholesaleTitle')}
+                action={(
+                  <Button asChild size="sm" variant="outline">
+                    <Link to={`/dashboard/wholesale?edit=new&client=${client.id}`}>{t('create.wholesaleAction')}</Link>
+                  </Button>
+                )}
+              >
+                {t('create.wholesaleBody')}
+              </Notice>
+            )}
           </Section>
 
           <Section title={t('create.productsTitle')} hint={t('create.productsHint')}>

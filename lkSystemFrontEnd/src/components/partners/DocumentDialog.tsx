@@ -32,6 +32,7 @@ import { apiErrorMessage } from '@/utils/apiError';
 import { formatMoney } from '@/utils/money';
 import { Attachments, QueuedFiles, uploadFiles } from './Attachments';
 import { DOCUMENT_COPY, copyKind, validationNotice } from './documentCopy';
+import { DocumentHistory } from './DocumentHistory';
 import { dateLabel, dueHint, isOverdue, num, rateLabel, today } from './format';
 import { PartnerDocumentPrint, type PartnerPrintKind } from './PartnerDocumentPrint';
 import { AmountRow, Chip, DocumentStatus, ReasonField, Segmented, SettleBar } from './partner-ui';
@@ -106,13 +107,19 @@ function DocumentView({ doc, docType, onEdit, onUpdated, onDelete }: DocumentVie
     }
   };
 
-  /** After a payment was saved: a failed refresh must not read as a failed payment. */
+  /** After something was saved: a failed refresh must not read as a failed action. */
   const reload = async () => {
     try {
       onUpdated(await partnerService.getDocument(doc.id));
     } catch {
       toast.error(t('sheet.refreshFailed'));
     }
+  };
+
+  /** The files show at once; the history of the document comes from the server. */
+  const changeFiles = (next: PartnerDocumentDetail) => {
+    onUpdated(next);
+    void reload();
   };
 
   const confirmCancelPayment = async () => {
@@ -162,7 +169,7 @@ function DocumentView({ doc, docType, onEdit, onUpdated, onDelete }: DocumentVie
       <AppDialogBody>
       {/* The popup is as wide as this only on a computer: what the document is
           about on the left, what goes with it on the right. */}
-      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_19rem] lg:gap-8">
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_19rem] lg:grid-rows-[auto_1fr] lg:gap-8">
       <dl className="grid grid-cols-2 gap-x-6 gap-y-4 text-sm sm:grid-cols-3 lg:col-start-2 lg:grid-cols-1">
         <Meta label={t('common:fields.date')}>{dateLabel(doc.date)}</Meta>
         <Meta label={t('list.due')}>
@@ -235,7 +242,7 @@ function DocumentView({ doc, docType, onEdit, onUpdated, onDelete }: DocumentVie
                       <p className="font-medium">{line.description}</p>
                       <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
                         {line.quantity} × {formatMoney(line.unit_price_ht)}
-                        {num(line.discount_percent) ? ` · remise ${rateLabel(line.discount_percent)}` : ''}
+                        {num(line.discount_percent) ? ` · ${t('sheet.discount', { rate: rateLabel(line.discount_percent) })}` : ''}
                         {` · TVA ${rateLabel(line.tva_rate)}`}
                         {line.product_barcode ? ` · ${line.product_barcode}` : ''}
                       </p>
@@ -282,7 +289,7 @@ function DocumentView({ doc, docType, onEdit, onUpdated, onDelete }: DocumentVie
                         </p>
                         <p className="mt-0.5 text-xs text-muted-foreground">
                           {dateLabel(payment.date)}
-                          {payment.due_date && payment.due_date !== payment.date ? ` · échéance ${dateLabel(payment.due_date)}` : ''}
+                          {payment.due_date && payment.due_date !== payment.date ? ` · ${t('sheet.dueOn', { date: dateLabel(payment.due_date) })}` : ''}
                           {payment.created_by_name ? ` · ${payment.created_by_name}` : ''}
                           {payment.status === 'CANCELLED'
                             ? ` · ${payment.cancel_reason
@@ -309,7 +316,7 @@ function DocumentView({ doc, docType, onEdit, onUpdated, onDelete }: DocumentVie
                         target={{ kind: 'payment', id: payment.id }}
                         attachments={payment.attachments ?? []}
                         canEdit={canPay}
-                        onChange={next => onUpdated({
+                        onChange={next => changeFiles({
                           ...doc,
                           payments: doc.payments.map(item => (item.id === payment.id ? { ...item, attachments: next } : item)),
                         })}
@@ -330,7 +337,7 @@ function DocumentView({ doc, docType, onEdit, onUpdated, onDelete }: DocumentVie
             target={{ kind: 'document', id: doc.id }}
             attachments={doc.attachments ?? []}
             canEdit={canManage}
-            onChange={next => onUpdated({ ...doc, attachments: next })}
+            onChange={next => changeFiles({ ...doc, attachments: next })}
           />
         </Section>
 
@@ -339,6 +346,8 @@ function DocumentView({ doc, docType, onEdit, onUpdated, onDelete }: DocumentVie
             <p className="whitespace-pre-line text-sm text-muted-foreground">{doc.notes}</p>
           </Section>
         )}
+
+        <DocumentHistory logs={doc.logs} />
       </div>
       </div>
       </AppDialogBody>
@@ -452,6 +461,16 @@ function Meta({ label, children }: { label: string; children: ReactNode }) {
 const NEEDS_DUE_DATE: PaymentMethod[] = ['CHEQUE', 'TRAITE'];
 const NEEDS_BANK: PaymentMethod[] = ['CHEQUE', 'TRAITE', 'TRANSFER'];
 
+/** What the reference of a payment is called, in `partners:payment`. */
+const REFERENCE_LABELS = {
+  CASH: 'payment.receiptNumber',
+  CHEQUE: 'payment.chequeNumber',
+  TRANSFER: 'payment.transferReference',
+  TRAITE: 'payment.traiteNumber',
+  CARD: 'payment.number',
+  OTHER: 'payment.number',
+} as const satisfies Record<PaymentMethod, string>;
+
 function PaymentForm({ doc, title, attachLabel, submitLabel, onCancel, onSaved }: {
   doc: PartnerDocumentDetail;
   title: string;
@@ -555,7 +574,7 @@ function PaymentForm({ doc, title, attachLabel, submitLabel, onCancel, onSaved }
             )}
           </FormField>
         )}
-        <FormField label={form.method === 'TRANSFER' ? t('payment.transferReference') : form.method === 'CASH' ? t('payment.receiptNumber') : t('payment.number')}>
+        <FormField label={t(REFERENCE_LABELS[form.method])}>
           {id => (
             <Input id={id} value={form.reference}
               onChange={event => setForm(current => ({ ...current, reference: event.target.value }))} />

@@ -5,6 +5,7 @@ from .aggregation import (
 )
 from .dashboard import (
     PERIOD_CHOICES,
+    SALES_CHOICES,
     period_range,
     summary,
     sales_chart,
@@ -21,6 +22,7 @@ __all__ = [
     'recompute_for_company_brand_date',
     'recompute_range',
     'PERIOD_CHOICES',
+    'SALES_CHOICES',
     'period_range',
     'summary',
     'sales_chart',

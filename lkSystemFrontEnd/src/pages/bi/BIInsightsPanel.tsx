@@ -19,7 +19,7 @@ import {
 } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 
-import type { BIInsightWarning, BISummary } from '@/services/bi.service';
+import type { BIChannelBucket, BIInsightWarning, BISummary } from '@/services/bi.service';
 
 import { cn } from '@/lib/utils';
 
@@ -71,23 +71,25 @@ function healthBadge(t: TFunction<'dashboard'>, health: BISummary['insights']['b
   );
 }
 
-/** The API sends the channel bucket as a fixed code ("Website" / "POS"). */
-function channelLabel(t: TFunction<'dashboard'>, bucket: 'Website' | 'POS') {
-  return bucket === 'Website' ? t('channels.website') : t('channels.pos');
-}
+/** The API sends the channel bucket as a fixed code ("Website", "POS", "Wholesale"). */
+const CHANNEL_KEYS = {
+  Website: 'channels.website',
+  POS: 'channels.pos',
+  Wholesale: 'channels.wholesale',
+} as const satisfies Record<BIChannelBucket, string>;
+
+const channelLabel = (t: TFunction<'dashboard'>, bucket: BIChannelBucket) => t(CHANNEL_KEYS[bucket]);
 
 /**
- * Warning text. The server's ``message`` is English-only, so the known codes are
- * rebuilt here from the summary figures (same rule as the backend); unknown codes
- * fall back to the server text.
+ * Warning text. The known codes are written here from the summary, so they
+ * follow a language switch at once; unknown codes fall back to the server text.
  */
 function warningText(t: TFunction<'dashboard'>, summary: BISummary, warning: BIInsightWarning) {
-  if (warning.code === 'channel_concentration') {
-    const leading =
-      Number(summary.website_revenue) >= Number(summary.pos_revenue) ? 'Website' : 'POS';
+  const { best_channel: leading, channel_concentration_pct: share } = summary.insights;
+  if (warning.code === 'channel_concentration' && leading) {
     return t('insights.concentrationMessage', {
       channel: channelLabel(t, leading),
-      pct: Math.round(summary.insights.channel_concentration_pct),
+      pct: Math.round(share),
     });
   }
   return warning.message;

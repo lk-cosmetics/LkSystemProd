@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: LkSystem\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-21 11:09+0000\n"
+"POT-Creation-Date: 2026-12-21 19:26+0000\n"
 "PO-Revision-Date: 2026-12-20 22:00+0100\n"
 "Last-Translator: LK System\n"
 "Language-Team: French\n"
@@ -17,6 +17,10 @@ msgid "You cannot view this brand."
 msgstr "Vous ne pouvez pas consulter cette marque."
 
 #: services/dashboard.py
+msgid "Wholesale"
+msgstr "Vente en gros"
+
+#: services/dashboard.py
 #, python-format
 msgid "Website accounts for %(percent)s%% of revenue."
 msgstr "Le site web représente %(percent)s %% du chiffre d'affaires."
@@ -25,6 +29,11 @@ msgstr "Le site web représente %(percent)s %% du chiffre d'affaires."
 #, python-format
 msgid "POS accounts for %(percent)s%% of revenue."
 msgstr "La caisse représente %(percent)s %% du chiffre d'affaires."
+
+#: services/dashboard.py
+#, python-format
+msgid "Wholesale accounts for %(percent)s%% of revenue."
+msgstr "La vente en gros représente %(percent)s %% du chiffre d'affaires."
 
 #: views.py
 msgid "Select a company first."

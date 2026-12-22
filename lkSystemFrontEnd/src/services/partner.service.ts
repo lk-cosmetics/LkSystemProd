@@ -36,6 +36,9 @@ interface Trashable {
 export type PartnerBulkAction = 'trash' | 'restore' | 'delete' | 'activate' | 'deactivate';
 export type DocumentBulkAction = 'trash' | 'restore' | 'delete' | 'validate' | 'cancel';
 
+/** What a wholesale customer can take from its record in Clients. */
+export type PartnerIdentityField = 'name' | 'phone' | 'email' | 'address' | 'city' | 'matricule_fiscale';
+
 export interface Partner extends Trashable {
   id: number;
   kind: PartnerKind;
@@ -50,6 +53,12 @@ export interface Partner extends Trashable {
   rs_rate: string | null;
   brand: number | null;
   brand_name: string | null;
+  /** The record of Clients this customer comes from; null when typed by hand. */
+  client: number | null;
+  client_name: string | null;
+  client_is_blocked: boolean;
+  /** The fields that follow the record of Clients: they are changed there. */
+  client_fields: PartnerIdentityField[];
   is_active: boolean;
   notes: string;
   created_at: string;
@@ -64,7 +73,7 @@ export interface Partner extends Trashable {
 export type PartnerInput = Partial<Pick<
   Partner,
   | 'kind' | 'name' | 'contact_name' | 'phone' | 'email' | 'address' | 'city'
-  | 'matricule_fiscale' | 'payment_terms_days' | 'rs_rate' | 'brand' | 'is_active' | 'notes'
+  | 'matricule_fiscale' | 'payment_terms_days' | 'rs_rate' | 'brand' | 'client' | 'is_active' | 'notes'
 >>;
 
 export interface PartnerDocumentLine {
@@ -185,10 +194,36 @@ export interface PartnerDocument extends Trashable {
   updated_at: string;
 }
 
+export type PartnerDocumentAction =
+  | 'CREATED' | 'UPDATED' | 'VALIDATED' | 'CANCELLED'
+  | 'PAYMENT_RECORDED' | 'PAYMENT_CANCELLED'
+  | 'FILE_ADDED' | 'FILE_REMOVED'
+  | 'TRASHED' | 'RESTORED';
+
+/** One line of the history of a document. */
+export interface PartnerDocumentLog {
+  id: number;
+  action: PartnerDocumentAction;
+  user_name: string | null;
+  /** Only what the action is about; amounts are text, like everywhere here. */
+  details: {
+    number?: string;
+    net?: string;
+    net_before?: string;
+    amount?: string;
+    method?: PaymentMethod;
+    reference?: string;
+    reason?: string;
+    file?: string;
+  };
+  created_at: string;
+}
+
 export interface PartnerDocumentDetail extends PartnerDocument {
   lines: PartnerDocumentLine[];
   payments: PartnerPayment[];
   attachments: PartnerAttachment[];
+  logs: PartnerDocumentLog[];
   tva_breakdown: { rate: string; base: string; tva: string }[];
   partner_detail: {
     name: string;
@@ -309,6 +344,12 @@ export const partnerService = {
 
   async create(payload: PartnerInput) {
     const { data } = await apiClient.post<Partner>(PARTNERS, payload);
+    return data;
+  },
+
+  /** The wholesale customer of a record of Clients, created the first time. */
+  async fromClient(client: number) {
+    const { data } = await apiClient.post<Partner>(`${PARTNERS}from-client/`, { client });
     return data;
   },
 

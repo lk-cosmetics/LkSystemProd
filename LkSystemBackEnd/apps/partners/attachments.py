@@ -23,8 +23,8 @@ from django.core.files.base import ContentFile
 from django.db import transaction
 from PIL import Image, ImageOps, UnidentifiedImageError
 
-from .models import PartnerAttachment, PartnerDocument, PartnerPayment
-from .services import PartnerError
+from .models import PartnerAttachment, PartnerDocument, PartnerDocumentLog, PartnerPayment
+from .services import PartnerError, log_document
 
 MAX_IMAGE_BYTES = 15 * 1024 * 1024
 MAX_PDF_BYTES = 10 * 1024 * 1024
@@ -77,7 +77,16 @@ def store_attachment(upload, *, company_id: int, actor, document=None, payment=N
         except Exception:
             attachment.file.storage.delete(attachment.file.name)
             raise
+        log_document(document or payment.document, PartnerDocumentLog.Action.FILE_ADDED, actor, file=name)
     return attachment
+
+
+@transaction.atomic
+def remove_attachment(attachment: PartnerAttachment, *, actor) -> None:
+    """The file itself follows once the deletion is committed."""
+    document = attachment.document or attachment.payment.document
+    log_document(document, PartnerDocumentLog.Action.FILE_REMOVED, actor, file=attachment.original_name)
+    attachment.delete()
 
 
 def _base_name(filename: str | None) -> str:

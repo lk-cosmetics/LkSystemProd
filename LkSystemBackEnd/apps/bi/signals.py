@@ -3,7 +3,8 @@ Signals — keep aggregated stats in sync when raw orders change.
 
 We listen to Order and OrderLine post_save / post_delete. The recompute task
 is enqueued via ``transaction.on_commit`` so the database state the worker
-reads is the committed one.
+reads is the committed one. Wholesale documents have no aggregated row: their
+figures are read live, so only the cached responses must go.
 """
 
 from __future__ import annotations
@@ -15,8 +16,10 @@ from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 from django.utils import timezone
 
+from apps.bi.cache import invalidate_for
 from apps.bi.tasks import recompute_for_bucket
 from apps.orders.models import Order, OrderLine
+from apps.partners.models import PartnerDocument
 
 logger = logging.getLogger(__name__)
 
@@ -71,3 +74,10 @@ def order_line_deleted(sender, instance: OrderLine, **kwargs):
             _enqueue(instance.order)
         except Order.DoesNotExist:
             return
+
+
+@receiver(post_save, sender=PartnerDocument)
+def wholesale_document_saved(sender, instance: PartnerDocument, **kwargs):
+    """Validating or cancelling a wholesale sale changes the revenue at once."""
+    if instance.doc_type == PartnerDocument.DocType.SALE:
+        transaction.on_commit(lambda: invalidate_for(instance.company_id, None))

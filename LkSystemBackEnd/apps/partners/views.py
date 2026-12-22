@@ -4,7 +4,8 @@ Partners API.
     /api/v1/partners/                         suppliers & wholesale customers (+ balances)
     /api/v1/partners/{id}/statement/          the partner's account (releve)
     /api/v1/partners/{id}/opening-balance/    what was owed before LkSystem
-    /api/v1/partners/summary/                 totals owed both ways + upcoming cheques/traites
+    /api/v1/partners/from-client/             the wholesale customer of a record of Clients (made once)
+    /api/v1/partners/summary/                 totals owed both ways + upcoming cheques/bills of exchange
     /api/v1/partner-documents/                purchases & wholesale sales
     /api/v1/partner-documents/{id}/validate/  number it + move the stock
     /api/v1/partner-documents/{id}/cancel/    put the stock back
@@ -54,10 +55,11 @@ from apps.rbac.permissions import ActionPermissionMixin, require_permission
 from apps.rbac.services import PermissionService
 from core.bulk import BulkInputSerializer, run_bulk
 
-from .attachments import store_attachment
+from .attachments import remove_attachment, store_attachment
 from .models import Partner, PartnerAttachment, PartnerDocument, PartnerPayment, PartnerSettings
 from .serializers import (
     CancelInputSerializer,
+    ClientInputSerializer,
     DocumentInputSerializer,
     OpeningBalanceInputSerializer,
     PartnerAttachmentSerializer,
@@ -271,7 +273,7 @@ class PartnerViewSet(TrashMixin, CompanyScopedMixin, ActionPermissionMixin, view
     ordering = ['name']
 
     def get_queryset(self):
-        qs = self.scope(self.from_trash_or_not(Partner).select_related('brand', 'deleted_by'))
+        qs = self.scope(self.from_trash_or_not(Partner).select_related('brand', 'client', 'deleted_by'))
         params = self.request.query_params
         kind = (params.get('kind') or '').lower()
         if kind == 'supplier':
@@ -281,7 +283,7 @@ class PartnerViewSet(TrashMixin, CompanyScopedMixin, ActionPermissionMixin, view
         active = params.get('is_active')
         if active in ('true', 'false'):
             qs = qs.filter(is_active=active == 'true')
-        if self.action in ('list', 'retrieve', 'update', 'partial_update'):
+        if self.action in ('list', 'retrieve', 'update', 'partial_update', 'from_client'):
             qs = qs.annotate(**_balance_annotations())
         return qs
 
@@ -317,6 +319,25 @@ class PartnerViewSet(TrashMixin, CompanyScopedMixin, ActionPermissionMixin, view
             PartnerService.delete_permanently(obj, actor=actor)
         else:
             PartnerService.set_active(obj, name == 'activate')
+
+    @action(detail=False, methods=['post'], url_path='from-client')
+    def from_client(self, request):
+        """Sell wholesale to a company that is already in Clients, without typing it again."""
+        self.require('view_clients')
+        payload = ClientInputSerializer(data=request.data, context=self.get_serializer_context())
+        payload.is_valid(raise_exception=True)
+        client = payload.validated_data['client']
+        company = self.active_company()
+        if client.company_id != company.id:
+            raise ValidationError({'client': [_('Client not found.')]})
+        try:
+            partner, created = PartnerService.for_client(client, company=company, actor=request.user)
+        except PartnerError as exc:
+            return self.business_error(exc)
+        return Response(
+            self.get_serializer(self.get_queryset().get(pk=partner.pk)).data,
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
 
     @action(detail=True, methods=['get'])
     def statement(self, request, pk=None):
@@ -405,7 +426,7 @@ class PartnerDocumentViewSet(TrashMixin, DocumentAccessMixin, CompanyScopedMixin
         else:
             qs = qs.prefetch_related('lines__product', 'payments__partner', 'payments__document',
                                      'payments__created_by', 'payments__attachments__uploaded_by',
-                                     'attachments__uploaded_by')
+                                     'attachments__uploaded_by', 'logs__user')
         for field in ('doc_type', 'status'):
             value = params.get(field)
             if value:
@@ -496,7 +517,7 @@ class PartnerDocumentViewSet(TrashMixin, DocumentAccessMixin, CompanyScopedMixin
         if name == 'trash':
             PartnerDocumentService.move_to_trash(obj, actor=actor)
         elif name == 'restore':
-            PartnerDocumentService.restore(obj)
+            PartnerDocumentService.restore(obj, actor=actor)
         elif name == 'delete':
             PartnerDocumentService.delete_permanently(obj, actor=actor)
         elif obj.in_trash:
@@ -657,7 +678,7 @@ class PartnerAttachmentViewSet(
             self.require(DOC_PERMISSION[attachment.document.doc_type])
         else:
             self.require('manage_partner_payments')
-        attachment.delete()  # the file follows once the deletion is committed
+        remove_attachment(attachment, actor=request.user)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

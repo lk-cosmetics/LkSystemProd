@@ -4,7 +4,7 @@
  */
 
 import { formatDate } from '@/i18n/format';
-import type { BIPeriod } from '@/services/bi.service';
+import type { BIPeriod, BISales } from '@/services/bi.service';
 
 const compactNumber = new Intl.NumberFormat('fr-FR', {
   notation: 'compact',
@@ -63,6 +63,13 @@ export const PERIOD_OPTIONS = [
   { value: 'ytd',    labelKey: 'periods.currentYear' },
   { value: 'custom', labelKey: 'periods.custom' },
 ] as const satisfies ReadonlyArray<{ value: BIPeriod; labelKey: string }>;
+
+/** Which sales the figures cover, same labelling as the periods. */
+export const SALES_OPTIONS = [
+  { value: 'all',       labelKey: 'salesScope.all' },
+  { value: 'retail',    labelKey: 'salesScope.retail' },
+  { value: 'wholesale', labelKey: 'salesScope.wholesale' },
+] as const satisfies ReadonlyArray<{ value: BISales; labelKey: string }>;
 
 /** ``YYYY-MM-DD`` for ``<input type="date">``. */
 export function todayInput(): string {

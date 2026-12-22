@@ -152,7 +152,9 @@ export function PartnerDocumentsPage({ docType }: { docType: PartnerDocType }) {
 
   // `?edit=new` or `?edit=12`: open the editor once the partners, the
   // warehouses and the company's tax defaults are known.
+  // `&partner=3` chooses the partner, `&client=7` the company of Clients it is sold to.
   const presetPartner = searchParams.get('partner') ?? '';
+  const presetClient = isPurchase ? null : panelId(searchParams.get('client') ?? undefined);
   useEffect(() => {
     if (!editing) {
       setEditor(null);
@@ -163,10 +165,11 @@ export function PartnerDocumentsPage({ docType }: { docType: PartnerDocType }) {
     const id = panelId(editing);
     void (async () => {
       try {
-        const [partnerList, channels, draft] = await Promise.all([
+        const [partnerList, channels, draft, customer] = await Promise.all([
           partnerService.list({ kind: copy.partnerKind, is_active: true, page_size: 500 }),
           partnerService.channels(),
           id ? partnerService.getDocument(id) : null,
+          !id && presetClient ? partnerService.fromClient(presetClient) : null,
         ]);
         if (stale) return;
         if (draft && draft.status !== 'DRAFT') {
@@ -176,9 +179,13 @@ export function PartnerDocumentsPage({ docType }: { docType: PartnerDocType }) {
         }
         setEditor({
           key: editing,
-          state: draft ? editorStateFrom(draft) : newEditorState(settings, channels, presetPartner),
+          state: draft
+            ? editorStateFrom(draft, settings)
+            : newEditorState(settings, channels, customer ? String(customer.id) : presetPartner),
           attachments: draft?.attachments ?? [],
-          partners: partnerList.results,
+          partners: customer
+            ? [...partnerList.results.filter(partner => partner.id !== customer.id), customer]
+            : partnerList.results,
           channels,
         });
       } catch (error) {

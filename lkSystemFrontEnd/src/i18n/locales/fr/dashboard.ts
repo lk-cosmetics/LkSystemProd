@@ -7,6 +7,7 @@ const dashboard = {
     live: 'En direct',
     liveHint: "Vue quasi temps réel, actualisée toutes les 30 s tant que l'onglet est actif.",
     period: 'Période',
+    sales: 'Ventes',
     from: 'Du',
     to: 'Au',
     startDateLabel: 'Date de début de la période personnalisée',
@@ -26,6 +27,11 @@ const dashboard = {
     currentYear: 'Année en cours',
     custom: 'Période personnalisée…',
   },
+  salesScope: {
+    all: 'Toutes les ventes',
+    retail: 'Détail (site web et caisse)',
+    wholesale: 'Vente en gros',
+  },
   states: {
     noCompany: "Aucune société ne vous est encore attribuée. Veuillez contacter votre administrateur.",
     invalidRange: 'Choisissez une période valide : la date de fin doit être égale ou postérieure à la date de début.',
@@ -34,6 +40,7 @@ const dashboard = {
   channels: {
     website: 'Site web',
     pos: 'Caisse',
+    wholesale: 'Vente en gros',
   },
   kpi: {
     totalRevenue: "Chiffre d'affaires total",
@@ -41,7 +48,6 @@ const dashboard = {
     customers: 'Clients',
     averageOrderValue: 'Panier moyen',
     vsPrevious: 'vs période précédente',
-    revenueSplit: 'Site web {{website}} · Caisse {{pos}}',
     previousPeriod: 'Période précédente : {{value}}',
   },
   charts: {

@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: LkSystem\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-21 16:33+0000\n"
+"POT-Creation-Date: 2026-12-21 19:26+0000\n"
 "PO-Revision-Date: 2026-12-20 22:00+0100\n"
 "Last-Translator: LK System\n"
 "Language-Team: French\n"
@@ -66,8 +66,8 @@ msgstr "Virement bancaire"
 
 #: models.py
 msgctxt "payment method"
-msgid "Traite (bill of exchange)"
-msgstr "Traite"
+msgid "Bill of exchange"
+msgstr "Lettre de change"
 
 #: models.py
 msgctxt "payment method"
@@ -78,6 +78,14 @@ msgstr "Carte bancaire"
 msgctxt "payment method"
 msgid "Other"
 msgstr "Autre"
+
+#: serializers.py views.py
+msgid "Client not found."
+msgstr "Client introuvable."
+
+#: serializers.py
+msgid "This client is already linked to another partner."
+msgstr "Ce client est déjà lié à un autre partenaire."
 
 #: serializers.py services.py
 msgid "A rate must be between 0 and 100 %."
@@ -90,6 +98,10 @@ msgstr "Cette marque appartient à une autre société."
 #: serializers.py
 msgid "A partner with this name already exists."
 msgstr "Un partenaire avec ce nom existe déjà."
+
+#: serializers.py
+msgid "Only a wholesale customer can be linked to a client."
+msgstr "Seul un client de vente en gros peut être lié à un client."
 
 #: services.py
 #, python-format
@@ -219,7 +231,9 @@ msgstr "Choisissez ce que nous devons (achat) ou ce qu'il nous doit (vente)."
 msgid ""
 "%(number)s is validated: it counts in the stock and the accounts. Cancel it "
 "first, then delete it."
-msgstr "%(number)s est validé : il compte dans le stock et les comptes. Annulez-le d'abord, puis supprimez-le."
+msgstr ""
+"%(number)s est validé : il compte dans le stock et les comptes. Annulez-le "
+"d'abord, puis supprimez-le."
 
 #: services.py
 #, python-format
@@ -239,22 +253,35 @@ msgstr "Stock insuffisant dans %(warehouse)s : %(details)s."
 #: services.py
 #, python-format
 msgid ""
+"Another customer called %(name)s is already a partner. Change one of the two "
+"names first."
+msgstr "Un autre client appelé %(name)s est déjà partenaire. Changez d'abord l'un des deux noms."
+
+#: services.py
+#, python-format
+msgid ""
 "%(name)s still has drafts or documents to settle. Finish them, or deactivate "
 "the partner instead."
-msgstr "%(name)s a encore des brouillons ou des documents à régler. Terminez-les, ou désactivez plutôt le partenaire."
+msgstr ""
+"%(name)s a encore des brouillons ou des documents à régler. Terminez-les, ou "
+"désactivez plutôt le partenaire."
 
 #: services.py
 #, python-format
 msgid ""
 "Another partner is now called %(name)s. Rename it before restoring this one."
-msgstr "Un autre partenaire s'appelle maintenant %(name)s. Renommez-le avant de restaurer celui-ci."
+msgstr ""
+"Un autre partenaire s'appelle maintenant %(name)s. Renommez-le avant de "
+"restaurer celui-ci."
 
 #: services.py
 #, python-format
 msgid ""
 "%(name)s has documents, some may be in the trash. A partner is deleted for "
 "good only without documents."
-msgstr "%(name)s a des documents, peut-être dans la corbeille. Un partenaire n'est supprimé définitivement que s'il n'a aucun document."
+msgstr ""
+"%(name)s a des documents, peut-être dans la corbeille. Un partenaire n'est "
+"supprimé définitivement que s'il n'a aucun document."
 
 #: services.py
 msgid "Only a validated document can be paid."

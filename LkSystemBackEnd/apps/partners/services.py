@@ -16,6 +16,9 @@ Business rules for partner documents and payments.
 * Deleting goes through the trash: only a draft or a cancelled document, and
   only a partner with nothing open, can go there; both can be restored. Deleting
   for good also removes the lines, the cancelled payments and the justificatifs.
+* Every step is written in the document's history (``PartnerDocumentLog``).
+* A wholesale customer linked to a record of Clients takes its name and contact
+  details from there, so they are typed once.
 """
 
 from __future__ import annotations
@@ -31,7 +34,16 @@ from django.db import transaction
 from django.db.models import F, Q, Sum
 from django.utils import timezone
 
-from .models import Partner, PartnerDocument, PartnerDocumentLine, PartnerPayment, PartnerSettings
+from apps.clients.models import Client
+
+from .models import (
+    Partner,
+    PartnerDocument,
+    PartnerDocumentLine,
+    PartnerDocumentLog,
+    PartnerPayment,
+    PartnerSettings,
+)
 from .tax import DEFAULT_TVA_RATE, ZERO, LineInput, compute_document, money, suggested_rs_rate
 
 logger = logging.getLogger(__name__)
@@ -66,6 +78,17 @@ def _dec(value, default=ZERO) -> Decimal:
         raise PartnerError(_('Invalid number: %(value)s.') % {'value': repr(value)})
 
 
+def log_document(document: PartnerDocument, action: str, actor, **details) -> None:
+    """One line of the document's history. Money is stored as text: JSON has no decimals."""
+    PartnerDocumentLog.objects.create(
+        document=document, action=action, user=actor,
+        details={
+            key: str(value) if isinstance(value, Decimal) else value
+            for key, value in details.items() if value not in (None, '')
+        },
+    )
+
+
 class PartnerDocumentService:
 
     # ── drafts ────────────────────────────────────────────────────────────
@@ -80,7 +103,9 @@ class PartnerDocumentService:
             if document.status != PartnerDocument.Status.DRAFT:
                 raise PartnerError(_('Only a draft can be edited. Cancel it and create a new one instead.'))
             company = document.company
+            before, net_before = cls._content(document, document.lines.all()), document.net_to_pay
         else:
+            before, net_before = None, None
             document = PartnerDocument(company=company, created_by=actor)
             document.doc_type = data.get('doc_type')
             if document.doc_type not in PartnerDocument.DocType.values:
@@ -127,7 +152,25 @@ class PartnerDocumentService:
             line.document = document
             line.position = position
         PartnerDocumentLine.objects.bulk_create(line_objs)
+        if before is None:
+            log_document(document, PartnerDocumentLog.Action.CREATED, actor, net=document.net_to_pay)
+        elif before != cls._content(document, line_objs):
+            log_document(document, PartnerDocumentLog.Action.UPDATED, actor,
+                         net_before=net_before, net=document.net_to_pay)
         return document
+
+    @staticmethod
+    def _content(document: PartnerDocument, lines) -> tuple:
+        """What a person can change in a draft, to know whether saving it changed anything."""
+        return (
+            document.partner_id, document.sales_channel_id, document.date, document.due_date,
+            document.partner_reference, document.notes, document.fodec_rate, document.timbre, document.rs_rate,
+            [
+                (line.product_id, line.description, line.quantity, line.unit_price_ht,
+                 line.discount_percent, line.tva_rate)
+                for line in lines
+            ],
+        )
 
     @staticmethod
     def _rate(value, field) -> Decimal:
@@ -260,6 +303,8 @@ class PartnerDocumentService:
         document.validated_by = actor
         document.validated_at = timezone.now()
         document.save()
+        log_document(document, PartnerDocumentLog.Action.VALIDATED, actor,
+                     number=document.number, net=document.net_to_pay)
         return document
 
     @classmethod
@@ -284,6 +329,7 @@ class PartnerDocumentService:
         document.cancelled_by = actor
         document.cancelled_at = timezone.now()
         document.save()
+        log_document(document, PartnerDocumentLog.Action.CANCELLED, actor, reason=document.cancel_reason)
         return document
 
     @classmethod
@@ -306,6 +352,7 @@ class PartnerDocumentService:
         document.due_date = document.date
         document.number = cls._next_number(document)
         document.save()
+        log_document(document, PartnerDocumentLog.Action.CREATED, actor, net=document.net_to_pay)
         return document
 
     # ── trash ─────────────────────────────────────────────────────────────
@@ -326,16 +373,19 @@ class PartnerDocumentService:
         document = cls._deletable(document)
         if not document.in_trash:
             document.move_to_trash(actor)
+            log_document(document, PartnerDocumentLog.Action.TRASHED, actor)
 
     @staticmethod
     @transaction.atomic
-    def restore(document: PartnerDocument) -> None:
+    def restore(document: PartnerDocument, *, actor) -> None:
         document = PartnerDocument.all_objects.select_for_update().select_related('partner').get(pk=document.pk)
         if document.partner.in_trash:
             raise PartnerError(
                 _('Restore the partner %(name)s first.') % {'name': document.partner.name},
             )
-        document.take_out_of_trash()
+        if document.in_trash:
+            document.take_out_of_trash()
+            log_document(document, PartnerDocumentLog.Action.RESTORED, actor)
 
     @classmethod
     @transaction.atomic
@@ -438,7 +488,78 @@ class PartnerDocumentService:
 
 
 class PartnerService:
-    """Deleting and restoring a partner."""
+    """Linking a wholesale customer to Clients, deleting and restoring a partner."""
+
+    IDENTITY_FIELDS = ('name', 'phone', 'email', 'address', 'city', 'matricule_fiscale')
+
+    @staticmethod
+    def client_identity(client) -> dict[str, str]:
+        """What a record of Clients says about the customer: only what is filled in,
+        so an empty field over there never erases what is known here."""
+        # An address made up when a client has none (see ClientCreateFromPOSSerializer).
+        email = '' if '@noemail.' in client.email else client.email
+        name = f'{client.first_name} {client.last_name}'.strip() or client.phone or client.email
+        identity = {
+            'name': name, 'phone': client.phone, 'email': email, 'address': client.address,
+            'city': client.city or client.state, 'matricule_fiscale': client.matricule_fiscale,
+        }
+        filled = {field: (value or '').strip() for field, value in identity.items()}
+        return {
+            field: value[:Partner._meta.get_field(field).max_length]
+            for field, value in filled.items() if value
+        }
+
+    @classmethod
+    def copy_client_identity(cls, partner: Partner) -> None:
+        """Bring a linked partner in line with its record in Clients. A name that
+        another partner already has is left as it is: names are unique here."""
+        if partner.client_id is None:
+            return
+        identity = cls.client_identity(partner.client)
+        taken = Partner.objects.filter(
+            company_id=partner.company_id, name__iexact=identity['name'],
+        ).exclude(pk=partner.pk)
+        if taken.exists():
+            identity.pop('name')
+        changed = [field for field, value in identity.items() if getattr(partner, field) != value]
+        if changed:
+            for field in changed:
+                setattr(partner, field, identity[field])
+            partner.save(update_fields=[*changed, 'updated_at'])
+
+    @classmethod
+    @transaction.atomic
+    def for_client(cls, client, *, company, actor) -> tuple[Partner, bool]:
+        """The wholesale customer of a record of Clients, created the first time.
+        A partner already typed by hand under the same name is linked, not doubled."""
+        # Two clicks at once wait for each other instead of creating the customer twice.
+        client = Client.objects.select_for_update(of=('self',)).get(pk=client.pk)
+        name = cls.client_identity(client)['name']
+        partners = Partner.objects.select_for_update().filter(company=company)
+        partner = (
+            partners.filter(client=client).first()
+            or partners.filter(client__isnull=True, name__iexact=name).first()
+        )
+        created = partner is None
+        if created:
+            if partners.filter(name__iexact=name).exists():
+                raise PartnerError(
+                    _('Another customer called %(name)s is already a partner. Change one of the two names first.')
+                    % {'name': name},
+                )
+            partner = Partner.objects.create(
+                company=company, client=client, kind=Partner.Kind.CUSTOMER, name=name, brand=client.brand,
+                payment_terms_days=PartnerSettings.get_for(company).default_payment_terms_days,
+                created_by=actor,
+            )
+        if not partner.is_active:
+            raise PartnerError(_('This partner is deactivated.'))
+        partner.client = client
+        if not partner.is_customer:
+            partner.kind = Partner.Kind.BOTH
+        partner.save(update_fields=['client', 'kind', 'updated_at'])
+        cls.copy_client_identity(partner)
+        return partner, created
 
     @staticmethod
     @transaction.atomic
@@ -467,6 +588,10 @@ class PartnerService:
                 _('Another partner is now called %(name)s. Rename it before restoring this one.')
                 % {'name': partner.name},
             )
+        if partner.client_id and Partner.objects.filter(client_id=partner.client_id).exists():
+            # The customer was linked again meanwhile: this one comes back on its own.
+            partner.client = None
+            partner.save(update_fields=['client', 'updated_at'])
         partner.take_out_of_trash()
 
     @staticmethod
@@ -519,6 +644,7 @@ class PartnerPaymentService:
             notes=data.get('notes') or '', created_by=actor,
         )
         cls._refresh_paid(document)
+        log_document(document, PartnerDocumentLog.Action.PAYMENT_RECORDED, actor, **cls._log_details(payment))
         return payment
 
     @classmethod
@@ -534,7 +660,13 @@ class PartnerPaymentService:
         payment.cancelled_at = timezone.now()
         payment.save()
         cls._refresh_paid(document)
+        log_document(document, PartnerDocumentLog.Action.PAYMENT_CANCELLED, actor,
+                     **cls._log_details(payment), reason=payment.cancel_reason)
         return payment
+
+    @staticmethod
+    def _log_details(payment: PartnerPayment) -> dict:
+        return {'amount': payment.amount, 'method': payment.method, 'reference': payment.reference}
 
     @staticmethod
     def _refresh_paid(document: PartnerDocument) -> None:

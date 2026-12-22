@@ -12,6 +12,11 @@ const BI_ENDPOINT = '/api/v1/dashboard/';
 
 export type BIPeriod = '7d' | '30d' | '3m' | 'ytd' | 'custom';
 
+/** Which sales the figures cover: the orders (website, point of sale), wholesale, or both. */
+export type BISales = 'all' | 'retail' | 'wholesale';
+
+export type BIChannelBucket = 'Website' | 'POS' | 'Wholesale';
+
 export interface BICompany {
   id: number;
   name: string;
@@ -46,7 +51,7 @@ export interface BIInsightWarning {
 }
 
 export interface BIInsights {
-  best_channel: 'Website' | 'POS' | null;
+  best_channel: BIChannelBucket | null;
   channel_concentration_pct: number;
   brand_health: 'healthy' | 'warning' | 'critical';
   warnings: BIInsightWarning[];
@@ -64,6 +69,7 @@ export interface BISummary {
   average_order_value: string;
   website_revenue: string;
   pos_revenue: string;
+  wholesale_revenue: string;
   previous: BIPreviousTotals;
   growth: BIGrowth;
   insights: BIInsights;
@@ -75,6 +81,7 @@ export interface BIChartPoint {
   orders_count: number;
   website_revenue: string;
   pos_revenue: string;
+  wholesale_revenue: string;
 }
 
 export interface BISalesChart {
@@ -92,12 +99,13 @@ export interface BIPagedMeta {
 }
 
 export interface BISalesChannelChartMeta {
-  id: number;
-  key: string;            // e.g. "ch_42"
+  /** null for wholesale, which is not a sales channel. */
+  id: number | null;
+  key: string;            // e.g. "ch_42", or "wholesale"
   name: string;
   code: string;
   channel_type: string;
-  channel_bucket: 'Website' | 'POS' | 'Other';
+  channel_bucket: BIChannelBucket | 'Other';
   brand_name: string | null;
 }
 
@@ -143,11 +151,12 @@ export interface BITrendingProducts extends BIPagedMeta {
 }
 
 export interface BISalesChannelRow {
-  sales_channel_id: number;
+  /** null for the wholesale row, which is not a sales channel. */
+  sales_channel_id: number | null;
   name: string;
   code: string;
   channel_type: 'WOOCOMMERCE' | 'POS' | 'WEB' | string;
-  channel_bucket: 'Website' | 'POS' | 'Other';
+  channel_bucket: BIChannelBucket | 'Other';
   brand_id: number | null;
   brand_name: string | null;
   revenue: string;
@@ -167,6 +176,7 @@ export interface BIFilters {
   companyId?: number | null;
   brandId?: number | null;
   period?: BIPeriod;
+  sales?: BISales;
   /** ``YYYY-MM-DD``. Only sent when ``period === 'custom'``. */
   startDate?: string | null;
   endDate?: string | null;
@@ -177,6 +187,7 @@ function buildParams(filters: BIFilters | undefined) {
   if (filters?.companyId) params.company_id = filters.companyId;
   if (filters?.brandId) params.brand_id = filters.brandId;
   if (filters?.period) params.period = filters.period;
+  if (filters?.sales) params.sales = filters.sales;
   if (filters?.period === 'custom') {
     if (filters.startDate) params.start_date = filters.startDate;
     if (filters.endDate) params.end_date = filters.endDate;

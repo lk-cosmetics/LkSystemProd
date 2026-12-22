@@ -5,23 +5,22 @@
  * actions stay at the bottom of the screen). Saving keeps a draft (no stock
  * moves); validating numbers it and moves the stock.
  */
-import { useEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Trans } from '@/i18n/Trans';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, CheckCircle2, Loader2, PackageSearch, Plus, Settings2, X } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Loader2, Settings2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
-import { ChoiceSelect } from '@/components/common/ChoiceSelect';
 import { FormField } from '@/components/common/FormField';
+import { Notice } from '@/components/common/Notice';
 import { Section } from '@/components/common/Section';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { SearchSelect } from '@/components/ui/search-select';
 import { Textarea } from '@/components/ui/textarea';
-import i18n from '@/i18n';
-import { cn } from '@/lib/utils';
-import { productService } from '@/services/product.service';
+import { hasPermission } from '@/hooks/useAuth';
+import { useRowSelection } from '@/hooks/useRowSelection';
 import {
   partnerService,
   type DocumentInput,
@@ -32,26 +31,16 @@ import {
   type PartnerSettings,
 } from '@/services/partner.service';
 import { useAuthStore } from '@/store/authStore';
-import type { ProductListItem } from '@/types';
 import { apiErrorMessage } from '@/utils/apiError';
 import { formatMoney } from '@/utils/money';
 import { Attachments, QueuedFiles, uploadFiles } from './Attachments';
 import { DOCUMENT_COPY, copyKind, validationNotice } from './documentCopy';
+import { DocumentLines, LineGroupBar } from './DocumentLines';
+import { isUsed, lineHt, lineProblem, newLine, withEmptyLine, type LineDraft } from './lineDraft';
 import { amountLabel, dateLabel, num, rateLabel, round3, rsRuleLabel, suggestedRsRate, today } from './format';
 import { AmountRow } from './partner-ui';
-import { TVA_RATES } from './TaxSettingsDialog';
+import { PartnerSelect } from './PartnerSelect';
 import { clearUnsaved, readUnsaved, unsavedKey, writeUnsaved } from './unsavedDocument';
-
-export interface LineDraft {
-  key: string;
-  product: number | null;
-  productLabel: string;
-  description: string;
-  quantity: string;
-  unit_price_ht: string;
-  discount_percent: string;
-  tva_rate: string;
-}
 
 export interface EditorState {
   id: number | null;
@@ -74,19 +63,6 @@ export interface Channel {
   brand_name: string;
 }
 
-let lineSeed = 0;
-const newLine = (tvaRate: string): LineDraft => ({
-  // Unique across page loads: restored lines keep the keys they had.
-  key: `new-${Date.now()}-${++lineSeed}`,
-  product: null,
-  productLabel: '',
-  description: '',
-  quantity: '1',
-  unit_price_ht: '',
-  discount_percent: '0',
-  tva_rate: tvaRate,
-});
-
 const settingsTva = (settings: PartnerSettings) => String(num(settings.default_tva_rate));
 
 export function newEditorState(settings: PartnerSettings, channels: Channel[], partnerId = ''): EditorState {
@@ -105,7 +81,7 @@ export function newEditorState(settings: PartnerSettings, channels: Channel[], p
   };
 }
 
-export function editorStateFrom(doc: PartnerDocumentDetail): EditorState {
+export function editorStateFrom(doc: PartnerDocumentDetail, settings: PartnerSettings): EditorState {
   return {
     id: doc.id,
     partner: String(doc.partner),
@@ -117,7 +93,7 @@ export function editorStateFrom(doc: PartnerDocumentDetail): EditorState {
     timbre: doc.timbre,
     fodec_rate: String(num(doc.fodec_rate)),
     rs_rate: doc.rs_rate == null ? '' : String(num(doc.rs_rate)),
-    lines: doc.lines.map(line => ({
+    lines: [...doc.lines.map(line => ({
       key: `line-${line.id}`,
       product: line.product,
       productLabel: line.product_name ?? '',
@@ -126,12 +102,10 @@ export function editorStateFrom(doc: PartnerDocumentDetail): EditorState {
       unit_price_ht: line.unit_price_ht,
       discount_percent: String(num(line.discount_percent)),
       tva_rate: String(num(line.tva_rate)),
-    })),
+      // Always the same key: a reloaded page recognises the draft it was typed on.
+    })), newLine(settingsTva(settings), 'next')],
   };
 }
-
-const lineHt = (line: LineDraft) =>
-  round3(num(line.quantity) * num(line.unit_price_ht) * (100 - num(line.discount_percent)) / 100);
 
 /** Same arithmetic as the server (apps/partners/tax.py), for the live preview;
  *  the server recomputes every figure when the draft is saved. */
@@ -154,24 +128,6 @@ function previewTotals(editor: EditorState, partner: Partner | undefined, isPurc
   return { ht: round3(ht), fodec: round3(fodec), tva: round3(tva), ttc, rsRate, automatic, rs, timbre, net: round3(ttc + timbre - rs) };
 }
 
-const isUsed = (line: LineDraft) => line.product !== null || line.description.trim() !== '';
-
-/** Why the lines cannot be saved as they are, or null. Prices may stay empty in a draft. */
-export function lineProblem(lines: LineDraft[], validating: boolean): string | null {
-  const used = lines.filter(isUsed);
-  if (lines.some(line => !isUsed(line) && num(line.unit_price_ht) > 0)) {
-    return i18n.t('partners:lineProblem.priceNoProduct');
-  }
-  if (used.length === 0) return i18n.t('partners:lineProblem.noLine');
-  for (const line of used) {
-    const name = line.productLabel || line.description.trim();
-    const quantity = num(line.quantity);
-    if (!Number.isInteger(quantity) || quantity < 1) return i18n.t('partners:lineProblem.quantity', { name });
-    if (validating && line.unit_price_ht.trim() === '') return i18n.t('partners:lineProblem.price', { name });
-  }
-  return null;
-}
-
 function addDays(iso: string, days: number) {
   const date = new Date(`${iso}T00:00:00`);
   date.setDate(date.getDate() + days);
@@ -182,7 +138,7 @@ export function DocumentEditor({
   docType,
   initial,
   initialAttachments,
-  partners,
+  partners: knownPartners,
   channels,
   settings,
   onOpenSettings,
@@ -203,10 +159,14 @@ export function DocumentEditor({
   const copy = DOCUMENT_COPY[docType];
   const kind = copyKind(docType);
   const isPurchase = docType === 'PURCHASE';
-  const userId = useAuthStore(state => state.user?.id);
-  const storageKey = unsavedKey(userId, docType, initial.id);
+  const user = useAuthStore(state => state.user);
+  const offerCompanies = !isPurchase && hasPermission(user, 'manage_partners') && hasPermission(user, 'view_clients');
+  const storageKey = unsavedKey(user?.id, docType, initial.id);
   const [restored, setRestored] = useState(() => readUnsaved(storageKey, initial));
-  const [editor, setEditor] = useState<EditorState>(restored?.state ?? initial);
+  const [editor, setEditor] = useState<EditorState>(() => (restored
+    ? { ...restored.state, lines: withEmptyLine(restored.state.lines, settingsTva(settings)) }
+    : initial));
+  const [partners, setPartners] = useState(knownPartners);
   const [attachments, setAttachments] = useState<PartnerAttachment[]>(initialAttachments);
   const [queued, setQueued] = useState<File[]>([]);
   const [saving, setSaving] = useState<'draft' | 'validate' | null>(null);
@@ -219,6 +179,7 @@ export function DocumentEditor({
   const totals = useMemo(() => previewTotals(editor, partner, isPurchase, settings), [editor, partner, isPurchase, settings]);
   const dirty = JSON.stringify(editor) !== snapshot.current || queued.length > 0;
   const hasProducts = editor.lines.some(line => line.product);
+  const selection = useRowSelection(editor.lines.filter(isUsed).map(line => line.key));
 
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -248,12 +209,8 @@ export function DocumentEditor({
   }, [partner, errors.partner]);
 
   const patch = (changes: Partial<EditorState>) => setEditor(current => ({ ...current, ...changes }));
-  const updateLine = (key: string, changes: Partial<LineDraft>) =>
-    setEditor(current => ({
-      ...current,
-      lines: current.lines.map(line => (line.key === key ? { ...line, ...changes } : line)),
-    }));
-  const addLine = () => setEditor(current => ({ ...current, lines: [...current.lines, newLine(settingsTva(settings))] }));
+  const patchLines = (update: (lines: LineDraft[]) => LineDraft[]) =>
+    setEditor(current => ({ ...current, lines: update(current.lines) }));
 
   const leave = () => (dirty ? setConfirmLeave(true) : giveUp());
 
@@ -402,12 +359,15 @@ export function DocumentEditor({
                       : undefined}
               >
                 {id => (
-                  <SearchSelect id={id}
+                  <PartnerSelect
+                    id={id}
                     value={editor.partner}
-                    onChange={value => patch({ partner: value })}
-                    options={partners.map(p => ({ value: String(p.id), label: p.name, hint: [p.city, p.phone].filter(Boolean).join(' · ') }))}
+                    partners={partners}
+                    offerCompanies={offerCompanies}
                     placeholder={t(`copy.${kind}.choosePartnerPlaceholder`)}
-                    aria-invalid={Boolean(errors.partner)}
+                    invalid={Boolean(errors.partner)}
+                    onChange={value => patch({ partner: value })}
+                    onAdded={added => setPartners(current => [...current.filter(p => p.id !== added.id), added])}
                   />
                 )}
               </FormField>
@@ -449,99 +409,22 @@ export function DocumentEditor({
               <FormField label={copy.partnerReference}>
                 {id => <Input id={id} value={editor.partner_reference} onChange={event => patch({ partner_reference: event.target.value })} />}
               </FormField>
+              {!isPurchase && partner?.client_is_blocked && (
+                <Notice tone="danger" className="md:col-span-2" title={t('clientLink.blockedTitle', { name: partner.name })}>
+                  {t('clientLink.blockedBody')}
+                </Notice>
+              )}
             </div>
           </section>
 
-          <section id="document-lines" className="@container overflow-visible! rounded-xl border bg-card">
-            <div className="flex items-end justify-between gap-3 px-4 pb-3 pt-4 sm:px-6 sm:pt-5">
-              <div>
-                <h2 className="text-sm font-semibold">{t('editor.lines')}</h2>
-                <p className={cn('mt-0.5 text-xs', errors.lines ? 'text-destructive' : 'text-muted-foreground')}>
-                  {errors.lines ?? t('editor.linesHint')}
-                </p>
-              </div>
-            </div>
-            <div className="hidden grid-cols-[minmax(0,1fr)_76px_112px_76px_92px_112px_32px] gap-2 border-y bg-muted/40 px-6 py-2 text-xs font-medium text-muted-foreground @4xl:grid">
-              <span>{t('editor.product')}</span>
-              <span>{t('editor.qty')}</span>
-              <span>{t('editor.unitPrice')}</span>
-              <span>{t('editor.discount')}</span>
-              <span>TVA</span>
-              <span className="text-right">Total HT</span>
-              <span />
-            </div>
-            <div className="divide-y px-4 sm:px-6">
-              {editor.lines.map((line, index) => (
-                <div
-                  key={line.key}
-                  className="grid grid-cols-2 gap-x-2 gap-y-3 py-4 @lg:grid-cols-[76px_112px_76px_92px_minmax(0,1fr)_32px] @lg:items-end @4xl:grid-cols-[minmax(0,1fr)_76px_112px_76px_92px_112px_32px] @4xl:items-start @4xl:gap-y-2 @4xl:py-3"
-                >
-                  <div className="col-span-2 grid min-w-0 grid-cols-1 gap-1.5 @lg:col-span-6 @4xl:col-span-1">
-                    <ProductPicker
-                      label={line.productLabel}
-                      isPurchase={isPurchase}
-                      autoFocus={index === editor.lines.length - 1 && index > 0 && !line.product}
-                      onPick={product => updateLine(line.key, product ? {
-                        product: product.id,
-                        productLabel: product.name,
-                        description: product.name,
-                        ...(isPurchase && !line.unit_price_ht && num(product.purchase_price) > 0 ? { unit_price_ht: product.purchase_price } : {}),
-                      } : {
-                        // The price belonged to that product: never carry it to the next one.
-                        product: null, productLabel: '', description: '', unit_price_ht: '',
-                      })}
-                    />
-                    {!line.product && (
-                      <Input
-                        value={line.description}
-                        onChange={event => updateLine(line.key, { description: event.target.value })}
-                        placeholder={t('editor.describePlaceholder')}
-                        aria-label={t('common:fields.description')}
-                      />
-                    )}
-                  </div>
-                  <LineInput label={t('editor.qty')} type="number" inputMode="numeric" min={1} value={line.quantity}
-                    onChange={value => updateLine(line.key, { quantity: value })} />
-                  <LineInput label={t('editor.unitPrice')} type="number" inputMode="decimal" min={0} step="0.001" value={line.unit_price_ht}
-                    onChange={value => updateLine(line.key, { unit_price_ht: value })} />
-                  <LineInput label={t('editor.discount')} type="number" inputMode="decimal" min={0} max={100} step="0.01" value={line.discount_percent}
-                    onChange={value => updateLine(line.key, { discount_percent: value })} />
-                  <div className="grid gap-1">
-                    <span className="text-xs text-muted-foreground @4xl:sr-only">TVA</span>
-                    <ChoiceSelect
-                      label="TVA"
-                      value={line.tva_rate}
-                      onChange={value => updateLine(line.key, { tva_rate: value })}
-                      options={TVA_RATES.map(rate => ({ value: rate, label: `${rate} %` }))}
-                      className="h-9"
-                    />
-                  </div>
-                  <div className="flex h-9 items-center justify-between gap-2 @lg:justify-end @4xl:block @4xl:h-auto @4xl:pt-2 @4xl:text-right">
-                    <span className="text-xs text-muted-foreground @lg:sr-only">Total HT</span>
-                    <span className="text-sm font-medium tabular-nums">{formatMoney(lineHt(line))}</span>
-                  </div>
-                  <div className="flex h-9 items-center justify-end @4xl:block">
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      className="size-9 text-muted-foreground hover:text-destructive"
-                      aria-label={t('editor.removeLine')}
-                      disabled={editor.lines.length === 1}
-                      onClick={() => patch({ lines: editor.lines.filter(l => l.key !== line.key) })}
-                    >
-                      <X className="size-4" />
-                    </Button>
-                  </div>
-                </div>
-              ))}
-            </div>
-            <div className="border-t px-4 py-3 sm:px-5">
-              <Button variant="ghost" size="sm" className="gap-1.5" onClick={addLine}>
-                <Plus className="size-4" />
-                {t('editor.addLine')}
-              </Button>
-            </div>
-          </section>
+          <DocumentLines
+            lines={editor.lines}
+            onChange={patchLines}
+            selection={selection}
+            isPurchase={isPurchase}
+            defaultTva={settingsTva(settings)}
+            problem={errors.lines}
+          />
 
           <section className="grid grid-cols-1 gap-6 rounded-xl border bg-card p-4 sm:p-6 2xl:grid-cols-2">
             <Section title={t('ui.justificatifs')} hint={t('editor.justificatifsHint')}>
@@ -632,14 +515,18 @@ export function DocumentEditor({
         </aside>
       </div>
 
-      {/* Phone: the amount and the actions stay under the thumb. */}
-      <div className="fixed inset-x-0 bottom-0 z-20 flex items-center justify-between gap-3 border-t bg-background px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:hidden">
-        <div className="min-w-0">
-          <p className="text-xs text-muted-foreground">Net à payer</p>
-          <p className="truncate font-semibold tabular-nums">{formatMoney(totals.net)}</p>
+      <LineGroupBar selection={selection} onChange={patchLines} />
+
+      {/* Phone: the amount and the actions stay under the thumb, unless lines are ticked. */}
+      {selection.count === 0 && (
+        <div className="fixed inset-x-0 bottom-0 z-20 flex items-center justify-between gap-3 border-t bg-background px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:hidden">
+          <div className="min-w-0">
+            <p className="text-xs text-muted-foreground">Net à payer</p>
+            <p className="truncate font-semibold tabular-nums">{formatMoney(totals.net)}</p>
+          </div>
+          <div className="flex shrink-0 gap-2">{actions}</div>
         </div>
-        <div className="flex shrink-0 gap-2">{actions}</div>
-      </div>
+      )}
 
       <ConfirmDialog
         open={confirmValidate}
@@ -668,172 +555,6 @@ export function DocumentEditor({
         destructive
         onConfirm={giveUp}
       />
-    </div>
-  );
-}
-
-function LineInput({ label, value, onChange, ...props }: {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-} & Omit<ComponentProps<typeof Input>, 'value' | 'onChange'>) {
-  return (
-    <label className="grid gap-1">
-      <span className="text-xs text-muted-foreground @4xl:sr-only">{label}</span>
-      <Input className="h-9 tabular-nums" value={value} onChange={event => onChange(event.target.value)} aria-label={label} {...props} />
-    </label>
-  );
-}
-
-/** Product search for a line: name or barcode; Enter picks the highlighted
- *  result, so a barcode scanner (digits + Enter) fills a line in one go. */
-function ProductPicker({ label, isPurchase, autoFocus, onPick }: {
-  label: string;
-  isPurchase: boolean;
-  autoFocus?: boolean;
-  onPick: (product: ProductListItem | null) => void;
-}) {
-  const { t } = useTranslation(['partners', 'common']);
-  const [query, setQuery] = useState('');
-  const [results, setResults] = useState<ProductListItem[]>([]);
-  /** The search the results belong to: anything else typed is still being searched. */
-  const [resultsFor, setResultsFor] = useState('');
-  const [open, setOpen] = useState(false);
-  const [active, setActive] = useState(0);
-  const boxRef = useRef<HTMLDivElement>(null);
-  /** Enter came before the results (a barcode scanner types faster than the search). */
-  const enterPressed = useRef(false);
-  const term = query.trim();
-  const searching = term.length >= 2 && resultsFor !== term;
-
-  useEffect(() => {
-    const onMouseDown = (event: MouseEvent) => {
-      if (boxRef.current && !boxRef.current.contains(event.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', onMouseDown);
-    return () => document.removeEventListener('mousedown', onMouseDown);
-  }, []);
-
-  const pick = (product: ProductListItem) => {
-    onPick(product);
-    setQuery('');
-    setOpen(false);
-  };
-
-  useEffect(() => {
-    enterPressed.current = false;
-    if (!open || term.length < 2) {
-      setResults([]);
-      setResultsFor('');
-      return undefined;
-    }
-    let stale = false;
-    const timer = window.setTimeout(async () => {
-      let found: ProductListItem[] = [];
-      try {
-        const page = await productService.getProductsPaginated({ search: term, page_size: 15 });
-        // Packs hold no stock of their own: their items are added instead.
-        found = page.results.filter(product => product.product_type !== 'pack');
-      } catch {
-        if (!stale) toast.error(i18n.t('partners:editor.productSearchFailed'));
-      }
-      if (stale) return;
-      setResults(found);
-      setResultsFor(term);
-      setActive(0);
-      if (enterPressed.current) {
-        enterPressed.current = false;
-        const scanned = found.find(product => product.barcode === term) ?? (found.length === 1 ? found[0] : undefined);
-        if (scanned) pick(scanned);
-      }
-    }, 250);
-    return () => {
-      stale = true;
-      window.clearTimeout(timer);
-    };
-  }, [open, term]);
-
-  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'ArrowDown') {
-      event.preventDefault();
-      setActive(index => Math.min(results.length - 1, index + 1));
-    } else if (event.key === 'ArrowUp') {
-      event.preventDefault();
-      setActive(index => Math.max(0, index - 1));
-    } else if (event.key === 'Enter') {
-      event.preventDefault();
-      if (searching) {
-        enterPressed.current = true;
-        return;
-      }
-      const chosen = results.find(product => product.barcode === term) ?? results[active];
-      if (chosen) pick(chosen);
-    } else if (event.key === 'Escape') {
-      setOpen(false);
-    }
-  };
-
-  if (label) {
-    return (
-      <div className="flex h-9 items-center justify-between gap-2 rounded-md bg-muted/60 px-3 text-sm">
-        <span className="truncate font-medium">{label}</span>
-        <button
-          type="button"
-          className="rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          aria-label={t('editor.changeProduct', { name: label })}
-          onClick={() => onPick(null)}
-        >
-          <X className="size-4" />
-        </button>
-      </div>
-    );
-  }
-
-  return (
-    <div ref={boxRef} className="relative">
-      <PackageSearch className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-      <Input
-        value={query}
-        autoFocus={autoFocus}
-        onFocus={() => setOpen(true)}
-        onChange={event => { setQuery(event.target.value); setOpen(true); }}
-        onKeyDown={onKeyDown}
-        placeholder={t('editor.productSearchPlaceholder')}
-        className="h-9 pl-9"
-        role="combobox"
-        aria-expanded={open && term.length >= 2}
-        aria-label={t('editor.product')}
-      />
-      {open && term.length >= 2 && (
-        <div className="absolute z-50 mt-1 max-h-72 w-full overflow-y-auto sm:min-w-72 rounded-lg border bg-popover p-1 shadow-[0_8px_24px_-6px_rgba(0,0,0,0.18)]" role="listbox">
-          {searching && <p className="px-3 py-2.5 text-sm text-muted-foreground">{t('editor.searching')}</p>}
-          {!searching && results.length === 0 && <p className="px-3 py-2.5 text-sm text-muted-foreground">{t('editor.noProduct')}</p>}
-          {!searching && results.map((product, index) => (
-            <button
-              key={product.id}
-              type="button"
-              role="option"
-              aria-selected={index === active}
-              className={cn(
-                'flex w-full items-center justify-between gap-3 rounded-md px-3 py-2 text-left text-sm',
-                index === active ? 'bg-accent' : 'hover:bg-accent/60',
-              )}
-              onMouseEnter={() => setActive(index)}
-              onClick={() => pick(product)}
-            >
-              <span className="min-w-0">
-                <span className="block truncate font-medium">{product.name}</span>
-                {product.barcode && <span className="block text-xs text-muted-foreground tabular-nums">{product.barcode}</span>}
-              </span>
-              <span className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
-                {isPurchase
-                  ? t('editor.boughtAt', { price: formatMoney(product.purchase_price) })
-                  : t('editor.inStock', { count: product.stock_total ?? 0 })}
-              </span>
-            </button>
-          ))}
-        </div>
-      )}
     </div>
   );
 }

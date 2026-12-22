@@ -32,16 +32,22 @@ function BIKpiCardsImpl({ summary, isLoading }: Props) {
     ) : null;
   }
 
+  // Where the revenue comes from: only the kinds of sale that brought some in.
+  const split = [
+    { label: t('channels.website'), amount: summary.website_revenue },
+    { label: t('channels.pos'), amount: summary.pos_revenue },
+    { label: t('channels.wholesale'), amount: summary.wholesale_revenue },
+  ].filter(part => Number(part.amount) > 0);
+
   const cards = [
     {
       label: t('kpi.totalRevenue'),
       icon: IconCash,
       value: fmtMoneyCompact(summary.total_revenue),
       delta: summary.growth.revenue,
-      hint: t('kpi.revenueSplit', {
-        website: fmtMoneyCompact(summary.website_revenue),
-        pos: fmtMoneyCompact(summary.pos_revenue),
-      }),
+      hint: split.length > 0
+        ? split.map(part => `${part.label} ${fmtMoneyCompact(part.amount)}`).join(' · ')
+        : t('kpi.previousPeriod', { value: fmtMoneyCompact(summary.previous.total_revenue) }),
     },
     {
       label: t('kpi.orders'),
